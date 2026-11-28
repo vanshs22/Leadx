@@ -313,6 +313,8 @@ async def request_id_middleware(request: Request, call_next):
     response.headers["Cross-Origin-Resource-Policy"] = "same-site"
     if not request.url.path.startswith(("/docs", "/redoc", "/openapi")):
         response.headers.setdefault("Cache-Control", "no-store")
+        # The API returns JSON only, so nothing it serves may load or run content (the interactive docs are exempt: they need scripts).
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     if os.getenv("ENVIRONMENT", "development").lower() in ("production", "prod", "staging"):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response

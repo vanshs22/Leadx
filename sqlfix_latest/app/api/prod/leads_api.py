@@ -2178,31 +2178,57 @@ def admin_tenant_health():
         or []
     )
 
+    ids = [t["id"] for t in tenants]
+
+    def _all(make_query, cap=50000):
+        """Page through a PostgREST result (it silently truncates at 1000 rows)."""
+        rows, offset = [], 0
+        while offset < cap:
+            page = _read_query_with_retry(lambda: make_query().range(offset, offset + 999)).data or []
+            rows += page
+            if len(page) < 1000:
+                break
+            offset += 1000
+        return rows
+
+    # One query per metric for all tenants (this was four sequential queries per tenant: 70 calls and 18 s for 17 tenants).
+    assigned_30d = _all(lambda: sb.table("lead_assignments").select("tenant_id,assigned_at").in_("tenant_id", ids).gte("assigned_at", thirty_days_ago))
+    bad_open = _all(lambda: sb.table("bad_lead_reports").select("tenant_id").in_("tenant_id", ids).eq("status", "open"))
+    try:
+        runs_rows = _all(lambda: sb.table("pipeline_runs").select("tenant_id").in_("tenant_id", ids).gte("started_at", thirty_days_ago))
+    except Exception:
+        runs_rows = []
+    deliveries, last_in_30d, bad_by, runs_by = {}, {}, {}, {}
+    for r in assigned_30d:
+        t_id = r["tenant_id"]
+        deliveries[t_id] = deliveries.get(t_id, 0) + 1
+        if r.get("assigned_at") and r["assigned_at"] > last_in_30d.get(t_id, ""):
+            last_in_30d[t_id] = r["assigned_at"]
+    for r in bad_open:
+        bad_by[r["tenant_id"]] = bad_by.get(r["tenant_id"], 0) + 1
+    for r in runs_rows:
+        runs_by[r["tenant_id"]] = runs_by.get(r["tenant_id"], 0) + 1
+
+    # Tenants with no delivery in 30 days still need their older last activity (it decides churn_risk vs never_active).
+    # shortcut: one bounded-concurrency lookup per inactive tenant, upgrade to a SQL max() view when inactive tenants number in the thousands.
+    quiet = [i for i in ids if i not in last_in_30d]
+    older = {}
+    if quiet:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _last(tid):
+            rows = _read_query_with_retry(lambda: sb.table("lead_assignments").select("assigned_at").eq("tenant_id", tid).order("assigned_at", desc=True).limit(1)).data or []
+            return tid, (rows[0]["assigned_at"] if rows else None)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            older = dict(pool.map(_last, quiet))
+
     results = []
     for t in tenants:
         tid = t["id"]
-        # Last assignment activity
-        last_assign = (
-            _read_query_with_retry(lambda: sb.table("lead_assignments").select("assigned_at").eq("tenant_id", tid).order("assigned_at", desc=True).limit(1)).data
-            or []
-        )
-        last_activity = last_assign[0]["assigned_at"] if last_assign else None
-
-        # Deliveries last 30d
-        recent = _read_query_with_retry(lambda: sb.table("lead_assignments").select("id", count="exact").eq("tenant_id", tid).gte("assigned_at", thirty_days_ago))
-        deliveries_30d = recent.count if recent.count is not None else len(recent.data or [])
-
-        # Bad lead reports open
-        bad = _read_query_with_retry(lambda: sb.table("bad_lead_reports").select("id", count="exact").eq("tenant_id", tid).eq("status", "open"))
-        open_bad = bad.count if bad.count is not None else len(bad.data or [])
-
-        # Pipeline runs last 30d
-        runs_30d = 0
-        try:
-            runs = _read_query_with_retry(lambda: sb.table("pipeline_runs").select("id", count="exact").eq("tenant_id", tid).gte("started_at", thirty_days_ago))
-            runs_30d = runs.count if runs.count is not None else len(runs.data or [])
-        except Exception:
-            runs_30d = 0
+        last_activity = last_in_30d.get(tid) or older.get(tid)
+        deliveries_30d = deliveries.get(tid, 0)
+        open_bad = bad_by.get(tid, 0)
+        runs_30d = runs_by.get(tid, 0)
 
         risk = "ok"
         if not last_activity:
