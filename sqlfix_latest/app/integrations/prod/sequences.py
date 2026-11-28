@@ -394,10 +394,10 @@ async def process_due_sends(limit: int = 200) -> dict:
 
             lead = await _lead_for_assignment(enr["assignment_id"])
             if enr.get("campaign_id") and bool(campaign_policy.get("require_verified_email", True)):
-                verified = (
-                    lead.get("email_valid") is True
-                    or str(lead.get("email_status") or "").lower() in {"valid", "deliverable", "probable"}
-                )
+                # One definition of "verified" (contact_state.email_level) over the evidence the pipeline actually stored.
+                from app.integrations.prod.contact_state import email_level
+                from app.integrations.prod.email_outreach import load_email_evidence
+                verified = email_level(await load_email_evidence(lead)) is not None
                 if not verified:
                     (await offload(_defer, enr["id"], _iso(_now() + timedelta(hours=6)), "campaign_verified_email_required"))
                     deferred += 1
@@ -409,11 +409,13 @@ async def process_due_sends(limit: int = 200) -> dict:
                     (await aexec(_sb().table("email_sequence_enrollments").update({"status": "stopped_manual", "next_send_at": None, "last_error": "eu_uk_excluded", "locked_at": None, "locked_by": None}).eq("id", enr["id"]).eq("status", "sending")))
                     stopped += 1
                     continue
-            if enr.get("campaign_id") and enr.get("ai_copy_enabled") and not campaign_policy.get("auto_send"):
-                # Approval mode: AI drafts wait in campaign_email_copies until the operator approves them.
+            if enr.get("campaign_id") and enr.get("ai_copy_enabled"):
+                # Approval mode (auto_send off) holds every draft until the operator approves it; on an auto-send campaign a draft is still
+                # held when its claims failed validation. `approved` must be exactly True: a missing or null value is NOT approval
+                # (it used to be read as "not False" and sent unreviewed).
                 from app.integrations.prod.autonomous_copy import get_or_create_copy
                 draft = await get_or_create_copy(enr["campaign_id"], enr["id"], enr["assignment_id"], step_no, step["subject"], step["body_html"], step.get("body_text") or "")
-                if draft.get("approved") is False:
+                if draft.get("approved") is not True:
                     (await offload(_defer, enr["id"], _iso(_now() + timedelta(hours=1)), "awaiting_approval"))
                     deferred += 1
                     defer_reasons["awaiting_approval"] = defer_reasons.get("awaiting_approval", 0) + 1
@@ -471,6 +473,8 @@ async def process_due_sends(limit: int = 200) -> dict:
                     enr["tenant_id"], enr["assignment_id"], subject,
                     body_html, body_text, enforce_policy=True, campaign_id=campaign_id,
                     provider_operation_id=f"leadx:sequence:{send_id}",
+                    require_verified_email=bool(campaign_policy.get("require_verified_email", True)) if campaign_id else True,
+                    exclude_eu_uk=bool(campaign_policy.get("exclude_eu_uk", True)) if campaign_id else True,
                 )
                 (await offload(_finish_step, send_id, result))
                 if campaign_id:

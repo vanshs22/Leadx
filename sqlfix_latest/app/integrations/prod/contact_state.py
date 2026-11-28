@@ -64,7 +64,9 @@ def email_reason(lead: dict[str, Any]) -> str:
     mx_ok = any(
         str(o.get("status") or "").lower() == "syntax_mx_valid" or o.get("mx_found") is True
         for o in observations
-    )
+    ) or (status in {"", "unknown"} and (lead.get("email_valid") is True or lead.get("email_mx_ok") is True))
+    # ^ enrichment.email_valid is the same syntax+MX check as the observation; the pipeline stores one or the other depending on the path.
+    #   Only for a never-checked status ('' / 'unknown'): an explicit 'unverified' or 'unavailable' verdict stays authoritative.
     if not mx_ok:
         return "unavailable"
     mode = probable_mode()
@@ -131,3 +133,26 @@ def derive_data_quality(lead: dict[str, Any]) -> float:
     if lead.get("owner_name") or lead.get("decision_maker_name"): q += 5
     if len(lead.get("sources_hit") or []) >= 2: q += 4
     return max(0.0, min(100.0, q))
+
+
+def contact_readiness(lead: dict[str, Any]) -> dict[str, str]:
+    """What a client can do with this lead right now, from the same rules the send gate enforces.
+
+    channel: email_ready (verified or own-domain MX-confirmed address), call_ready (a valid phone but no sendable email),
+    needs_contact (neither). `reason` is one plain sentence for the UI, so a lead is never just a row with an unexplained blank."""
+    reason = email_reason(lead)
+    phone = phone_reason(lead) == "valid" or bool(_phone_value(lead) and phone_reason(lead) != "invalid")
+    if reason == "valid":
+        return {"channel": "email_ready", "reason": "Email confirmed deliverable."}
+    if reason == "probable":
+        return {"channel": "email_ready", "reason": "Email is on the business's own domain and its mail server responds."}
+    notes = {
+        "unavailable": "The email is a personal or third-party address that cannot be verified here" if lead.get("email") else "No email was found",
+        "invalid": "The email address is not valid",
+        "disposable": "The email is a disposable address",
+    }
+    why = notes.get(reason, "The email is not verified")
+    if phone:
+        return {"channel": "call_ready", "reason": f"{why}; call the listed number instead."}
+    return {"channel": "needs_contact", "reason": f"{why}, and there is no usable phone."}
+

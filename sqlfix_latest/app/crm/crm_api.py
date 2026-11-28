@@ -506,6 +506,9 @@ async def list_leads(
         q = q.limit(limit)
         r = q.execute()
         rows = r.data or []
+        from app.integrations.prod.contact_state import contact_readiness
+        for _row in rows:  # one definition of "can I email this lead": the one the send gate enforces
+            _row["contact_readiness"] = contact_readiness(_row)
         next_cursor = None
         if cursor and rows or (sort_field == "delivered_at" and len(rows) == limit):
             last = rows[-1] if rows else None

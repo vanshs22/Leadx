@@ -51,7 +51,7 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
     c = campaign[0] if campaign else {}
     assignments = ((await aexec(_sb().table("lead_assignments").select("lead_id").eq("id", assignment_id).limit(1))).data or [])
     if not assignments:
-        return {"subject": fallback_subject, "body_html": fallback_html, "body_text": fallback_text}
+        return {"subject": fallback_subject, "body_html": fallback_html, "body_text": fallback_text, "approved": bool(c.get("auto_send"))}
     lead_rows = ((await aexec(_sb().table("leads_global").select("*").eq("id", assignments[0]["lead_id"]).limit(1))).data or [])
     lead = lead_rows[0] if lead_rows else {}
     score = ((await aexec(_sb().table("scores").select("total_score,tier,reasoning").eq("lead_id", assignments[0]["lead_id"]).limit(1))).data or [])
@@ -70,16 +70,26 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
     result = await write_personalized_email(prompt)
     if not result.get("ok"):
         if c.get("auto_send"):
-            return {"subject": fallback_subject, "body_html": fallback_html, "body_text": fallback_text, "provider": "fallback"}
+            return {"subject": fallback_subject, "body_html": fallback_html, "body_text": fallback_text, "provider": "fallback", "approved": True}
         # Approval mode: the template goes to the approval queue too, so nothing is sent unreviewed.
         result = {"ok": True, "provider": "template", "subject": fallback_subject, "body_html": fallback_html,
                   "body_text": fallback_text or re.sub(r"<[^>]+>", " ", fallback_html).strip(),
                   "evidence": {"fallback": result.get("error")}}
+    # AI-written copy must back every personal claim ("I noticed your reviews...") with evidence. A draft that cannot is held for a
+    # human even on an auto-send campaign; the operator's own template is not AI output, so it is not claim-checked.
+    approved = bool(c.get("auto_send"))
+    if approved and result.get("provider") not in {"template", "fallback"}:
+        from app.integrations.prod.ai_intelligence import validate_claims
+        evidence = [{"text": str(v)} for v in (result.get("evidence") or {}).values()] + [{"text": " ".join(str(x) for x in prompt["lead"].values() if x)}, {"text": str(prompt["enrichment"])}]
+        check = validate_claims(result.get("body_text") or re.sub(r"<[^>]+>", " ", result.get("body_html") or ""), evidence)
+        if check.get("review_required"):
+            approved = False
+            result["evidence"] = {**(result.get("evidence") or {}), "claims_held_for_review": [x["sentence"][:160] for x in check["risky_claims"]][:5]}
     row = {
         "campaign_id": campaign_id, "enrollment_id": enrollment_id, "assignment_id": assignment_id,
         "step_number": step_number, "subject": result["subject"], "body_html": result["body_html"],
         "body_text": result.get("body_text") or "", "provider": result.get("provider"),
-        "evidence": result.get("evidence") or {}, "approved": bool(c.get("auto_send")),
+        "evidence": result.get("evidence") or {}, "approved": approved,
     }
     _record_ai_cost(c.get("tenant_id"), campaign_id, assignment_id, step_number, result)
     try:

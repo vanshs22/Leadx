@@ -121,13 +121,28 @@ def render_merge(text: str, lead: dict[str, Any], extra: Optional[dict] = None) 
         "tier": lead.get("tier") or "",
         "unsubscribe_url": lead.get("_unsubscribe_url") or "",
     }
+    # Names a template author naturally reaches for (the column names) resolve to the same value.
+    for alias, key in (("company_name", "company"), ("business_name", "company"), ("first_name", "owner_first"), ("owner_name", "owner"),
+                       ("full_name", "owner"), ("phone_number", "phone"), ("website_url", "website")):
+        data.setdefault(alias, data.get(key, ""))
+    data["owner_first"] = (data.get("owner") or "").split(" ")[0]
+    data["first_name"] = data["owner_first"]
     if extra:
         data.update({k: str(v) for k, v in extra.items() if v is not None})
 
     def repl(m):
-        return str(data.get(m.group(1), m.group(0)))
+        # An unknown tag is dropped, not sent: a prospect must never see "{{company_name}}" in their inbox.
+        return str(data.get(m.group(1), ""))
 
-    return _VAR.sub(repl, text or "")
+    out = _VAR.sub(repl, text or "")
+    # "Hi {{owner}}," with no owner would read "Hi ,". Fall back to a plain greeting.
+    out = re.sub(r"\b(Hi|Hello|Hey|Dear)\s*,", r"\1 there,", out)
+    return re.sub(r"\b(Hi|Hello|Hey|Dear)\s+(?=[,!.])", r"\1 there", out)
+
+
+def unresolved_tags(text: str) -> list[str]:
+    """Merge tags still present in a rendered message. Rendering drops unknown tags, so this is a belt-and-braces check at send time."""
+    return re.findall(r"\{\{\s*[A-Za-z0-9_.]+\s*\}\}", text or "")
 
 
 @to_async
@@ -482,6 +497,45 @@ def tenant_from_email(tenant_id: str) -> str:
     return os.getenv("DEFAULT_FROM_EMAIL", "") or os.getenv("RESEND_FROM", "")
 
 
+async def load_email_evidence(lead: dict) -> dict:
+    """The lead with its email-verification evidence attached.
+
+    leads_global.email_status was never written back (all rows read 'unknown'); the real evidence is the enrichment row (email_valid)
+    and lead_verification_observations. Merge them so contact_state.email_level, the one definition of "verified", sees what the
+    pipeline saw. Never overwrites a status the lead already has."""
+    out = dict(lead)
+    lead_id = out.get("id")
+    if not lead_id or not out.get("email"):
+        return out
+    sb = _sb()
+    try:
+        en = (await aexec(sb.table("enrichment").select("email,email_valid,email_mx_ok,emails").eq("lead_id", lead_id).limit(1))).data or []
+        if en and str(en[0].get("email") or "").lower() == str(out.get("email") or "").lower():
+            if out.get("email_valid") is None:
+                out["email_valid"] = en[0].get("email_valid")
+            if out.get("email_mx_ok") is None:
+                out["email_mx_ok"] = en[0].get("email_mx_ok")
+        obs = (await aexec(sb.table("lead_verification_observations").select("status,provider,confidence")
+               .eq("lead_id", lead_id).eq("contact_type", "email").order("verified_at", desc=True).limit(5))).data or []
+        if obs and not out.get("email_verification"):
+            out["email_verification"] = {"observations": [{"status": o.get("status"), "provider": o.get("provider"),
+                                                           "confidence": o.get("confidence"), "mx_found": o.get("status") == "syntax_mx_valid"} for o in obs]}
+    except Exception as exc:  # evidence is additive: failing to load it must not turn into a send
+        logging.getLogger(__name__).warning("email evidence unavailable: %s", exc)
+    return out
+
+
+def outreach_block_reason(lead: dict, *, require_verified_email: bool = True, exclude_eu_uk: bool = True) -> Optional[str]:
+    """Why this lead must not be emailed, or None. Pure, so every send path and the tests share one definition."""
+    from app.integrations.prod.contact_state import email_level
+    from app.integrations.prod.outreach_compliance import is_eu_uk
+    if require_verified_email and email_level(lead) is None:
+        return "email_not_verified"
+    if exclude_eu_uk and is_eu_uk(lead):
+        return "eu_uk_excluded"
+    return None
+
+
 async def send_to_lead(
     tenant_id: str,
     assignment_id: str,
@@ -492,8 +546,14 @@ async def send_to_lead(
     enforce_policy: bool = False,
     campaign_id: Optional[str] = None,
     provider_operation_id: Optional[str] = None,
+    require_verified_email: Optional[bool] = None,
+    exclude_eu_uk: Optional[bool] = None,
 ) -> dict:
-    """enforce_policy=True adds the business-hours + minimum-touch-gap
+    """require_verified_email / exclude_eu_uk default to ON for every caller (manual, bulk, automation, agent, sequence); a campaign
+    passes its own policy. They used to be enforced for campaign enrollments only, so a bulk send or an automation "send_email"
+    action could mail an unverified or EU/UK address.
+
+    enforce_policy=True adds the business-hours + minimum-touch-gap
     gates on top of the domain daily cap. Automations (sequences) set it;
     a human clicking "send" in the UI doesn't, because a click is an
     explicit intent that shouldn't be silently deferred. The domain cap
@@ -549,6 +609,15 @@ async def send_to_lead(
     if await is_email_opted_out(tenant_id, to):
         await _log_send(tenant_id, assignment_id, a["lead_id"], to, subject, "skipped_optout", provider="", provider_id=None, error="")
         return {"ok": False, "error": "recipient_opted_out", "to": to}
+
+    # Central outreach safety gate: the same rules for every send path.
+    blocked = outreach_block_reason(
+        await load_email_evidence(lead), require_verified_email=True if require_verified_email is None else require_verified_email,
+        exclude_eu_uk=True if exclude_eu_uk is None else exclude_eu_uk,
+    )
+    if blocked:
+        await _log_send(tenant_id, assignment_id, a["lead_id"], to, subject, f"skipped_{blocked}", provider="", provider_id=None, error=blocked, campaign_id=campaign_id)
+        return {"ok": False, "error": blocked, "to": to}
 
     # CAN-SPAM: no send without sender identity, postal address and product description.
     from app.integrations.prod import outreach_compliance
@@ -623,6 +692,10 @@ async def send_to_lead(
     f_html, f_text = outreach_compliance.footer(profile)
     html += f_html
     text += f_text
+    leftover = unresolved_tags(subj) + unresolved_tags(html) + unresolved_tags(text)
+    if leftover:
+        await _log_send(tenant_id, assignment_id, a["lead_id"], to, subj, "skipped_unresolved_merge_tag", provider="", provider_id=None, error=",".join(leftover[:5]), campaign_id=campaign_id)
+        return {"ok": False, "error": "unresolved_merge_tag", "tags": leftover[:5], "to": to}
 
     result = await send_for_tenant(
         tenant_id, to, subj, html, text, reply_to=reply_to,

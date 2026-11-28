@@ -514,7 +514,12 @@ def test_generated_contact_values_never_override_verification_safety(monkeypatch
             "email": "owner@fixture.test", "website": "https://fixture.test",
             "email_status": status, "email_valid": True,
         }
-        assert email_reason(lead) in {"invalid", "unavailable"}
+        if status == "unknown":
+            # 'unknown' means never checked (every stored lead has it); enrichment.email_valid=True is real syntax+MX evidence, so an
+            # own-domain address is probable. Any explicit non-usable verdict below stays rejected whatever email_valid says.
+            assert email_reason(lead) == "probable"
+        else:
+            assert email_reason(lead) in {"invalid", "unavailable"}
 
 
 

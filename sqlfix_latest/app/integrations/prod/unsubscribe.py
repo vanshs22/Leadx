@@ -106,6 +106,23 @@ async def notify_tenant(tenant_id: str, message: str) -> None:
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
 
 
+async def stop_sequences_for_email(email: str, status: str = "stopped_optout") -> int:
+    """Stop every active sequence enrollment for this address in EVERY tenant: an opt-out or a hard bounce concerns the address, not one
+    sender. Matches through leads_global.email and the enrichment email, since a lead's address can live in either."""
+    sb = get_supabase()
+    email = email.strip().lower()
+    lead_ids = {l["id"] for l in (await aexec(sb.table("leads_global").select("id").eq("email", email))).data or []}
+    lead_ids |= {e["lead_id"] for e in (await aexec(sb.table("enrichment").select("lead_id").eq("email", email))).data or []}
+    if not lead_ids:
+        return 0
+    aids = [a["id"] for a in (await aexec(sb.table("lead_assignments").select("id").in_("lead_id", list(lead_ids)))).data or []]
+    if not aids:
+        return 0
+    res = (await aexec(sb.table("email_sequence_enrollments").update({"status": status, "next_send_at": None})
+                       .in_("assignment_id", aids).in_("status", ["active", "sending"])))
+    return len(res.data or [])
+
+
 async def process_unsubscribe(tenant_id: str, email: str, reason: str = "unsubscribe_link") -> dict:
     sb = get_supabase()
     email = email.strip().lower()
@@ -115,33 +132,15 @@ async def process_unsubscribe(tenant_id: str, email: str, reason: str = "unsubsc
         on_conflict="tenant_id,email",
     )))
 
-    try:
-        from app.integrations.prod.suppression import add_global_opt_out
-        await add_global_opt_out(email=email, reason=reason, requested_by="recipient")
-    except Exception:
-        logger.warning("global opt-out add failed (non-fatal)", exc_info=True)
+    # The per-tenant opt-out above is stored. The global one protects the person from every other tenant too, so a failure must
+    # reach the caller (the page then asks them to retry) instead of reporting success.
+    from app.integrations.prod.suppression import add_global_opt_out
+    await add_global_opt_out(email=email, reason=reason, requested_by="recipient")
 
-    # Stop any active sequence enrollments for this email so they don't
-    # get another step after opting out.
     try:
-        assignments = (
-            (await aexec(sb.table("lead_assignments")
-            .select("id, lead_id")
-            .eq("tenant_id", tenant_id)))
-            .data
-            or []
-        )
-        lead_ids = [a["lead_id"] for a in assignments]
-        if lead_ids:
-            leads = (await aexec(sb.table("leads_global").select("id").in_("id", lead_ids).eq("email", email))).data or []
-            matched_lead_ids = {l["id"] for l in leads}
-            aids = [a["id"] for a in assignments if a["lead_id"] in matched_lead_ids]
-            if aids:
-                (await aexec(sb.table("email_sequence_enrollments").update({"status": "stopped_optout"}).in_(
-                    "assignment_id", aids
-                ).in_("status", ["active", "sending"])))
+        await stop_sequences_for_email(email, status="stopped_optout")
     except Exception:
-        logger.warning("sequence stop-on-optout failed (non-fatal)", exc_info=True)
+        logger.warning("sequence stop-on-optout failed (the send-time opt-out check still blocks the next email)", exc_info=True)
 
     verb = "unsubscribed" if reason == "unsubscribe_link" else f"was removed ({reason})"
     await notify_tenant(tenant_id, f"📭 {email} {verb} and won't be emailed again.")
