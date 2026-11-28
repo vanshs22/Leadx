@@ -20,3 +20,6 @@ Use a staging project, never production. Export the environment first (`SUPABASE
 `reset_jobs.py` cancels active QA jobs between runs (only one pipeline may be active per tenant).
 Notes learned the hard way: access tokens last about an hour; `?sync=1` pipeline runs are dev-only and leave the job queued, so
 test the production path with `phase3_worker.py`; the portal must be built with `NEXT_PUBLIC_SUPABASE_URL`/`ANON_KEY` set.
+
+## phase5_outbound.py
+Exercises the outbound state machine with a fake provider (no real mail). Needs `UNSUBSCRIBE_SECRET` (>=32 chars) and `PUBLIC_API_URL` in the environment. In production, an empty `UNSUBSCRIBE_SECRET` makes every send fail closed.
