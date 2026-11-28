@@ -332,7 +332,12 @@ class Engine:
 
     # ---- the cascade -------------------------------------------------------------------------------------------------
     def _next(self, v: Verdict, tried: set, domain: str) -> Optional[str]:
-        cands = [p for p in ESCALATE.get(v.category, []) if p not in tried and self._available(p)]
+        order = list(ESCALATE.get(v.category, []))
+        if v.category in ("js_shell", "redirect_stub", "empty_body") and "firecrawl" not in order:
+            from app.integrations.prod.enricher import firecrawl_self_hosted_url
+            if firecrawl_self_hosted_url():
+                order.append("firecrawl")  # our own server costs nothing, so it joins the cascade; the paid cloud API stays last-resort only
+        cands = [p for p in order if p not in tried and self._available(p)]
         if not cands:
             return None
         def score(p):

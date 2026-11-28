@@ -89,3 +89,16 @@ def test_overture_terms_are_exact_and_never_split_a_multiword_industry():
     assert "landscaping" in taxonomy_terms("Lawn Care")            # known synonym maps to the real category
     assert taxonomy_terms("pet groomer") == ["pet_groomer"]        # unknown multi-word: no bare "groomer"/"pet" fragments
     assert "care" not in taxonomy_terms("elder care") and taxonomy_terms("florist") == ["florist"]
+
+
+def test_self_hosted_firecrawl_joins_the_cascade_for_js_pages_only(monkeypatch):
+    from app.integrations.prod import fetch_engine
+    from app.integrations.prod.fetch_classify import Verdict
+    engine = fetch_engine.Engine()
+    monkeypatch.setattr(engine, "_available", lambda p: p == "firecrawl")  # browser/crawl4ai unavailable, so only Firecrawl is left
+    monkeypatch.setenv("FIRECRAWL_API_URL", "http://firecrawl:3002")
+    assert engine._next(Verdict("js_shell", "render", False), set(), "x.com") == "firecrawl"
+    assert engine._next(Verdict("http_4xx", "http", False), set(), "x.com") is None     # refusals never escalate
+    assert engine._next(Verdict("cloudflare", "challenge", False, 21600), set(), "x.com") is None  # challenges are never worked around
+    monkeypatch.delenv("FIRECRAWL_API_URL")
+    assert engine._next(Verdict("js_shell", "render", False), set(), "x.com") is None   # no self-hosted server: cloud stays last-resort only
