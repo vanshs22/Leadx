@@ -429,10 +429,13 @@ async def run_pipeline_parallel_target(
     geo = geo if isinstance(geo, list) and geo else ["New Jersey"]
     try:
         enrichment_timeout_seconds = max(
-            0.05, min(300.0, float(os.getenv("TARGET_ENRICH_TIMEOUT_SECONDS", "20")))
+            0.05, min(300.0, float(os.getenv("TARGET_ENRICH_TIMEOUT_SECONDS", "40")))
         )
     except (TypeError, ValueError):
-        enrichment_timeout_seconds = 20.0
+        enrichment_timeout_seconds = 40.0
+    # Soft budget: enrich_one skips optional stages (internal pages, Serper, archive recovery, Firecrawl) it cannot finish and
+    # returns what it already found. The hard cap above only fires for a stuck homepage fetch.
+    enrichment_soft_budget_seconds = max(0.05, enrichment_timeout_seconds * 0.75)
     # Enrichment is network-bound, so workers scale with the target instead of the old fixed 3.
     # TARGET_ENRICH_WORKERS pins the number; max_enrich_concurrent from the caller is only a floor.
     enrich_workers_n = max(1, min(64, int(os.getenv("TARGET_ENRICH_WORKERS") or max(int(max_enrich_concurrent or 3), min(48, max(12, slots_cap // 2))))))
@@ -835,6 +838,12 @@ async def run_pipeline_parallel_target(
                         or result.get("linkedin_url") or result.get("instagram_handle") or result.get("owner_name")
                     )
                 else:
+                    from app.integrations.prod.enricher import reset_enrich_budget, set_enrich_budget
+                    _budget_token = set_enrich_budget(enrichment_soft_budget_seconds)
+                    # enrich_for_pipeline enforces its own per-lead deadline and returns the partial row at expiry. That deadline
+                    # used the same value as the hard cap below, so the cap won the race and threw the partial row away
+                    # (every lead timed out in lockstep even when its phone and email were already found). Make the soft one fire first.
+                    lead.setdefault("_enrichment_deadline_seconds", enrichment_soft_budget_seconds)
                     try:
                         # Raced against stop/cancel: once the target is met, in-flight crawls are dropped instead of awaited.
                         done = await asyncio.wait_for(
@@ -857,6 +866,8 @@ async def run_pipeline_parallel_target(
                             "base_timeout" if isinstance(exc, asyncio.TimeoutError) else "base_error",
                             exc,
                         )
+                    finally:
+                        reset_enrich_budget(_budget_token)
 
                     if ((include_linkedin or include_instagram)
                             and not stop_event.is_set() and not _cancelled()):

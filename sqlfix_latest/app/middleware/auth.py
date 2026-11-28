@@ -319,6 +319,13 @@ async def _verify_supabase_jwt(token: str) -> dict:
         except Exception as e:
             logger.debug("HS256 JWT verification failed: %s", e)
 
+    # A token whose header is not even parseable can never be valid: reject it here instead of spending a
+    # Supabase Auth API round trip on every garbage request.
+    try:
+        pyjwt.get_unverified_header(token)
+    except pyjwt.PyJWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
+
     # Modern Supabase projects may use asymmetric signing keys. Cache JWKS so
     # the first request pays the network cost and subsequent logins verify locally.
     try:

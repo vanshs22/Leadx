@@ -8,6 +8,7 @@ Production Enricher cascade:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import time
 import html as html_lib
 import json
@@ -292,6 +293,41 @@ def firecrawl_self_hosted_url() -> str:
     """Base URL of a self-hosted Firecrawl (FIRECRAWL_API_URL); '' = use the paid cloud API."""
     base = os.getenv("FIRECRAWL_API_URL", "").strip().rstrip("/")
     return base if base.startswith(("http://", "https://")) else ""
+
+
+# Time budget for one enrichment. enrich_one is a sequential cascade (homepage, internal pages, contact pages, Serper,
+# archive/Common Crawl recovery, Firecrawl) that only returns at the very end, and the pipeline wraps it in wait_for(): a lead
+# whose homepage had already given an email and phone was discarded whenever a later optional stage ran long.
+# With a budget set, optional stages start only if enough time remains and slow ones are capped, so the lead returns what it found.
+_ENRICH_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("leadx_enrich_deadline", default=None)
+
+
+def set_enrich_budget(seconds: float):
+    """Give the current context `seconds` to enrich; returns a token for reset_enrich_budget."""
+    return _ENRICH_DEADLINE.set(time.monotonic() + max(0.0, float(seconds)))
+
+
+def reset_enrich_budget(token) -> None:
+    _ENRICH_DEADLINE.reset(token)
+
+
+def _time_left() -> float:
+    deadline = _ENRICH_DEADLINE.get()
+    return float("inf") if deadline is None else deadline - time.monotonic()
+
+
+async def _within_budget(coro, *, need: float, keep: float = 3.0, default=None):
+    """Run an optional stage only when `need` seconds remain; cap it so `keep` seconds are left to return the result."""
+    left = _time_left()
+    if left < need:
+        coro.close()
+        return default
+    if left == float("inf"):
+        return await coro
+    try:
+        return await asyncio.wait_for(coro, timeout=max(1.0, left - keep))
+    except asyncio.TimeoutError:
+        return default
 
 
 async def fetch_firecrawl(url: str) -> dict:
@@ -780,7 +816,12 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     crawl: dict = {}
     secondary_urls: list = []
     try:
-        secondary_html, secondary_urls = await _fetch_secondary_pages(website, html or content, tried=tried, stats=crawl, use_firecrawl_for_secondary=use_firecrawl and os.getenv('LEADX_FIRECRAWL_SECONDARY', '0') == '1') if site_ok else ("", [])
+        secondary_html, secondary_urls = (
+            await _within_budget(
+                _fetch_secondary_pages(website, html or content, tried=tried, stats=crawl, use_firecrawl_for_secondary=use_firecrawl and os.getenv('LEADX_FIRECRAWL_SECONDARY', '0') == '1'),
+                need=4.0, default=("", []),
+            ) if site_ok else ("", [])
+        )
         if secondary_html:
             secondary = _parse_content(secondary_html, website)
             parsed = _merge_parsed(parsed, secondary)
@@ -790,7 +831,7 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
 
     # Contact page follow-up if no email
     if site_ok and not parsed.get("emails"):
-        extra = await _try_contact_pages(website, parsed.get("emails") or [], tried)
+        extra = await _within_budget(_try_contact_pages(website, parsed.get("emails") or [], tried), need=4.0, default={}) or {}
         if extra.get("emails"):
             keep_phones = parsed.get("phones") or []
             parsed.update({k: v for k, v in extra.items() if v})
@@ -810,7 +851,7 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
         try:
             host = urlparse(website).netloc
             brand = (company_name or '').strip() or host.split('.')[0].replace('-', ' ')
-            fallback = await _serper_contact_fallback(brand, city, host)
+            fallback = await _within_budget(_serper_contact_fallback(brand, city, host), need=5.0, default={}) or {}
             serper_found = fallback
             if fallback.get('phones'):
                 parsed['phones'] = list(dict.fromkeys((parsed.get('phones') or []) + fallback['phones']))[:10]
@@ -835,8 +876,11 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
             from app.integrations.prod.alt_recovery import recover
             have = {k: parsed.get(v) for k, v in (("email", "email"), ("phone", "phone_from_web")) if parsed.get(v)}
             partial = site_ok and not hints.get("force_alt") and bool(parsed.get("email") or parsed.get("phone_from_web"))
-            alt = await recover(hints, have, want=tuple(f for f in ("email", "phone") if f not in have),
-                                sources="hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints"))
+            alt = await _within_budget(
+                recover(hints, have, want=tuple(f for f in ("email", "phone") if f not in have),
+                        sources="hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints")),
+                need=6.0, default={},
+            ) or {}
             found = alt.get("found") or {}
             if "email" in found:
                 parsed["emails"] = list(dict.fromkeys((parsed.get("emails") or []) + [found["email"]["value"]]))[:20]
@@ -860,7 +904,10 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     if use_firecrawl and fc_cat:
         try:
             from app.integrations.prod import fetch_engine
-            fc = await fetch_engine.firecrawl_last_resort(website, fc_cat, recovered=not contact_missing)
+            fc = await _within_budget(
+                fetch_engine.firecrawl_last_resort(website, fc_cat, recovered=not contact_missing),
+                need=8.0, default={"ok": False, "html": "", "markdown": "", "skipped": "time_budget", "cost": 0.0},
+            )
             if not fc["skipped"]:
                 firecrawl_calls += 1
                 firecrawl_cost += fc.get("cost", 0.0)

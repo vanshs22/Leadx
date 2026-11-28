@@ -227,7 +227,7 @@ def test_directory_proxy_is_used_when_set(monkeypatch):
     assert seen["proxy"] == "http://user:pw@proxy.example:8000"
 
 
-def test_overpass_sends_user_agent_and_skips_dead_mirror(monkeypatch):
+def test_overpass_races_mirrors_sends_user_agent_and_cools_down_failed_mirror(monkeypatch):
     import httpx
     from app.integrations.prod import exhaustive_discovery as ed
     hits = []
@@ -236,16 +236,63 @@ def test_overpass_sends_user_agent_and_skips_dead_mirror(monkeypatch):
         hits.append((str(req.url), req.headers.get("user-agent")))
         return httpx.Response(502) if "a.example" in str(req.url) else httpx.Response(200, json={"elements": [1]})
     monkeypatch.setattr(ed, "OVERPASS_URLS", ["https://a.example/i", "https://b.example/i"])
-    ed._dead_mirrors.clear()
+    ed._mirror_down_until.clear()
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler), headers=ed.HTTP_HEADERS) as c:
-            await ed._overpass_post(c, "q")
-            return await ed._overpass_post(c, "q")
-    assert asyncio.run(go()) == {"elements": [1]}
-    assert [h[0] for h in hits] == ["https://a.example/i", "https://b.example/i", "https://b.example/i"]
+            first = await ed._overpass_post(c, "q")       # both mirrors raced; the 502 puts a.example on cooldown
+            n_first = len(hits)
+            second = await ed._overpass_post(c, "q")      # only b.example is tried now
+            return first, second, n_first
+    first, second, n_first = asyncio.run(go())
+    assert first == second == {"elements": [1]}
+    assert n_first == 2 and len(hits) == 3 and hits[-1][0] == "https://b.example/i"
     assert all(h[1].startswith("LeadX/") for h in hits)
-    ed._dead_mirrors.clear()
+    ed._mirror_down_until.clear()
+
+
+def test_overpass_returns_first_success_without_waiting_for_slow_mirror(monkeypatch):
+    import httpx, time
+    from app.integrations.prod import exhaustive_discovery as ed
+
+    async def handler(req):
+        if "slow.example" in str(req.url):
+            await asyncio.sleep(5)
+        return httpx.Response(200, json={"elements": [str(req.url)]})
+    monkeypatch.setattr(ed, "OVERPASS_URLS", ["https://slow.example/i", "https://fast.example/i"])
+    ed._mirror_down_until.clear()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            t = time.monotonic()
+            out = await ed._overpass_post(c, "q")
+            return out, time.monotonic() - t
+    out, took = asyncio.run(go())
+    assert out == {"elements": ["https://fast.example/i"]} and took < 2
+    ed._mirror_down_until.clear()
+
+
+def test_overpass_all_mirrors_failing_raises(monkeypatch):
+    import httpx
+    from app.integrations.prod import exhaustive_discovery as ed
+    monkeypatch.setattr(ed, "OVERPASS_URLS", ["https://a.example/i", "https://b.example/i"])
+    ed._mirror_down_until.clear()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(502))) as c:
+            await ed._overpass_post(c, "q")
+    try:
+        asyncio.run(go())
+        raise AssertionError("expected failure")
+    except httpx.HTTPStatusError:
+        pass
+    # All mirrors now cooling down: the next call fails immediately instead of re-waiting on every mirror.
+    try:
+        asyncio.run(go())
+        raise AssertionError("expected fast failure")
+    except RuntimeError as exc:
+        assert "cooling_down" in str(exc)
+    ed._mirror_down_until.clear()
 
 
 def test_discover_free_streams_fast_rows_before_slow_source_finishes(monkeypatch):
