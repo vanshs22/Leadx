@@ -405,11 +405,17 @@ async def startup():
     logger.info("Lead service started env=%s version=15.8.1", env)
 
 
+def _is_production_env() -> bool:
+    return os.getenv("ENVIRONMENT", "dev").strip().lower() in {"production", "prod"}
+
+
 @app.get("/health/routes")
 def health_routes():
     paths=sorted({getattr(r,"path","") for r in app.routes if getattr(r,"path","")})
     expected={"leads":"/crm/{tenant_id}/leads","pipeline":"/crm/{tenant_id}/pipeline","dashboard":"/crm/{tenant_id}/dashboard","billing":"/billing/create-checkout-session","agents":"/crm/{tenant_id}/agents","email_verification":"/auth/email/send-code"}
     missing={k:v for k,v in expected.items() if v not in paths}
+    if _is_production_env():  # unauthenticated: no route inventory in production
+        return {"ok": not missing}
     return {"ok":not missing,"expected":expected,"missing":missing,"route_count":len(paths)}
 
 def _health_request_id(request: Request) -> str:
@@ -737,6 +743,8 @@ def health_live(request: Request):
 @app.get("/health")
 def health(request: Request):
     payload, ready = _health_snapshot(request)
+    if _is_production_env():  # unauthenticated: no worker/queue/route detail in production
+        return {"ok": bool(ready), "service": "lead-engine", "request_id": payload["request_id"]}
     route_paths = {getattr(route, "path", "") for route in app.routes}
     crm_routes = {
         "me": "/crm/me" in route_paths,

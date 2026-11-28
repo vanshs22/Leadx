@@ -1656,7 +1656,7 @@ def crm_icp_weights(tenant_id: UUID, body: CrmWeightsBody):
         raise HTTPException(404, "icp not found")
     base = rows[0].get("weights") or {}
     base.update(body.weights or {})
-    sb.table("icp_profiles").update({"weights": base, "client_weight_overrides": body.weights}).eq("id", body.icp_id).execute()
+    sb.table("icp_profiles").update({"weights": base, "client_weight_overrides": body.weights}).eq("id", body.icp_id).eq("tenant_id", str(tenant_id)).execute()
     return {"ok": True, "weights": base}
 
 

@@ -14,6 +14,7 @@ tenant's row (a PATCH/DELETE with a guessed uuid matches nothing).
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -464,8 +465,9 @@ def list_contacts(
 ):
     tid = ctx.tenant_id
     q = _sb().table("contacts").select("*", count="exact").eq("tenant_id", tid)
-    if search:
-        q = q.or_(f"full_name.ilike.%{search}%,email.ilike.%{search}%")
+    safe_search = re.sub(r"[^\w @.&'\-]", "", search or "")[:80]  # strip PostgREST or()/ilike syntax from user text
+    if safe_search:
+        q = q.or_(f"full_name.ilike.%{safe_search}%,email.ilike.%{safe_search}%")
     if company_id:
         q = q.eq("company_id", str(company_id))
     if status:

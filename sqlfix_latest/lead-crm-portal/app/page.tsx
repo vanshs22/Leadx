@@ -3,6 +3,8 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = { alternates: { canonical: "/" } };
+
 const proof: Array<{ icon: IconName; label: string; title: string; body: string }> = [
   { icon: "search", label: "Discover", title: "Find the right accounts", body: "Target a market, territory, or ICP without buying a giant unqualified list." },
   { icon: "brain", label: "Understand", title: "See the reason to reach out", body: "Every record carries evidence, contactability, and a clear why-now signal." },

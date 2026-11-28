@@ -2847,7 +2847,7 @@ async def run_pipeline(
             summary["post_delivery_agents"] = await dispatch_post_delivery_agents(
                 tenant_id=str(tenant_id), run_id=str(run_id), vertical=str(vertical),
                 lead_ids=[str(lead["id"]) for lead in to_deliver if lead.get("id")],
-                assigned=int(assigned_n), delivered=int(delivered_n),
+                assigned=int(assigned), delivered=int(delivered_n),
             )
         except Exception as exc:
             logger.warning("post-delivery agent dispatch skipped run=%s error=%s", run_id, type(exc).__name__)
