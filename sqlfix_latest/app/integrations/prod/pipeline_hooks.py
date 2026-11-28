@@ -84,6 +84,12 @@ async def post_enrich_prepare(
         parts["decision_maker"] = 4
     if lead.get("why_now"):
         reasoning += f"; why_now={lead['why_now'][:2]}"
+    # The bonuses above were added to the score but the tier stayed at the base score's tier, so a lead that earned its way over
+    # the line never moved up. Re-derive the tier from the final score (never down: a closed business stays C).
+    if score >= 72 and tier != "A":
+        tier = "A"
+    elif score >= 48 and tier == "C":
+        tier = "B"
     lead["score"] = score
     lead["tier"] = tier
     lead["score_reason"] = reasoning

@@ -422,6 +422,20 @@ def _extract_structured_contacts(content: str) -> tuple[list[str], list[str]]:
     return emails[:20], phones[:5]
 
 
+def _pick_owner(people: list[dict]) -> Optional[str]:
+    """The most credible decision maker: an explicit owner/founder title first, then any other leadership title, then a named
+    clinician or a person the page names without a title (text pattern), so a page that only says "Sarah Lee, DDS" still yields a name."""
+    def rank(p: dict) -> int:
+        title = str(p.get("title") or "")
+        if re.search(r"owner|founder|ceo|president|principal", title, re.I):
+            return 0
+        if re.search(r"dr\.|dentist|doctor|director|manager|partner", title, re.I):
+            return 1
+        return 2 if p.get("source") == "jsonld" else 3
+    ranked = sorted((p for p in people if p.get("name")), key=rank)
+    return ranked[0]["name"] if ranked else None
+
+
 def _parse_content(content: str, page_url: str = "") -> dict:
     """Typed extraction (see field_extract). Keeps the legacy keys; adds evidence, full social URLs, people and JSON-LD facts."""
     from app.integrations.prod.field_extract import extract_all
@@ -439,7 +453,7 @@ def _parse_content(content: str, page_url: str = "") -> dict:
     for k, v in legacy_social.items():  # legacy handle keys only fill platforms the typed pass did not classify
         social.setdefault(k, v)
     biz = found["business"]
-    owner = next((p["name"] for p in found["people"] if re.search(r"owner|founder|ceo|president|principal|dr\.|dentist|doctor", str(p.get("title") or ""), re.I)), None)
+    owner = _pick_owner(found["people"])
     return {
         "emails": emails,
         "email": emails[0] if emails else None,
