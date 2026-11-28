@@ -189,7 +189,9 @@ def test_task12_portal_and_migration_keep_private_metadata_only_recovery_contrac
     migration = MIGRATION.read_text(encoding="utf-8").lower()
 
     # Authenticated private subscription and same-tenant channel authorization.
-    assert "await sb.realtime.setAuth()" in realtime
+    # Authorise the socket before creating the private channel; fall back to the cookie session's token after a reload.
+    assert "sb.realtime.setAuth(" in realtime and realtime.index("sb.realtime.setAuth(") < realtime.index("sb.channel(")
+    assert "/auth/session/realtime" in realtime
     assert 'sb.channel(`crm:${manager.tenantId}`' in realtime
     assert 'config: { private: true, broadcast: { self: false, ack: false } }' in realtime
     assert 'event: "crm_change"' in realtime
