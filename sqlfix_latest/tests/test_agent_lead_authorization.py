@@ -140,3 +140,20 @@ def test_compliance_agent_reports_per_lead_send_verdicts(monkeypatch):
     out = asyncio.run(agent_fabric.execute_specialized("compliance", {"tenant_id": "t1", "lead_ids": ["ok", "unv", "opt"]}))
     got = {v["lead_id"]: v["blocked_reason"] for v in out["verdicts"]}
     assert got == {"ok": None, "unv": "email_not_verified", "opt": "opt_out"} and out["sendable"] == 1
+
+
+def test_cost_optimizer_ranks_configured_providers_by_measured_score(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.prod import agents_support, provider_intelligence
+    monkeypatch.setattr(agents_support, "authorize_lead_access", lambda *a, **k: SimpleNamespace(authorized=True))
+    monkeypatch.setattr(agent_fabric, "adapter_catalog", lambda: [
+        {"name": "good", "executable": True, "configured": True, "capabilities": ["email"]},
+        {"name": "bad", "executable": True, "configured": True, "capabilities": ["email"]},
+        {"name": "nokey", "executable": True, "configured": False, "capabilities": ["email"]}])
+    pi = provider_intelligence.ProviderIntelligence()
+    for _ in range(10):
+        pi.record("good", "email", hit=True, verified=True)
+        pi.record("bad", "email", hit=False, failed=True)
+    monkeypatch.setattr(provider_intelligence, "load_global_snapshot", pi.snapshot)
+    out = asyncio.run(agent_fabric.execute_specialized("cost_optimizer", {"tenant_id": "t1"}))
+    assert [r["provider"] for r in out["by_field"]["email"]] == ["good", "bad"] and out["unconfigured"] == ["nokey"]

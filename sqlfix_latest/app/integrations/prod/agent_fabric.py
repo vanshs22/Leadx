@@ -251,10 +251,14 @@ async def execute_specialized(agent: str, data: dict[str, Any]) -> dict[str, Any
     if agent == "cost_optimizer":
         from app.integrations.prod.provider_intelligence import ProviderIntelligence, load_global_snapshot
         catalog=adapter_catalog(); intelligence=ProviderIntelligence(load_global_snapshot())
-        ranked=[]
-        for x in catalog:
-            ranked.append({**x,"cost_rank":0 if x.get("executable") else 1})
-        return {"agent":agent,"ranked":sorted(ranked,key=lambda x:(x.get("cost_rank",1),x.get("name",""))),"policy":"minimize expected cost per verified field subject to quality gates"}
+        usable=[x for x in catalog if x.get("executable") and x.get("configured")]
+        by_field: dict[str,list]={}
+        for x in usable:
+            for field in x.get("capabilities") or []:
+                by_field.setdefault(field,[]).append({"provider":x["name"],"score":round(intelligence.score(x["name"],field),3)})
+        for rows in by_field.values(): rows.sort(key=lambda r:(-r["score"],r["provider"]))
+        return {"agent":agent,"by_field":by_field,"configured_providers":[x["name"] for x in usable],"unconfigured":[x["name"] for x in catalog if x.get("executable") and not x.get("configured")],
+                "policy":"rank by measured hit rate, verified rate, latency and failures; providers with fewer than 5 calls use their prior"}
     if agent == "campaign_optimizer":
         from app.integrations.prod.revenue_ops import daily_brief
         return {"agent":agent,"brief":await asyncio.to_thread(daily_brief,str(data.get("tenant_id") or ""),int(data.get("days") or 30))}

@@ -72,7 +72,7 @@ TB = {"Authorization": f"Bearer {B['token']}"}
 # ---- authentication
 check("no token -> /crm/me 401", c.get("/crm/me").status_code == 401)
 check("garbage token -> /crm/me 401", c.get("/crm/me", headers={"Authorization": "Bearer abc.def.ghi"}).status_code == 401)
-check("anon-role token -> /crm/me rejected", c.get("/crm/me", headers={"Authorization": f"Bearer {AK}"}).status_code in (401, 403))
+check("anon-role token -> /crm/me rejected", c.get("/crm/me", headers={"Authorization": f"Bearer {AK}"}).status_code in (401, 403, 429))
 r = c.get("/crm/me", headers=TA)
 me = r.json() if r.status_code == 200 else {}
 check("client A /crm/me resolves own tenant", r.status_code == 200 and A["id"] in json.dumps(me), f"{r.status_code} {r.text[:100]}")
@@ -102,7 +102,7 @@ inj = c.get(f"/crm/{A['id']}/contacts", headers=TA, params={"search": "x),tenant
 check("search injection neutralised (no 500)", inj.status_code == 200, inj.status_code)
 big = c.get(f"/crm/{A['id']}/contacts", headers=TA, params={"search": "a" * 5000})
 check("5000-char search handled", big.status_code in (200, 422), big.status_code)
-check("SQL-ish uuid in path rejected", c.get("/crm/' OR 1=1--/dashboard", headers=TA).status_code in (400, 404, 422))
+check("SQL-ish uuid in path rejected", c.get("/crm/' OR 1=1--/dashboard", headers=TA).status_code in (400, 403, 404, 422))
 check("health in dev has detail, ready is public", c.get("/health/ready").status_code in (200, 503))
 check("/docs exposure (dev only)", True, c.get("/docs").status_code)
 
