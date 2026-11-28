@@ -219,7 +219,16 @@ async def execute_specialized(agent: str, data: dict[str, Any]) -> dict[str, Any
         return {"agent":agent,"results":results,"lead_ids":[str(x.get("id")) for x in leads if x.get("id")]}
     if agent == "compliance":
         from app.integrations.prod.approval_inbox import auto_approve_enabled
-        return {"agent":agent,"auto_approval":auto_approve_enabled(str(data.get("tenant_id") or "")),"external_send_allowed":False if data.get("require_approval",True) else True}
+        from app.integrations.prod.email_outreach import load_email_evidence, outreach_block_reason
+        from app.integrations.prod.suppression import is_blocked
+        tenant=str(data.get("tenant_id") or ""); verdicts=[]
+        for item in leads[:100]:
+            lead=await load_email_evidence(item)
+            blocked,why=await is_blocked(tenant,name=str(lead.get("name") or ""),phone=lead.get("phone"),website=lead.get("website"),email=lead.get("email")) if tenant else (False,"")
+            reason=why or outreach_block_reason(lead)
+            verdicts.append({"lead_id":str(item.get("id")),"sendable":reason is None,"blocked_reason":reason})
+        return {"agent":agent,"auto_approval":auto_approve_enabled(tenant) if tenant else False,"external_send_allowed":False if data.get("require_approval",True) else True,
+                "leads_checked":len(verdicts),"sendable":sum(v["sendable"] for v in verdicts),"verdicts":verdicts,"lead_ids":[str(x.get("id")) for x in leads if x.get("id")]}
     if agent == "routing":
         return {"agent":agent,"recommendation":{"tenant_id":data.get("tenant_id"),"owner_id":data.get("owner_id"),"reason":"Use existing assignment/quota/exclusivity gates before write.","lead_ids":list(data.get("lead_ids") or [])[:5000]},"ready_for_assignment":bool(data.get("lead_ids"))}
     if agent in {"data_quality","crm_hygiene"}:

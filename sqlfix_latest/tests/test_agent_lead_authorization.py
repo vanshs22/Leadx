@@ -122,3 +122,21 @@ def test_user_principal_requires_active_tenant_membership(monkeypatch):
     )
     assert not decision.authorized
     assert decision.reason_code == "tenant_membership_required"
+
+
+def test_compliance_agent_reports_per_lead_send_verdicts(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.prod import agents_support, approval_inbox, email_outreach, suppression
+    leads = [{"id": "ok", "email": "a@x.com", "email_status": "valid"}, {"id": "unv", "email": "b@gmail.com"},
+             {"id": "opt", "email": "c@x.com", "email_status": "valid"}]
+    monkeypatch.setattr(agents_support, "authorize_lead_access", lambda *a, **k: SimpleNamespace(authorized=True))
+    async def load(*a, **k): return leads
+    monkeypatch.setattr(agent_fabric, "_load_leads", load)
+    async def evidence(lead): return lead
+    monkeypatch.setattr(email_outreach, "load_email_evidence", evidence)
+    async def blocked(tenant, **k): return (True, "opt_out") if k["email"] == "c@x.com" else (False, "")
+    monkeypatch.setattr(suppression, "is_blocked", blocked)
+    monkeypatch.setattr(approval_inbox, "auto_approve_enabled", lambda t: False)
+    out = asyncio.run(agent_fabric.execute_specialized("compliance", {"tenant_id": "t1", "lead_ids": ["ok", "unv", "opt"]}))
+    got = {v["lead_id"]: v["blocked_reason"] for v in out["verdicts"]}
+    assert got == {"ok": None, "unv": "email_not_verified", "opt": "opt_out"} and out["sendable"] == 1
