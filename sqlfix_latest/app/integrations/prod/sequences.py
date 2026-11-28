@@ -303,6 +303,35 @@ def _finish_step(send_id: str, result: dict) -> None:
     }).eq("id", send_id).execute()
 
 
+async def reap_stuck_sending(older_than_minutes: int = 15, limit: int = 200) -> dict:
+    """Recover enrollments a crashed worker left in 'sending'.
+
+    A worker claims an enrollment (active -> sending) before the provider call. If it dies in between, nothing ever moved it back, so the
+    lead was stranded. Safe resolution, decided by the durable send record: sent -> advance exactly as the happy path would (never send
+    again); sending or none -> release to active so the unique per-step record keeps the retry idempotent."""
+    sb = _sb()
+    cutoff = _iso(_now() - timedelta(minutes=max(1, int(older_than_minutes))))
+    stuck = ((await aexec(sb.table("email_sequence_enrollments").select("id,sequence_id,current_step,campaign_id,locked_at")
+              .eq("status", "sending").lt("locked_at", cutoff).limit(max(1, min(int(limit), 1000))))).data or [])
+    released = advanced = 0
+    for enr in stuck:
+        step_no = int(enr.get("current_step") or 0) + 1
+        rec = ((await aexec(sb.table("email_sequence_sends").select("status").eq("enrollment_id", enr["id"]).eq("step_number", step_no).limit(1))).data or [])
+        if rec and rec[0].get("status") == "sent":
+            following = ((await aexec(sb.table("email_sequence_steps").select("step_number,delay_days").eq("sequence_id", enr["sequence_id"]).eq("step_number", step_no + 1).limit(1))).data or [])
+            update = {"current_step": step_no, "locked_at": None, "locked_by": None, "last_error": "recovered_after_worker_crash"}
+            if following:
+                update.update(status="active", next_send_at=_iso(_now() + timedelta(days=max(int(following[0].get("delay_days") or 0), MIN_FOLLOWUP_GAP_DAYS if enr.get("campaign_id") else 0))))
+            else:
+                update.update(status="completed", next_send_at=None)
+            advanced += 1
+        else:
+            update = {"status": "active", "locked_at": None, "locked_by": None, "next_send_at": _iso(_now()), "last_error": "released_after_worker_crash"}
+            released += 1
+        (await aexec(sb.table("email_sequence_enrollments").update(update).eq("id", enr["id"]).eq("status", "sending")))
+    return {"stuck": len(stuck), "released": released, "advanced": advanced}
+
+
 async def process_due_sends(limit: int = 200) -> dict:
     """Process due sequence steps safely. A provider acceptance is the only
     event that advances the state machine. Failed sends remain retryable;

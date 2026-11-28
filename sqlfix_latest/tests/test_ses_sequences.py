@@ -293,3 +293,23 @@ def test_email_settings_rejects_cross_tenant_context():
     with pytest.raises(HTTPException) as exc:
         crm_api.get_email_settings("other-tenant", TenantContext(tenant_id="tenant-a", user_id="u1", role="owner"))
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reap_stuck_sending_advances_sent_releases_unsent_ignores_fresh(fake_supabase, monkeypatch):
+    monkeypatch.setattr(sequences, "get_supabase", lambda: fake_supabase)
+    old, fresh = "2000-01-01T00:00:00+00:00", "2999-01-01T00:00:00+00:00"
+    base = {"tenant_id": "t1", "sequence_id": "seq1", "assignment_id": "a1", "current_step": 0, "status": "sending", "locked_by": "dead"}
+    fake_supabase.store.update({
+        "email_sequence_steps": [{"sequence_id": "seq1", "step_number": 2, "delay_days": 3}],
+        "email_sequence_enrollments": [
+            {**base, "id": "sent", "locked_at": old}, {**base, "id": "unsent", "locked_at": old}, {**base, "id": "fresh", "locked_at": fresh},
+        ],
+        "email_sequence_sends": [{"enrollment_id": "sent", "step_number": 1, "status": "sent"}],
+    })
+    out = await sequences.reap_stuck_sending()
+    assert out == {"stuck": 2, "released": 1, "advanced": 1}
+    by = {r["id"]: r for r in fake_supabase.rows("email_sequence_enrollments")}
+    assert by["sent"]["current_step"] == 1 and by["sent"]["status"] == "active"
+    assert by["unsent"]["current_step"] == 0 and by["unsent"]["status"] == "active"
+    assert by["fresh"]["status"] == "sending"
