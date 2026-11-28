@@ -12,3 +12,6 @@ node_modules/
 coverage.xml
 htmlcov/
 *.log
+
+# live QA harness state (contains test credentials)
+scripts/live_qa/.state/
