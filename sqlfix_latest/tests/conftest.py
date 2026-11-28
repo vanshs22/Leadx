@@ -20,6 +20,8 @@ sys.modules.setdefault("conftest", sys.modules[__name__])
 
 import pytest
 
+os.environ.setdefault("LEADX_SUBAREA_SWEEP", "0")  # unit tests must not call Nominatim/Overpass
+
 # tests/rig is a script-style harness: importing it patches os.environ, enricher.enrich_one and the Supabase client for the
 # whole process. Run it on its own: `pytest tests/rig --rootdir=. -p no:cacheprovider --override-ini=addopts=` (its own invocation).
 collect_ignore_glob = [] if any("rig" in a for a in sys.argv) else ["rig/*"]

@@ -31,7 +31,8 @@ from app.integrations.prod.discovery_runtime import annotate_route_result, route
 
 logger = logging.getLogger("lead_engine.exhaustive_discovery")
 
-SERPER_MAPS = "https://google.serper.dev/maps"
+# /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
+SERPER_MAPS = "https://google.serper.dev/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 # Mirrors tried in order; Overpass answers 406 to clients with no User-Agent, so every call sends HTTP_HEADERS.
@@ -213,7 +214,7 @@ async def _serper_maps_page(key: str, query: str, location: str, page: int, num:
         r = await client.post(
             SERPER_MAPS,
             headers={"X-API-KEY": key, "Content-Type": "application/json"},
-            json={"q": f"{query} {location}".strip(), "num": min(20, max(1, num)), "page": page},
+            json={"q": f"{query} {location}".strip(), "page": page},
         )
         r.raise_for_status()
         return (r.json() or {}).get("places") or []
@@ -276,7 +277,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
                 stale_pages += 1
             else:
                 stale_pages = 0
-            if stale_pages >= 2 or new == 0 or len(batch) < 20:
+            if stale_pages >= 2 or new == 0:  # pages hold 10 places, so a short page is not the end; an empty one is
                 terminated_exhausted = True
                 break
             previous_page_keys = page_keys

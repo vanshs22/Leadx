@@ -340,6 +340,8 @@ async def run_pipeline_parallel_target(
     from app.integrations.prod.agent_stage_runtime import create_context as create_agent_context, begin as begin_agent_stage, finish as finish_agent_stage, skip as skip_agent_stage, snapshot as agent_snapshot
     from app.integrations.prod.lead_generation_orchestration import is_portal_delivery, owner_for, stage_plan
 
+    from app.integrations.prod.multi_source_discovery import start_run_cursor
+    start_run_cursor()  # later rounds resume each query at the next page instead of re-reading page 1
     started = datetime.now(timezone.utc)
     run_clock = time.monotonic()
     stage_clock: dict[str, float] = {}

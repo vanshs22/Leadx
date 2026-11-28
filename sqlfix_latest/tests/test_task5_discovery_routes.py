@@ -118,7 +118,7 @@ def test_decodo_is_eligible_before_serper_and_missing_paid_credentials_skip_rout
         trace.append("decodo")
         return [{"title": "Decodo Gym", "link": "https://decodo-gym.test", "snippet": "gym Fixture City"}]
 
-    async def serper(query, num=10):
+    async def serper(query, num=10, pages=None):
         trace.append("serper")
         raise AssertionError("Serper must not run when Decodo satisfies the web lane")
 
@@ -156,7 +156,7 @@ def test_web_route_falls_back_from_decodo_to_serper_without_live_calls(monkeypat
         trace.append("decodo")
         return []
 
-    async def serper(query, num=10):
+    async def serper(query, num=10, pages=None):
         trace.append("serper")
         return [{"title": "Serper Gym", "link": "https://serper-gym.test", "snippet": "gym Fixture City"}]
 

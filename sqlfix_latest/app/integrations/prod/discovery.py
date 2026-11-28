@@ -19,7 +19,8 @@ from app.integrations.prod.discovery_runtime import annotate_route_result, route
 
 logger = logging.getLogger("lead_engine.discovery")
 
-SERPER_MAPS = "https://google.serper.dev/maps"
+# /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
+SERPER_MAPS = "https://google.serper.dev/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 
 DEFAULT_QUERIES = {
@@ -79,7 +80,7 @@ async def _serper_maps_page(api_key: str, query: str, location: str, page: int, 
         resp = await client.post(
             SERPER_MAPS,
             headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
-            json={"q": f"{query} {location}".strip(), "num": num, "page": page},
+            json={"q": f"{query} {location}".strip(), "page": page},
         )
         if resp.status_code in (402, 429):
             raise Exception(f"Serper quota/rate: {resp.status_code} {resp.text[:200]}")
@@ -189,9 +190,9 @@ async def discover_leads(
         "maps": limit_per_location if include_maps else 0,
         "linkedin": social_limit_per_source if include_linkedin else 0,
         "instagram": social_limit_per_source if include_instagram else 0,
-        "web": max(15, social_limit_per_source) if include_web else 0,
-        "yelp": max(10, social_limit_per_source // 2) if include_yelp else 0,
-        "facebook": max(10, social_limit_per_source // 2) if include_facebook else 0,
+        "web": max(15, social_limit_per_source, limit_per_location) if include_web else 0,
+        "yelp": max(10, social_limit_per_source // 2, limit_per_location // 2) if include_yelp else 0,
+        "facebook": max(10, social_limit_per_source // 2, limit_per_location // 2) if include_facebook else 0,
     }
 
     try:
