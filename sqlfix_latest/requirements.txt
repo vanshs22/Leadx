@@ -10,7 +10,7 @@
 # Every enrichment layer degrades gracefully when its library is absent,
 # so the app is fully functional without them (HTTP fetch is the fallback).
 
-fastapi==0.111.0
+fastapi==0.135.3
 uvicorn==0.30.1
 httpx==0.27.2
 # optional HTTP/2 for the shared fetch client; net_safety falls back to HTTP/1.1 without it (LEADX_HTTP2=0 forces that)
@@ -39,3 +39,12 @@ duckdb==2.0.0
 # First-party site fetch fallback when plain httpx is refused (403/429/503); enricher works without but loses those sites
 scrapling==0.2.9
 browserforge==1.2.4
+
+# Security floors for transitive packages (known CVEs at the previous pins; pip-audit --strict gates CI).
+starlette==1.3.1
+python-multipart==0.0.34
+requests==2.34.2
+urllib3==2.8.0
+jinja2==3.1.6
+certifi==2026.11.20
+pyasn1==0.6.5

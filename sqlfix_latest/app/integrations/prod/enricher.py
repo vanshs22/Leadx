@@ -288,9 +288,16 @@ async def fetch_crawl4ai(url: str) -> dict:
     return out
 
 
+def firecrawl_self_hosted_url() -> str:
+    """Base URL of a self-hosted Firecrawl (FIRECRAWL_API_URL); '' = use the paid cloud API."""
+    base = os.getenv("FIRECRAWL_API_URL", "").strip().rstrip("/")
+    return base if base.startswith(("http://", "https://")) else ""
+
+
 async def fetch_firecrawl(url: str) -> dict:
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
-    assert_provider_allowed("paid_enrichment")
+    self_hosted = firecrawl_self_hosted_url()
+    assert_provider_allowed("self_hosted_firecrawl" if self_hosted else "paid_enrichment")
     out: dict = {"ok": False, "html": "", "markdown": "", "url": url}
     blocked = await assert_public_url(url)
     if blocked:
@@ -301,7 +308,7 @@ async def fetch_firecrawl(url: str) -> dict:
         import httpx
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
-                "https://api.firecrawl.dev/v2/scrape",
+                f"{self_hosted or 'https://api.firecrawl.dev'}/v2/scrape",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
                     "url": url,
@@ -318,7 +325,8 @@ async def fetch_firecrawl(url: str) -> dict:
             return data.get("html") or "", data.get("markdown") or ""
 
     try:
-        html, md = await with_key_rotation("firecrawl", _call)
+        # Self-hosted Firecrawl needs no key (a key is sent only if one is configured); the paid cloud uses the rotating key pool.
+        html, md = await (_call(os.getenv("FIRECRAWL_API_KEY", "") or "self-hosted") if self_hosted else with_key_rotation("firecrawl", _call))
         out.update(html=html, markdown=md, ok=bool(html or md))
     except (KeyPoolExhausted, Exception) as e:
         out["error"] = str(e)
@@ -621,8 +629,6 @@ async def _serper_contact_fallback(name: str, city: Optional[str], domain: Optio
     if not name:
         return {}
     try:
-        from app.integrations.prod.key_pool import with_key_rotation
-        import httpx
         loc = f' {city}' if city else ''
         queries = []
         if domain:
@@ -988,7 +994,7 @@ async def _resolve_website(name: str, city: Optional[str] = None) -> Optional[st
     if city:
         q = f"{name} {city} official website"
     try:
-        from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
+        from app.integrations.prod.key_pool import with_key_rotation
         import httpx
 
         async def _call(api_key: str):

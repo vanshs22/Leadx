@@ -55,12 +55,12 @@ def test_portal_uses_api_service_dns_and_preserves_published_ports():
     assert "dockerfile: Dockerfile" in portal
     assert "API_UPSTREAM: http://api:8000" in portal
     assert 'API_UPSTREAM: http://api:8000' in portal
-    assert '"3000:3000"' in portal
+    assert '"127.0.0.1:3000:3000"' in portal  # dev ports bind to loopback only
     assert "condition: service_healthy" in portal
     assert "127.0.0.1:8000" not in portal
 
     api = _service_block("api", "worker")
-    assert '"8000:8000"' in api
+    assert '"127.0.0.1:8000:8000"' in api
     assert COMPOSE.count("\n  worker:\n") == 1
 
 

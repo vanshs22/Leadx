@@ -21,7 +21,10 @@ def test_gym_new_delhi_plan_is_deterministic_and_bounded():
     assert {"gym", "fitness center"} <= set(first["canonical_vertical"]["synonyms"])
     assert first["parent_icp"]["target"] == 5
     assert first["sub_icps"]
-    assert first["geography"]["localities"] == ["New Delhi"]
+    # The requested locality leads; the planner then expands into districts, bounded by max_route_cells.
+    assert first["geography"]["localities"][0] == "New Delhi"
+    assert first["geography"]["requested"] == ["New Delhi"]
+    assert len(first["geography"]["localities"]) <= 48
     assert first["tranche_policy"]["tranche_size"] == 5
     assert first["route_cells"]
     assert len(first["route_cells"]) <= 48

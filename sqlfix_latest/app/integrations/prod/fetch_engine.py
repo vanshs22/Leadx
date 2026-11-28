@@ -25,7 +25,7 @@ import os
 import random
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
@@ -293,6 +293,9 @@ class Engine:
             except ImportError:
                 return False
         if provider == "firecrawl":
+            from app.integrations.prod.enricher import firecrawl_self_hosted_url
+            if firecrawl_self_hosted_url():
+                return True  # self-hosted: our own infrastructure, no key or paid policy
             from app.integrations.prod.paid_policy import local_mode_denies_paid, paid_fallback_mode
             return bool(os.getenv("FIRECRAWL_API_KEY") or os.getenv("FIRECRAWL_API_KEYS")) and paid_fallback_mode() != "never" and not local_mode_denies_paid()
         return True
@@ -432,29 +435,31 @@ async def firecrawl_last_resort(url: str, category: Optional[str], recovered: bo
     from app.integrations.prod import waterfall_runtime as wf
     from app.integrations.prod.fetch_classify import CHALLENGE_CATEGORIES
     from app.integrations.prod.paid_policy import local_mode_denies_paid, paid_fallback_mode
+    from app.integrations.prod.enricher import firecrawl_self_hosted_url
+    self_hosted = bool(firecrawl_self_hosted_url())
     skip = lambda why: {"ok": False, "html": "", "markdown": "", "skipped": why, "cost": 0.0}
     if recovered:
         return skip("already_recovered")
     if category not in CHALLENGE_CATEGORIES and category not in ("js_shell", "http_403", "http_429"):
         return skip("verdict_not_eligible")   # dns, 404, parked, timeouts and fine pages never reach a paid renderer
-    if not (os.getenv("FIRECRAWL_API_KEY") or os.getenv("FIRECRAWL_API_KEYS")):
+    if not self_hosted and not (os.getenv("FIRECRAWL_API_KEY") or os.getenv("FIRECRAWL_API_KEYS")):
         return skip("no_key")
-    if paid_fallback_mode() == "never" or local_mode_denies_paid():
+    if not self_hosted and (paid_fallback_mode() == "never" or local_mode_denies_paid()):
         return skip("paid_policy")
     if url in _FC_CACHE:
         return {**_FC_CACHE[url], "skipped": "cached", "cost": 0.0}
     c = tel.ctx.get()
     run, tenant = c.get("run_id") or "-", c.get("tenant_id") or ""
-    cost = PROVIDERS["firecrawl"]["cost"]
-    if _FC_CALLS.get(run, 0) >= int(os.getenv("LEADX_FIRECRAWL_RUN_MAX", "25")):
+    cost = 0.0 if self_hosted else PROVIDERS["firecrawl"]["cost"]
+    if _FC_CALLS.get(run, 0) >= int(os.getenv("LEADX_FIRECRAWL_RUN_MAX", "25" if not self_hosted else "100")):
         return skip("run_call_cap")
-    if not wf.budget_allows(run, tenant, cost):
+    if not self_hosted and not wf.budget_allows(run, tenant, cost):
         return skip("run_credit_cap")
     from app.integrations.prod.enricher import fetch_firecrawl
     _FC_CALLS[run] = _FC_CALLS.get(run, 0) + 1
     tel.count("firecrawl_calls")
     r = await fetch_firecrawl(url)
-    if not str(r.get("error") or "").startswith("blocked"):   # an SSRF refusal never reached the API
+    if not self_hosted and not str(r.get("error") or "").startswith("blocked"):   # an SSRF refusal never reached the API
         wf.charge(run, cost)
         await wf.ledger(tenant, run, {"website": url}, "firecrawl", "website", cost, bool(r.get("ok")))
     if len(_FC_CACHE) > 5000:

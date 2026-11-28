@@ -156,7 +156,7 @@ class RefreshBody(BaseModel):
 async def refresh_check(tenant_id: UUID, assignment_id: UUID, body: RefreshBody | None = None, ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)
     from app.integrations.prod import change_detection as cd
-    from app.integrations.prod.enricher import fetch_crawl4ai, fetch_firecrawl, fetch_scrapling
+    from app.integrations.prod.enricher import fetch_crawl4ai, fetch_firecrawl, fetch_scrapling, firecrawl_self_hosted_url
     from app.integrations.prod.signals import detect_tech_stack
     sb, tid = _sb(), str(tenant_id)
     cards = (await aexec(sb.table("crm_lead_cards").select("lead_id,website,company_name").eq("tenant_id", tid).eq("assignment_id", str(assignment_id)).limit(1))).data or []
@@ -168,7 +168,7 @@ async def refresh_check(tenant_id: UUID, assignment_id: UUID, body: RefreshBody 
         raise HTTPException(422, "lead has no website to check")
     url = site if site.startswith(("http://", "https://")) else "https://" + site
     html, lane = "", None
-    for name, fn, paid in (("scrapling", fetch_scrapling, False), ("crawl4ai", fetch_crawl4ai, False), ("firecrawl", fetch_firecrawl, True)):
+    for name, fn, paid in (("scrapling", fetch_scrapling, False), ("crawl4ai", fetch_crawl4ai, False), ("firecrawl", fetch_firecrawl, not firecrawl_self_hosted_url())):
         if paid and not (body and body.allow_paid):
             continue
         try:
@@ -211,7 +211,7 @@ async def refresh_check(tenant_id: UUID, assignment_id: UUID, body: RefreshBody 
                           f"signal:{lead_id}:{ch['type']}:{stamp}")
         except Exception:
             logger.warning("could not enqueue lead.signal_detected", exc_info=True)
-    return {"ok": True, "lane": lane, "free": lane != "firecrawl", **result}
+    return {"ok": True, "lane": lane, "free": lane != "firecrawl" or bool(firecrawl_self_hosted_url()), **result}
 
 
 @router.get("/{tenant_id}/leads/{assignment_id}/changes")
