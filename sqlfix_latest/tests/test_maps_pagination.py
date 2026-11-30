@@ -63,8 +63,10 @@ async def test_sweep_walks_suburbs_after_the_city_runs_dry(monkeypatch):
         base = {"Austin, TX": 0, "Round Rock, TX": 1000, "Cedar Park, TX": 2000}[location]
         return [_place(base + i) for i in range((page - 1) * 10, min(15, page * 10))]  # each area has 15 places
     async def areas(loc): return ["Round Rock, TX", "Cedar Park, TX"]
+    async def no_zips(loc): return []
     monkeypatch.setattr(msd, "_serper_maps", fake)
     monkeypatch.setattr("app.integrations.prod.geo_subareas.sub_areas", areas)
+    monkeypatch.setattr("app.integrations.prod.geo_subareas.zip_codes", no_zips)
     assert len(await msd.source_maps("plumber", "Austin, TX", ["plumber"], budget=1000)) == 45
     assert len(await msd.source_maps("plumber", "Austin, TX", ["plumber"], budget=20)) == 20  # still a hard cap
 
@@ -102,3 +104,29 @@ def test_self_hosted_firecrawl_joins_the_cascade_for_js_pages_only(monkeypatch):
     assert engine._next(Verdict("cloudflare", "challenge", False, 21600), set(), "x.com") is None  # challenges are never worked around
     monkeypatch.delenv("FIRECRAWL_API_URL")
     assert engine._next(Verdict("js_shell", "render", False), set(), "x.com") is None   # no self-hosted server: cloud stays last-resort only
+
+
+@pytest.mark.asyncio
+async def test_zip_sweep_runs_before_suburbs_and_keeps_the_city(monkeypatch):
+    seen_locations: list[str] = []
+    async def fake(query, location, num=20, page=1):
+        seen_locations.append(location)
+        base = {"Austin, TX": 0, "Austin, TX 78701": 1000, "Round Rock, TX": 2000}[location]
+        return [_place(base + i) for i in range((page - 1) * 10, min(5, page * 10))]
+    async def zips(loc): return ["Austin, TX 78701"]
+    async def areas(loc): return ["Round Rock, TX"]
+    monkeypatch.setattr(msd, "_serper_maps", fake)
+    monkeypatch.setattr("app.integrations.prod.geo_subareas.zip_codes", zips)
+    monkeypatch.setattr("app.integrations.prod.geo_subareas.sub_areas", areas)
+    out = await msd.source_maps("plumber", "Austin, TX", ["plumber"], budget=1000)
+    assert len(out) == 15 and seen_locations == ["Austin, TX", "Austin, TX 78701", "Round Rock, TX"]  # short page ends each area
+    assert {r["city"] for r in out} == {"Austin", "Round Rock"}
+
+
+@pytest.mark.asyncio
+async def test_zip_codes_parses_and_formats(monkeypatch):
+    from app.integrations.prod import geo_subareas
+    monkeypatch.setenv("LEADX_ZIP_SWEEP", "1")
+    geo_subareas._ZIP_CACHE["austin|TX"] = ["78701", "78702"]
+    assert await geo_subareas.zip_codes("Austin, TX") == ["Austin, TX 78701", "Austin, TX 78702"]
+    assert await geo_subareas.zip_codes("London") == [] and await geo_subareas.zip_codes("Austin, Texas") == []

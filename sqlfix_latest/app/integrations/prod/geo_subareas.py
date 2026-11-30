@@ -58,3 +58,30 @@ async def sub_areas(location: str, limit: int | None = None) -> list[str]:
         return []
     _CACHE[key] = names
     return names
+
+
+_ZIP_CACHE: dict[str, list[str]] = {}
+
+
+async def zip_codes(location: str, limit: int | None = None) -> list[str]:
+    """US ZIP codes inside a "City, ST" location, as "City, ST 78701" labels (keeps the city name for the lead's city field).
+
+    Verified live: ZIP-scoped searches return mostly businesses the city search missed. Source is zippopotam.us (free, no key).
+    Best effort: [] for non-US or unparseable locations or on any failure."""
+    import re
+    m = re.fullmatch(r"\s*([^,]+?)\s*,\s*([A-Za-z]{2})\s*", location or "")
+    limit = limit or int(os.getenv("LEADX_ZIP_MAX", "60"))
+    if not m or int(os.getenv("LEADX_ZIP_SWEEP", "1")) == 0:
+        return []
+    city, state = m.group(1), m.group(2).upper()
+    key = f"{city.lower()}|{state}"
+    if key not in _ZIP_CACHE:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(f"https://api.zippopotam.us/us/{state.lower()}/{city.lower().replace(' ', '%20')}")
+            places = (r.json() or {}).get("places") or [] if r.status_code == 200 else []
+            _ZIP_CACHE[key] = sorted({str(p.get("post code") or "") for p in places if str(p.get("post code") or "").isdigit()})
+        except Exception as exc:
+            logger.info("zip lookup failed for %s: %s", location, type(exc).__name__)
+            return []
+    return [f"{city}, {state} {z}" for z in _ZIP_CACHE[key][:limit]]

@@ -271,7 +271,7 @@ def _cursor_key(*parts: str) -> str:
     return "|".join(str(p).strip().lower() for p in parts)
 
 
-async def _maps_scan(industry: str, location: str, queries: list[str], budget: int, seen: set[str]) -> list[dict]:
+async def _maps_scan(industry: str, location: str, queries: list[str], budget: int, seen: set[str], stale_limit: int = 2) -> list[dict]:
     """Page every query to its end (or the budget), round-robin so one query cannot starve the others.
 
     A query is finished when a page is empty or adds nothing new; a finished query stays finished for the rest of the run."""
@@ -291,7 +291,10 @@ async def _maps_scan(industry: str, location: str, queries: list[str], budget: i
     capped = False
     while not capped and len(out) < budget and len(done) < len(queries):
         active = [q for q in queries if q not in done]
-        jobs = [(q, pg) for q in active for pg in range(live[q], min(live[q] + window, last_page + 1))]
+        # Page 1 alone first: most sub-areas have one sparse page, so a window there would spend credits on empty pages.
+        need = -(-(budget - len(out)) // (10 * max(1, len(active))))  # pages per query the remaining budget can use (10 places a page)
+        span = {q: 1 if live[q] == 1 else max(1, min(window, need)) for q in active}
+        jobs = [(q, pg) for q in active for pg in range(live[q], min(live[q] + span[q], last_page + 1))]
         for q in active:
             if live[q] > last_page:
                 done.add(q)
@@ -299,7 +302,7 @@ async def _maps_scan(industry: str, location: str, queries: list[str], budget: i
             break
         fetched = dict(zip(jobs, await asyncio.gather(*[_serper_maps(q, location, num=20, page=pg) for q, pg in jobs])))
         for q in active:
-            for pg in range(live[q], min(live[q] + window, last_page + 1)):
+            for pg in range(live[q], min(live[q] + span[q], last_page + 1)):
                 raw = fetched[(q, pg)]
                 fresh = 0
                 for r in raw:
@@ -317,7 +320,7 @@ async def _maps_scan(industry: str, location: str, queries: list[str], budget: i
                     break
                 live[q] = pg + 1
                 stale[q] = 0 if fresh else stale[q] + 1
-                if not raw or stale[q] >= 2:
+                if len(raw) < 10 or stale[q] >= stale_limit:  # /places pages hold 10; a short page is the last one
                     done.add(q)
                     break
             if cursor is not None:
@@ -336,11 +339,17 @@ async def source_maps(industry: str, location: str, queries: list[str], budget: 
     seen: set[str] = set()
     out = await _maps_scan(industry, location, queries, budget, seen)
     if len(out) < budget:
-        from app.integrations.prod.geo_subareas import sub_areas
-        for area in await sub_areas(location):
-            out += await _maps_scan(industry, area, queries[:2], budget - len(out), seen)
+        from app.integrations.prod.geo_subareas import sub_areas, zip_codes
+        # ZIPs first: they stay inside the city the user asked for; suburbs and nearby towns come after.
+        areas = await zip_codes(location) + await sub_areas(location)
+        step = max(1, int(os.getenv("LEADX_AREA_CONCURRENCY", "4")))
+        for i in range(0, len(areas), step):
             if len(out) >= budget:
                 break
+            # A sub-area search soon repeats what the city search found; stop at the first page that adds nothing new.
+            for rows in await asyncio.gather(*[_maps_scan(industry, a, queries[:2], budget - len(out), seen, stale_limit=1) for a in areas[i:i + step]]):
+                out += rows
+        out = out[:budget]  # concurrent areas can overshoot by a few; the budget stays a hard cap
     return _route_output(out, source="maps", industry=industry, location=location, query="|".join(queries), requested_limit=budget)
 
 
