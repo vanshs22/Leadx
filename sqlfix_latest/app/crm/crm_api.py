@@ -1933,8 +1933,13 @@ def crm_list_sequences(tenant_id: UUID, ctx: TenantContext = Depends(require_ten
     seqs = sb.table("email_sequences").select("*").eq("tenant_id", str(tenant_id)).order("created_at", desc=True).execute().data or []
     for s in seqs:
         s["steps"] = sb.table("email_sequence_steps").select("*").eq("sequence_id", s["id"]).order("step_number").execute().data or []
-        counts = sb.table("email_sequence_enrollments").select("status").eq("sequence_id", s["id"]).execute().data or []
+        counts = sb.table("email_sequence_enrollments").select("id,assignment_id,status").eq("sequence_id", s["id"]).execute().data or []
         s["enrollment_counts"] = {k: sum(1 for c in counts if c["status"] == k) for k in {"active", "completed", "stopped_reply", "stopped_optout", "stopped_manual"}}
+        try:
+            from app.integrations.prod.sequences import sequence_stats
+            s["stats"] = sequence_stats(sb, str(tenant_id), counts)
+        except Exception as exc:  # stats are a read-only extra; the list still loads without them
+            logger.warning("sequence stats unavailable for %s: %s", s["id"], type(exc).__name__)
     return {"sequences": seqs}
 
 

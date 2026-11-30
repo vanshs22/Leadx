@@ -357,3 +357,17 @@ async def test_rfc_message_id_per_provider(monkeypatch):
     assert await rfc_message_id("brevo", "<y@smtp-relay.brevo.com>") == "<y@smtp-relay.brevo.com>"
     monkeypatch.delenv("RESEND_API_KEY", raising=False)
     assert await rfc_message_id("resend", "uuid-1") is None and await rfc_message_id("ses", "") is None
+
+
+def test_sequence_stats_count_replies_per_contacted_lead(fake_supabase):
+    fake_supabase.store.update({
+        "email_sequence_sends": [{"enrollment_id": e, "status": "sent"} for e in ("e1", "e2", "e3", "e4")] + [{"enrollment_id": "e1", "status": "sent"}],
+        "email_replies": [{"tenant_id": "t1", "assignment_id": "a1", "category": "positive"},
+                          {"tenant_id": "t1", "assignment_id": "a2", "category": "negative"},
+                          {"tenant_id": "t1", "assignment_id": "a3", "category": "auto_reply"}],
+    })
+    enrollments = [{"id": f"e{i}", "assignment_id": f"a{i}", "status": "active"} for i in range(1, 5)] + [{"id": "e5", "assignment_id": "a5", "status": "stopped_bounce"}]
+    st = sequences.sequence_stats(fake_supabase, "t1", enrollments)
+    assert (st["contacted"], st["sent"], st["replied"], st["positive"]) == (4, 5, 2, 1)  # an out-of-office is not a reply
+    assert st["reply_rate"] == 50.0 and st["positive_rate"] == 25.0
+    assert sequences.sequence_stats(fake_supabase, "t1", [])["reply_rate"] is None

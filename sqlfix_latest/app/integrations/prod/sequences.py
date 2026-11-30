@@ -226,6 +226,24 @@ def _reply_requires_stop(tenant_id: str, assignment_id: str, stop_on_reply: bool
     return any(r.get("category") == "opt_out" or stop_on_reply for r in human)
 
 
+def sequence_stats(sb, tenant_id: str, enrollments: list[dict]) -> dict:
+    """Outcome rates per sequence, judged on contacted leads: replies are the signal that matters (opens are unreliable)."""
+    ids = [e["id"] for e in enrollments if e.get("id")]
+    sends = (sb.table("email_sequence_sends").select("enrollment_id").in_("enrollment_id", ids).eq("status", "sent").execute().data or []) if ids else []
+    contacted = {r["enrollment_id"] for r in sends}
+    assignments = {e["assignment_id"] for e in enrollments if e.get("id") in contacted and e.get("assignment_id")}
+    replies = (sb.table("email_replies").select("assignment_id,category").eq("tenant_id", tenant_id)
+               .in_("assignment_id", sorted(assignments)).execute().data or []) if assignments else []
+    human = [r for r in replies if str(r.get("category") or "") not in {"auto_reply", "bounce", "hard_bounce", "soft_bounce"}]
+    replied = {r["assignment_id"] for r in human}
+    positive = {r["assignment_id"] for r in human if r.get("category") == "positive"}
+    bounced = sum(1 for e in enrollments if e.get("status") == "stopped_bounce")
+    n = len(contacted)
+    pct = lambda x: round(100 * x / n, 1) if n else None  # noqa: E731
+    return {"sent": len(sends), "contacted": n, "replied": len(replied), "positive": len(positive), "bounced": bounced,
+            "reply_rate": pct(len(replied)), "positive_rate": pct(len(positive)), "bounce_rate": pct(bounced)}
+
+
 async def _thread_of_first_email(enrollment_id: str, tenant_id: str) -> tuple[Optional[str], dict]:
     """("Re: <first subject>", In-Reply-To/References headers) so follow-ups land in the same conversation as the first email.
 
