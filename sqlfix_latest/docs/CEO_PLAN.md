@@ -149,3 +149,19 @@ Chrome extension, Clay-style enrichment table, white-label for agencies, SSO and
 4. **Host and domain:** which VPS provider and which domain for the app and for sending.
 5. **Stripe:** live account ready?
 6. **CAPTCHA:** confirm you accept section 4.
+
+## 7. Progress (30 November 2026)
+
+Done and tested:
+- Forgot and reset password pages; "Forgot password?" on login.
+- Self-serve signup now works end to end: a verified user with no workspace gets a Free workspace and lands in onboarding (before, they hit "not linked to a client workspace").
+- Onboarding sample preview finds pool leads for the typed industry and city (it always returned 0).
+- Pricing page claims match the product: unlimited teammates (true, no seat limits), CRM push named, "10 users" and "white-label" removed, Free goes to signup, "Talk to sales" goes to contact.
+- Landing page: positioning, "Start free" CTAs. New /compare page with sourced facts on Apollo, Outscraper, Clay and Instantly.
+- Usage meter in the app header ("312 / 500 leads").
+- Optional free trial on a workspace's first paid checkout (`STRIPE_TRIAL_DAYS`).
+- Discovery: ZIP-code sweep inside a city, sub-areas scanned 4 at a time and stopped at the first stale page. Live: med spas in Austin went from about 120 (one search) to about 200 unique leads, using 90 Serper calls in about 2 minutes.
+- One score and tier per lead: the qualification agent stored a second scale and rewrote delivered tiers (a lead the pipeline rated B 62 was stored as C 44).
+- Connected CRMs and webhooks now receive every delivered lead automatically; the push job existed but nothing queued it.
+
+Still open (need decisions or keys): production host and domain, Stripe live prices, SES approval, a paid email verifier or a port-25 host, Google sign-in (needs the Google provider enabled in Supabase), mailbox pool for sending, directory catalog wiring, help center and industry pages.
