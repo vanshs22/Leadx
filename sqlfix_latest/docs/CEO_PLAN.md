@@ -165,3 +165,15 @@ Done and tested:
 - Connected CRMs and webhooks now receive every delivered lead automatically; the push job existed but nothing queued it.
 
 Still open (need decisions or keys): production host and domain, Stripe live prices, SES approval, a paid email verifier or a port-25 host, Google sign-in (needs the Google provider enabled in Supabase), mailbox pool for sending, directory catalog wiring, help center and industry pages.
+
+### Email and GTM (30 November 2026, second pass)
+- Follow-ups reply in the first email's thread ("Re:" subject plus In-Reply-To/References), for SES, SMTP, Brevo and Resend. Turn off with `SEQUENCE_THREAD_FOLLOWUPS=0`.
+- Sending pauses itself for a workspace above 3% hard bounces or 0.3% spam complaints over 14 days (minimum 50 emails), notifies the owner, and resumes when the rate falls. Thresholds are env-configurable (`AUTO_PAUSE_*`).
+- Email settings show SPF, DMARC, current bounce and complaint rates, and whether sending is paused.
+- Any human reply now stops the sequence ("question" and "unclassified" replies used to keep the follow-ups going).
+- Out-of-office replies push the next follow-up to the day after the stated return date.
+- AI drafts with spam wording, more than three links or no ask are held for review even on auto-send campaigns.
+- Sequences show reply rate and positive-reply rate per contacted lead.
+- Fixed: SES sends never stored their message id, so their replies and bounces could not be matched to the send.
+
+Still open: mailbox pool and rotation, per-recipient-provider throttles, A/B variants in the send path, multichannel (call, LinkedIn) task steps.
