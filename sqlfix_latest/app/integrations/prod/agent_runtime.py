@@ -197,15 +197,18 @@ async def execute_agent_task(run: dict, expected_agent: str | None = None) -> di
                         from app.integrations.prod.lead_intelligence_6 import evaluate_lead
                         evaluation = evaluate_lead(lead, data.get("icp") or {"industries": [data.get("industry") or lead.get("industry")]})
                         scores = evaluation.get("scores") or {}
-                        priority = int(round(float(scores.get("overall") or 0)))  # scores["priority"] is the P1-P4 label, not a number
-                        tier = "A" if priority >= 80 else "B" if priority >= 60 else "C"
+                        # The stored score and tier come from the same scorer and thresholds as the pipeline (A >= 72, B >= 48);
+                        # a second scale here rewrote delivered tiers. The intelligence engine still decides `qualified` and explains why.
+                        from app.integrations.prod.scoring import score_lead_v3
+                        priority, tier, canonical_reasoning, _parts = score_lead_v3(lead, industry=str(data.get("industry") or lead.get("industry") or "medspa"))
+                        why = "; ".join(evaluation.get("explainability", {}).get("why_this_lead") or [])
                         await offload(lambda: _sb().table("scores").upsert({
                             "lead_id": lid,
                             "deterministic_score": priority,
                             "total_score": priority,
                             "tier": tier,
-                            "reasoning": "; ".join(evaluation.get("explainability", {}).get("why_this_lead") or [])[:2000],
-                        }, on_conflict="lead_id").execute())  # .execute() was missing: the score was never saved
+                            "reasoning": "; ".join(x for x in (canonical_reasoning, why) if x)[:2000],
+                        }, on_conflict="lead_id").execute())
                         results.append({"lead_id": lid, "ok": True, "qualification": evaluation, "qualified": bool(evaluation.get("gate", {}).get("eligible")), "score": priority, "tier": tier})
                     else:
                         from app.integrations.prod.ai_intelligence import build_lead_brief, persist_brief

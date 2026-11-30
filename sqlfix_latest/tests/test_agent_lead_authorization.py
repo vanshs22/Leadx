@@ -157,3 +157,19 @@ def test_cost_optimizer_ranks_configured_providers_by_measured_score(monkeypatch
     monkeypatch.setattr(provider_intelligence, "load_global_snapshot", pi.snapshot)
     out = asyncio.run(agent_fabric.execute_specialized("cost_optimizer", {"tenant_id": "t1"}))
     assert [r["provider"] for r in out["by_field"]["email"]] == ["good", "bad"] and out["unconfigured"] == ["nokey"]
+
+
+def test_qualification_agent_stores_the_pipeline_tier(monkeypatch, fake_supabase):
+    from app.integrations.prod import agent_runtime
+    from app.integrations.prod.scoring import score_lead_v3
+    lead = {"id": "l1", "name": "Acme Roofing", "website": "https://acme.example", "phone_e164": "+15125550100",
+            "email": "owner@acme.example", "email_status": "valid", "google_rating": 4.8, "review_count": 120, "industry": "roofing"}
+    monkeypatch.setattr(agent_runtime, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(agent_runtime, "_lead", lambda *a, **k: dict(lead))
+    monkeypatch.setattr(agent_runtime, "update_run", lambda *a, **k: {})
+    fake_supabase.store.update({"scores": []})
+    asyncio.run(agent_runtime.execute_agent_task({"id": "r1", "tenant_id": "t1", "agent_id": "qualification",
+                                                  "input_data": {"lead_ids": ["l1"], "industry": "roofing"}}))
+    [row] = fake_supabase.rows("scores")
+    score, tier, _, _ = score_lead_v3(dict(lead), industry="roofing")
+    assert (row["total_score"], row["tier"]) == (score, tier)
