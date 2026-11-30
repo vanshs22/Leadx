@@ -211,6 +211,7 @@ async def send_via_resend(
 
     unsubscribe_url_value: Optional[str] = None,
     provider_operation_id: Optional[str] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     key = os.getenv("RESEND_API_KEY")
     from_addr = from_addr or os.getenv("RESEND_FROM") or os.getenv("EMAIL_FROM")
@@ -228,6 +229,10 @@ async def send_via_resend(
         payload["reply_to"] = reply_to
     if unsubscribe_url_value:
         payload["headers"] = {"List-Unsubscribe": f"<{unsubscribe_url_value}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    if extra_headers:
+        payload["headers"] = {**payload.get("headers", {}), **extra_headers}
+    if extra_headers:
+        payload["headers"] = {**payload.get("headers", {}), **extra_headers}
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             r = await client.post(
@@ -254,7 +259,8 @@ def send_via_smtp_sync(
     from_addr: Optional[str] = None,
     reply_to: Optional[str] = None,
 
-    unsubscribe_url_value: Optional[str] = None
+    unsubscribe_url_value: Optional[str] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     host = os.getenv("SMTP_HOST")
     port = int(os.getenv("SMTP_PORT", "587"))
@@ -276,6 +282,8 @@ def send_via_smtp_sync(
     if unsubscribe_url_value:
         msg["List-Unsubscribe"] = f"<{unsubscribe_url_value}>"
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    for name, value in (extra_headers or {}).items():
+        msg[name] = value
     if text:
         msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html or text or "", "html", "utf-8"))
@@ -308,6 +316,7 @@ async def send_via_brevo(
 
     unsubscribe_url_value: Optional[str] = None,
     provider_operation_id: Optional[str] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     """Brevo (Sendinblue) transactional API — free tier ~300 emails/day."""
     key = os.getenv("BREVO_API_KEY") or os.getenv("SENDINBLUE_API_KEY")
@@ -334,6 +343,10 @@ async def send_via_brevo(
         payload["replyTo"] = {"email": reply_to}
     if unsubscribe_url_value:
         payload["headers"] = {"List-Unsubscribe": f"<{unsubscribe_url_value}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    if extra_headers:
+        payload["headers"] = {**payload.get("headers", {}), **extra_headers}
+    if extra_headers:
+        payload["headers"] = {**payload.get("headers", {}), **extra_headers}
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             r = await client.post(
@@ -536,6 +549,30 @@ def outreach_block_reason(lead: dict, *, require_verified_email: bool = True, ex
     return None
 
 
+async def rfc_message_id(provider: str, provider_id: str) -> Optional[str]:
+    """The Message-ID header the recipient saw, from the id the provider returned at send time. None when it can't be known.
+
+    SMTP and Brevo return the header itself. SES returns an id it embeds as <id@email.amazonses.com> (region-named outside
+    us-east-1). Resend returns an email id; its Message-ID comes from GET /emails/{id}."""
+    pid = (provider_id or "").strip()
+    if not pid:
+        return None
+    if pid.startswith("<") and pid.endswith(">"):
+        return pid
+    if provider == "ses":
+        region = (os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1").strip()
+        return f"<{pid}@{'email' if region == 'us-east-1' else region}.amazonses.com>"
+    if provider == "resend" and os.getenv("RESEND_API_KEY"):
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.get(f"https://api.resend.com/emails/{pid}", headers={"Authorization": f"Bearer {os.environ['RESEND_API_KEY']}"})
+            mid = str((r.json() or {}).get("message_id") or "") if r.status_code == 200 else ""
+            return mid if mid.startswith("<") else None
+        except Exception as exc:
+            logger.info("resend message_id lookup failed: %s", type(exc).__name__)
+    return None
+
+
 async def send_to_lead(
     tenant_id: str,
     assignment_id: str,
@@ -548,6 +585,7 @@ async def send_to_lead(
     provider_operation_id: Optional[str] = None,
     require_verified_email: Optional[bool] = None,
     exclude_eu_uk: Optional[bool] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     """require_verified_email / exclude_eu_uk default to ON for every caller (manual, bulk, automation, agent, sequence); a campaign
     passes its own policy. They used to be enforced for campaign enrollments only, so a bulk send or an automation "send_email"
@@ -701,6 +739,7 @@ async def send_to_lead(
         tenant_id, to, subj, html, text, reply_to=reply_to,
         unsubscribe_url_value=unsub,
         provider_operation_id=provider_operation_id,
+        extra_headers=extra_headers,
     )
     status = "sent" if result.get("ok") else "failed"
     if result.get("ok"):
@@ -824,6 +863,7 @@ async def send_with_cascade(
     reply_to: Optional[str] = None,
     unsubscribe_url_value: Optional[str] = None,
     provider_operation_id: Optional[str] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     """Try Resend → Brevo → SMTP; skip providers that hit daily free-tier caps."""
     providers = _configured_providers()
@@ -839,11 +879,11 @@ async def send_with_cascade(
             errors.append(f"{p}:daily_limit")
             continue
         if p == "resend":
-            res = await send_via_resend(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id)
+            res = await send_via_resend(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id, extra_headers=extra_headers)
         elif p == "brevo":
-            res = await send_via_brevo(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id)
+            res = await send_via_brevo(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id, extra_headers=extra_headers)
         else:
-            res = await asyncio.to_thread(send_via_smtp_sync, to, subject, html, text, from_addr, reply_to, unsubscribe_url_value)
+            res = await asyncio.to_thread(send_via_smtp_sync, to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, extra_headers)
         if res.get("ok"):
             (await offload(_bump_daily_sent, p, 1))
             res["daily_used"] = (await offload(_get_daily_sent, p))
@@ -869,6 +909,7 @@ async def send_for_tenant(
     reply_to: str | None = None,
     unsubscribe_url_value: str | None = None,
     provider_operation_id: str | None = None,
+    extra_headers: dict | None = None,
 ) -> dict:
     """Prefer tenant SES (verified domain on our account), else platform cascade."""
     try:
@@ -900,6 +941,7 @@ async def send_for_tenant(
                 from_addr=from_addr,
                 reply_to=reply_to or row.get("reply_to"),
                 unsubscribe_url_value=unsubscribe_url_value,
+                extra_headers=extra_headers,
             )
             return {**result, "provider_operation_id": provider_operation_id} if provider_operation_id else result
         except Exception as e:
@@ -909,5 +951,6 @@ async def send_for_tenant(
         to, subject, html, text, reply_to=reply_to,
         unsubscribe_url_value=unsubscribe_url_value,
         provider_operation_id=provider_operation_id,
+        extra_headers=extra_headers,
     )
     return {**result, "provider_operation_id": provider_operation_id} if provider_operation_id else result

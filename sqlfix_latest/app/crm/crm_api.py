@@ -2334,6 +2334,21 @@ def _public_ses_status(status: dict) -> dict:
     return {key: status[key] for key in ("ok", "ready", "reason", "message", "region") if key in status}
 
 
+@router.get("/{tenant_id}/deliverability")
+def get_deliverability(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
+    """Sending-domain DNS checks plus the bounce/complaint rates that pause sending automatically."""
+    from app.middleware.auth import assert_tenant_match
+    from app.integrations.prod import send_policy, sender_auth
+    from app.integrations.prod.email_outreach import tenant_from_email
+    assert_tenant_match(ctx, tenant_id)
+    tid = str(ctx.tenant_id)
+    domain = send_policy.sending_domain(tenant_from_email(tid) or "")
+    health = send_policy.deliverability_health(tid)
+    return {"ok": True, "domain_auth": sender_auth.check_domain(domain), "health": health,
+            "thresholds": {"hard_bounce_pct": send_policy.PAUSE_HARD_BOUNCE_PCT, "complaint_pct": send_policy.PAUSE_COMPLAINT_PCT,
+                           "min_sends": send_policy.PAUSE_MIN_SENDS, "window_days": send_policy.PAUSE_WINDOW_DAYS}}
+
+
 @router.get("/{tenant_id}/email-settings")
 def get_email_settings(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
     from app.middleware.auth import assert_tenant_match

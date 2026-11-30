@@ -218,10 +218,30 @@ def _inside_campaign_window(policy: dict) -> bool:
 @to_async
 def _reply_requires_stop(tenant_id: str, assignment_id: str, stop_on_reply: bool = True) -> bool:
     rows = (_sb().table("email_replies").select("category")
-            .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id)
-            .in_("category", ["positive", "negative", "opt_out"]).limit(20)
+            .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id).limit(50)
             .execute().data or [])
-    return any(row.get("category") == "opt_out" or stop_on_reply for row in rows)
+    # Any reply from a person stops the sequence: "question" and "unclassified" used to keep sending follow-ups to someone
+    # who had already answered. Out-of-office and bounce notices are machine mail and do not count as a reply.
+    human = [r for r in rows if str(r.get("category") or "").lower() not in {"auto_reply", "bounce", "hard_bounce", "soft_bounce"}]
+    return any(r.get("category") == "opt_out" or stop_on_reply for r in human)
+
+
+async def _thread_of_first_email(enrollment_id: str, tenant_id: str) -> tuple[Optional[str], dict]:
+    """("Re: <first subject>", In-Reply-To/References headers) so follow-ups land in the same conversation as the first email.
+
+    Sent as separate threads, each follow-up looked like a new cold email and lost the context of the first one."""
+    from app.integrations.prod.email_outreach import rfc_message_id
+    first = ((await aexec(_sb().table("email_sequence_sends").select("provider,provider_id").eq("enrollment_id", enrollment_id)
+              .eq("step_number", 1).eq("status", "sent").limit(1))).data or [])
+    if not first or not first[0].get("provider_id"):
+        return None, {}
+    pid = str(first[0]["provider_id"])
+    sent = ((await aexec(_sb().table("email_sends").select("subject").eq("tenant_id", tenant_id).eq("provider_id", pid).limit(1))).data or [])
+    subject = str((sent[0] if sent else {}).get("subject") or "").strip()
+    mid = await rfc_message_id(str(first[0].get("provider") or ""), pid)
+    if subject and not subject.lower().startswith("re:"):
+        subject = f"Re: {subject}"
+    return (subject or None), ({"In-Reply-To": mid, "References": mid} if mid else {})
 
 
 @to_async
@@ -497,11 +517,19 @@ async def process_due_sends(limit: int = 200) -> dict:
                         subject, body_html, body_text = copy["subject"], copy["body_html"], copy.get("body_text") or ""
                     except Exception:
                         logger.warning("AI campaign copy failed; using sequence template", exc_info=True)
+                thread_headers: dict = {}
+                if step_no > 1 and os.getenv("SEQUENCE_THREAD_FOLLOWUPS", "1") != "0":
+                    try:
+                        thread_subject, thread_headers = await _thread_of_first_email(enr["id"], enr["tenant_id"])
+                        subject = thread_subject or subject
+                    except Exception:
+                        logger.warning("follow-up threading lookup failed; sending as a new thread", exc_info=True)
                 await _asyncio.sleep(send_policy.jitter_seconds())
                 result = await send_to_lead(
                     enr["tenant_id"], enr["assignment_id"], subject,
                     body_html, body_text, enforce_policy=True, campaign_id=campaign_id,
                     provider_operation_id=f"leadx:sequence:{send_id}",
+                    extra_headers=thread_headers or None,
                     require_verified_email=bool(campaign_policy.get("require_verified_email", True)) if campaign_id else True,
                     exclude_eu_uk=bool(campaign_policy.get("exclude_eu_uk", True)) if campaign_id else True,
                 )

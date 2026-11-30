@@ -8,6 +8,7 @@ import { getApiBase } from "@/lib/config";
 import { getSupabase } from "@/lib/supabaseClient";
 import { Badge, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
+import { DeliverabilityPanel } from "@/components/email/DeliverabilityPanel";
 
 type DnsRec = { type?: string; name?: string; value?: string };
 type Settings = {
@@ -278,6 +279,8 @@ export default function EmailSettingsPage() {
           </ol>
         </Panel>
       </div>
+
+      <DeliverabilityPanel />
 
       {dns.length > 0 && (
         <Panel title="DNS records to add" description="Add these CNAMEs at Cloudflare, GoDaddy, Namecheap, etc. Status above updates when verification succeeds." bodyClassName="p-0">

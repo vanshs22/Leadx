@@ -48,8 +48,12 @@ def _copy(monkeypatch, auto_send, llm):
     return run(ac.get_or_create_copy("c1", "e1", "a1", 1, "Hi", "<p>Hi</p>", "Hi")), db
 
 
-GROUNDED = {"ok": True, "provider": "openai", "subject": "Acme Roofing", "body_html": "<p>Acme Roofing in Austin has 80 reviews.</p>",
-            "body_text": "Acme Roofing in Austin has 80 reviews.", "evidence": {}}
+GROUNDED = {"ok": True, "provider": "openai", "subject": "Acme Roofing", "body_html": "<p>Acme Roofing in Austin has 80 reviews. Worth a quick call?</p>",
+            "body_text": "Acme Roofing in Austin has 80 reviews. Worth a quick call?", "evidence": {}}
+SPAMMY = {"ok": True, "provider": "openai", "subject": "Acme Roofing",
+          "body_html": "<p>Acme Roofing in Austin has 80 reviews. Act now, 100% free, guaranteed, risk-free! "
+                       "<a href='https://a.example'>a</a> <a href='https://b.example'>b</a> <a href='https://c.example'>c</a> <a href='https://d.example'>d</a></p>",
+          "body_text": "Acme Roofing in Austin has 80 reviews. Act now, 100% free, guaranteed, risk-free!", "evidence": {}}
 UNGROUNDED = {"ok": True, "provider": "openai", "subject": "Hello", "body_html": "<p>I noticed your website uses an outdated checkout and you recently hired five engineers.</p>",
               "body_text": "I noticed your website uses an outdated checkout and you recently hired five engineers.", "evidence": {}}
 
@@ -85,3 +89,8 @@ def test_the_sequence_gate_requires_exactly_true():
     from app.integrations.prod import sequences
     src = inspect.getsource(sequences.process_due_sends)
     assert 'draft.get("approved") is not True' in src and 'is False' not in src.split('draft.get("approved")')[1][:20]
+
+
+def test_auto_send_holds_a_spammy_or_link_heavy_draft(monkeypatch):
+    copy, _ = _copy(monkeypatch, auto_send=True, llm=SPAMMY)
+    assert copy["approved"] is False and copy["evidence"]["lint_held_for_review"]

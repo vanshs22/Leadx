@@ -85,6 +85,12 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
         if check.get("review_required"):
             approved = False
             result["evidence"] = {**(result.get("evidence") or {}), "claims_held_for_review": [x["sentence"][:160] for x in check["risky_claims"]][:5]}
+        # Spam wording, more than three links or no ask: hold for a human instead of auto-sending it to strangers.
+        from app.integrations.prod.email_composer import check_body, check_subject
+        lint = check_body(result.get("body_html") or result.get("body_text") or "")
+        if lint.get("verdict") in {"poor", "empty"} or check_subject(result.get("subject") or "").get("verdict") in {"poor", "empty"}:
+            approved = False
+            result["evidence"] = {**(result.get("evidence") or {}), "lint_held_for_review": [i["message"] for i in lint.get("issues", []) if i.get("level") != "success"][:5]}
     row = {
         "campaign_id": campaign_id, "enrollment_id": enrollment_id, "assignment_id": assignment_id,
         "step_number": step_number, "subject": result["subject"], "body_html": result["body_html"],

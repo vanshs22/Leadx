@@ -313,3 +313,47 @@ async def test_reap_stuck_sending_advances_sent_releases_unsent_ignores_fresh(fa
     assert by["sent"]["current_step"] == 1 and by["sent"]["status"] == "active"
     assert by["unsent"]["current_step"] == 0 and by["unsent"]["status"] == "active"
     assert by["fresh"]["status"] == "sending"
+
+
+@pytest.mark.asyncio
+async def test_follow_up_replies_in_the_first_emails_thread(fake_supabase, monkeypatch):
+    monkeypatch.setattr(sequences, "get_supabase", lambda: fake_supabase)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    fake_supabase.store.update({
+        "email_sequences": [{"id": "seq1", "tenant_id": "t1", "name": "Demo", "status": "active"}],
+        "email_sequence_steps": [
+            {"id": "s1", "sequence_id": "seq1", "step_number": 1, "delay_days": 0, "subject": "Quick question", "body_html": "Hi"},
+            {"id": "s2", "sequence_id": "seq1", "step_number": 2, "delay_days": 0, "subject": "Following up", "body_html": "Bump"},
+        ],
+        "email_sequence_enrollments": [{"id": "e1", "tenant_id": "t1", "sequence_id": "seq1", "assignment_id": "a1",
+                                        "current_step": 0, "status": "active", "next_send_at": "2000-01-01T00:00:00+00:00"}],
+        "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
+        "leads_global": [{"id": "l1", "name": "Acme", "email": "owner@acme.com", "state": "TX"}],
+        "email_replies": [], "email_sends": [],
+    })
+    monkeypatch.setattr("app.integrations.prod.send_policy.can_send_now", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr("app.integrations.prod.send_policy.jitter_seconds", lambda: 0)
+    calls: list = []
+
+    async def send(tenant_id, assignment_id, subject, *a, **k):
+        calls.append((subject, k.get("extra_headers")))
+        fake_supabase.store["email_sends"].append({"tenant_id": tenant_id, "provider_id": f"msg-{len(calls)}", "subject": subject})
+        return {"ok": True, "provider": "ses", "provider_id": f"msg-{len(calls)}"}
+    monkeypatch.setattr("app.integrations.prod.email_outreach.send_to_lead", send)
+
+    await sequences.process_due_sends(limit=10)
+    fake_supabase.rows("email_sequence_enrollments")[0]["next_send_at"] = "2000-01-01T00:00:00+00:00"  # make step 2 due now
+    await sequences.process_due_sends(limit=10)
+    assert calls[0] == ("Quick question", None)
+    assert calls[1] == ("Re: Quick question", {"In-Reply-To": "<msg-1@email.amazonses.com>", "References": "<msg-1@email.amazonses.com>"})
+
+
+@pytest.mark.asyncio
+async def test_rfc_message_id_per_provider(monkeypatch):
+    from app.integrations.prod.email_outreach import rfc_message_id
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    assert await rfc_message_id("ses", "abc") == "<abc@eu-west-1.amazonses.com>"
+    assert await rfc_message_id("smtp", "<x@acme.com>") == "<x@acme.com>"
+    assert await rfc_message_id("brevo", "<y@smtp-relay.brevo.com>") == "<y@smtp-relay.brevo.com>"
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    assert await rfc_message_id("resend", "uuid-1") is None and await rfc_message_id("ses", "") is None

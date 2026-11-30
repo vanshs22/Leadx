@@ -660,6 +660,7 @@ export interface DiscoveryRequestStatus {
 }
 
 export const crm = {
+  deliverability: (tenantId: string) => api<any>(`/crm/${tenantId}/deliverability`),
   dashboard: (tenantId: string) => api<DashboardResponse>(`/crm/${tenantId}/dashboard`),
 
   leads: (tenantId: string, params: Record<string, string | number | undefined> = {}) => {
