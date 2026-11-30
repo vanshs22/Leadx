@@ -12,10 +12,10 @@ const proof: Array<{ icon: IconName; label: string; title: string; body: string 
 ];
 
 const metrics = [
-  { value: "9", label: "tracked stages from discovery to delivery" },
+  { value: "$0", label: "per seat: invite your whole team on any plan" },
   { value: "14-day", label: "quality guarantee on bad-lead reports" },
   { value: "8,000", label: "qualified leads a month on the Agency plan" },
-  { value: "$0", label: "to start on the Free plan, no card required" },
+  { value: "100", label: "free verified leads a month, no card required" },
 ];
 
 const steps = [
@@ -58,10 +58,11 @@ export default function Landing() {
           <a href="#how" className="landing-nav-link">How it works</a>
           <a href="#quality" className="landing-nav-link">Quality</a>
           <Link href="/pricing" className="landing-nav-link">Pricing</Link>
+          <Link href="/compare" className="landing-nav-link">Compare</Link>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/login" className="landing-nav-link">Sign in</Link>
-          <Link href="/sample" className="landing-nav-cta">Get a sample <Icon name="arrow" size={15} /></Link>
+          <Link href="/signup" className="landing-nav-cta">Start free <Icon name="arrow" size={15} /></Link>
         </div>
       </nav>
 
@@ -72,19 +73,19 @@ export default function Landing() {
         <div className="relative z-10 max-w-2xl">
           <div className="landing-eyebrow"><span className="landing-live-dot" aria-hidden="true" /> Agency growth infrastructure</div>
           <h1 className="mt-6 font-display text-[2.625rem] font-semibold leading-[1.04] tracking-[-0.035em] text-white sm:text-[3.5rem] lg:text-[4.25rem]">
-            Better leads.<br /><span className="landing-accent">Better reasons</span><br />to reach out.
+            Every business<br />in your market.<br /><span className="landing-accent">Verified before you pay.</span>
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-brand-200 sm:text-[1.0625rem] sm:leading-8">
-            LeadX turns local market signals into curated opportunities your agency can actually work, then keeps discovery, outreach, replies, and revenue moving together.
+            LeadX searches maps, directories and the open web page by page and suburb by suburb, finds the owner, email and phone, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
-            <Link href="/sample" className="landing-primary">See a free sample <Icon name="arrow" size={16} /></Link>
-            <Link href="/pricing" className="landing-secondary">Explore the model</Link>
+            <Link href="/signup" className="landing-primary">Start free, no card <Icon name="arrow" size={16} /></Link>
+            <Link href="/sample" className="landing-secondary">See a free sample</Link>
           </div>
           <ul className="mt-9 flex flex-wrap gap-x-6 gap-y-2 text-[0.8125rem] font-medium text-brand-300" aria-label="Principles">
-            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Evidence first</li>
-            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Agency owned</li>
-            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Credit protected</li>
+            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Source shown on every field</li>
+            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Dead contacts credited back</li>
+            <li className="flex items-center gap-2"><Icon name="check" size={14} className="text-signal-300" /> Unlimited teammates</li>
           </ul>
         </div>
 
@@ -246,8 +247,8 @@ export default function Landing() {
             <p className="mt-2 text-sm text-brand-200">No signup required for the preview.</p>
           </div>
           <div className="flex flex-wrap gap-3">
-            <Link href="/sample" className="landing-primary">Get a free sample <Icon name="arrow" size={16} /></Link>
-            <Link href="/login" className="landing-secondary">Sign in</Link>
+            <Link href="/signup" className="landing-primary">Start free <Icon name="arrow" size={16} /></Link>
+            <Link href="/sample" className="landing-secondary">Get a free sample</Link>
           </div>
         </div>
       </section>
@@ -257,6 +258,7 @@ export default function Landing() {
           <div className="flex items-center gap-2"><span className="landing-mark landing-mark-small">LX<span /></span><span>LeadX · agency revenue intelligence</span></div>
           <nav className="flex flex-wrap gap-5" aria-label="Legal">
             <Link href="/pricing" className="hover:text-white">Pricing</Link>
+            <Link href="/compare" className="hover:text-white">Compare</Link>
             <Link href="/privacy" className="hover:text-white">Privacy</Link>
             <Link href="/terms" className="hover:text-white">Terms</Link>
             <Link href="/security" className="hover:text-white">Security</Link>

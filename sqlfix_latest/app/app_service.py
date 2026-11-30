@@ -940,6 +940,13 @@ except Exception as e:
     emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="email_verification_api", outcome="module_unavailable", error_code=telemetry_error_code(e))
 
 try:
+    from app.api.prod.workspace_api import router as workspace_router
+    app.include_router(workspace_router)
+    logger.info("Mounted /auth/workspace self-serve")
+except Exception as e:
+    emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="workspace_api", outcome="module_unavailable", error_code=telemetry_error_code(e))
+
+try:
     from app.api.prod.support_api import client_router as support_client_router, admin_router as support_admin_router
     app.include_router(support_client_router)
     app.include_router(support_admin_router)

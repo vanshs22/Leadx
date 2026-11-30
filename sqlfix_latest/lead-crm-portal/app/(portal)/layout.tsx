@@ -14,7 +14,7 @@ import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Icon } from "@/components/ui/Icon";
 import Link from "next/link";
 
-const PUBLIC_PATHS = ["/login", "/signup", "/accept-invite", "/verify-email"];
+const PUBLIC_PATHS = ["/login", "/signup", "/accept-invite", "/verify-email", "/forgot-password", "/reset-password"];
 
 const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Overview", growth: "Growth", today: "Today", intelligence: "Intelligence", agents: "Agents", approvals: "Approvals",
