@@ -11,6 +11,7 @@ import { getTenantId } from "@/lib/tenant";
 import { useEffect } from "react";
 import { QuietBreadcrumbs } from "@/components/ui/Primitives";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { UsageMeter } from "@/components/layout/UsageMeter";
 import { Icon } from "@/components/ui/Icon";
 import Link from "next/link";
 
@@ -73,6 +74,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
           <div className="topbar sticky top-0 z-30 hidden h-14 items-center justify-between gap-4 px-6 md:flex lg:px-8">
             <QuietBreadcrumbs items={[{ label: "Workspace", href: "/dashboard" }, ...crumbs(path)]} />
             <div className="flex items-center gap-2">
+              <UsageMeter />
               <RealtimeStatus />
               <Link href="/search" className="quiet-action"><Icon name="search" size={14} /><span>Search prospects</span><span className="kbd">⌘K</span></Link>
               <NotificationBell />

@@ -130,3 +130,11 @@ async def test_zip_codes_parses_and_formats(monkeypatch):
     geo_subareas._ZIP_CACHE["austin|TX"] = ["78701", "78702"]
     assert await geo_subareas.zip_codes("Austin, TX") == ["Austin, TX 78701", "Austin, TX 78702"]
     assert await geo_subareas.zip_codes("London") == [] and await geo_subareas.zip_codes("Austin, Texas") == []
+
+
+def test_sample_pack_matches_the_industry_names_runs_store():
+    from app.integrations.prod.sample_pack import category_patterns
+    pats = category_patterns("roofing")
+    assert any(p in "roofer" for p in pats) and any(p in "roofing contractor" for p in pats)
+    assert any(p in "lawn care service" for p in category_patterns("landscaper"))
+    assert all("," not in p and "(" not in p for p in category_patterns("a,b (c)"))  # safe inside a PostgREST or= filter
