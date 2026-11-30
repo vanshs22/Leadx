@@ -69,3 +69,32 @@ def match_send(provider_id: Optional[str], referenced: list[str]) -> bool:
     """Whether a stored email_sends.provider_id is one of the referenced Message-IDs (SES ids appear inside the host part)."""
     pid = str(provider_id or "").strip().strip("<>")
     return bool(pid) and any(pid == r or pid in r or r.startswith(pid) for r in referenced)
+
+
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_RETURN = r"(?:back|return(?:ing)?|returns|out of (?:the )?office|away|until|through|till)"
+
+
+def ooo_return_date(body: str, today=None):
+    """The date an out-of-office says the person is back, or None. Reads "back on December 8", "until 8 Dec", "return 12/08".
+
+    Only dates within the next 60 days are trusted; anything else is more likely a signature or a quoted date."""
+    import re
+    from datetime import date, timedelta
+    today = today or date.today()
+    text = (body or "").lower()[:1500]
+    candidates = []
+    for m in re.finditer(_RETURN + r"[^.\n]{0,40}?\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(" + "|".join(_MONTHS) + r")[a-z]*|(" + "|".join(_MONTHS) + r")[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?)", text):
+        day, mon = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        candidates.append((_MONTHS[mon[:3]], int(day)))
+    for m in re.finditer(_RETURN + r"[^.\n]{0,40}?\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b", text):
+        candidates.append((int(m.group(1)), int(m.group(2))))  # US order, as LeadX sends to US/CA by default
+    for month, day in candidates:
+        for year in (today.year, today.year + 1):
+            try:
+                d = date(year, month, day)
+            except ValueError:
+                break
+            if today <= d <= today + timedelta(days=60):
+                return d
+    return None

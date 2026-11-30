@@ -371,3 +371,25 @@ def test_sequence_stats_count_replies_per_contacted_lead(fake_supabase):
     assert (st["contacted"], st["sent"], st["replied"], st["positive"]) == (4, 5, 2, 1)  # an out-of-office is not a reply
     assert st["reply_rate"] == 50.0 and st["positive_rate"] == 25.0
     assert sequences.sequence_stats(fake_supabase, "t1", [])["reply_rate"] is None
+
+
+@pytest.mark.asyncio
+async def test_out_of_office_pushes_the_next_follow_up_past_the_return_date(fake_supabase, monkeypatch):
+    from datetime import date, timedelta
+    from app.integrations.prod import inbound_email
+    monkeypatch.setattr(inbound_email, "get_supabase", lambda: fake_supabase)
+    back = date.today() + timedelta(days=10)
+    fake_supabase.store.update({
+        "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
+        "leads_global": [{"id": "l1", "email": "owner@acme.com"}],
+        "email_replies": [],
+        "email_sequence_enrollments": [{"id": "e1", "tenant_id": "t1", "assignment_id": "a1", "status": "active",
+                                        "next_send_at": "2000-01-01T00:00:00+00:00"}],
+    })
+    raw = ("From: owner@acme.com\r\nTo: replies+t1@example.com\r\nSubject: Automatic reply: Quick question\r\n"
+           "Auto-Submitted: auto-replied\r\nMessage-ID: <ooo1@acme.com>\r\n\r\n"
+           f"I am out of the office and will be back on {back.strftime('%B')} {back.day}.\r\n")
+    out = await inbound_email.handle_reply(raw, tenant_id="t1")
+    assert out["category"] == "auto_reply" and out["resume_after"] == back.isoformat()
+    enr = fake_supabase.rows("email_sequence_enrollments")[0]
+    assert enr["status"] == "active" and enr["next_send_at"].startswith((back + timedelta(days=1)).isoformat())

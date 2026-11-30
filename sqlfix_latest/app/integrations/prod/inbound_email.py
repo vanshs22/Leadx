@@ -20,6 +20,7 @@ import json
 import logging
 import re
 from email.header import decode_header
+from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from typing import Optional
 
@@ -262,7 +263,17 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
             "tenant_id": tenant_id, "assignment_id": assignment_id, "from_email": from_email, "subject": subject,
             "body_text": body[:2000], "category": "auto_reply", "message_id": message_id or None,
         })))
-        return {"ok": True, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": "auto_reply", "auto_reply": True}
+        back = ic.ooo_return_date(body)
+        if back and assignment_id:
+            # Hold the next follow-up until the day after they are back, so it is not buried under a week of unread mail.
+            resume = datetime.combine(back + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).replace(hour=14).isoformat()
+            try:
+                (await aexec(sb.table("email_sequence_enrollments").update({"next_send_at": resume, "deferred_reason": "out_of_office"})
+                             .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id).eq("status", "active").lt("next_send_at", resume)))
+            except Exception:
+                logger.warning("out-of-office reschedule failed for %s", assignment_id, exc_info=True)
+        return {"ok": True, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": "auto_reply", "auto_reply": True,
+                "resume_after": back.isoformat() if back else None}
 
     category = keyword_category(body) or await llm_category(body)
     from app.integrations.prod.reply_intelligence import score_reply

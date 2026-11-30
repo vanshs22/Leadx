@@ -62,3 +62,14 @@ def test_sender_auth_flags_missing_and_duplicate_records():
     bad = evaluate("acme.com", ["v=spf1 a ~all", "v=spf1 mx ~all"], [])
     assert not bad["ok"] and len(bad["problems"]) == 2 and bad["spf"] is None
     assert evaluate("acme.com", None, None)["problems"][0].startswith("DNS did not answer")
+
+
+def test_out_of_office_return_date_is_read_and_bounded():
+    from datetime import date
+    from app.integrations.prod.inbound_classify import ooo_return_date
+    today = date(2026, 11, 30)
+    assert ooo_return_date("I'm out of the office and will be back on December 8th.", today) == date(2026, 12, 8)
+    assert ooo_return_date("Away until 3 Jan, limited access to email.", today) == date(2027, 1, 3)
+    assert ooo_return_date("I return 12/10. For urgent matters call the office.", today) == date(2026, 12, 10)
+    assert ooo_return_date("Thanks for your email, I will reply soon.", today) is None
+    assert ooo_return_date("Back on June 20.", today) is None  # more than 60 days out: probably not a return date
