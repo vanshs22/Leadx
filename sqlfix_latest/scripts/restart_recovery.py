@@ -202,8 +202,10 @@ def run_restart_sequence(state_path: Path, sequence: Iterable[str]) -> dict[str,
 def compose_contract(compose_path: Path) -> dict[str, Any]:
     text = compose_path.read_text(encoding="utf-8")
     missing = [service for service in CORE_SERVICES if f"  {service}:" not in text]
-    required = ("WORKER_ID=${WORKER_ID:-leadx-worker}", 'restart: "on-failure:5"', "/health/ready")
+    required = ("WORKER_ID=${WORKER_ID:-leadx-worker}", 'restart: "on-failure:5"')
     missing.extend(fragment for fragment in required if fragment not in text)
+    if "/health/ready" not in text and "/health/live" not in text:  # local compose probes liveness; production probes readiness
+        missing.append("/health/ready")
     return {"environment_mode": "local_static", "convergence_deadline_seconds": CONVERGENCE_DEADLINE_SECONDS, "result": "PASS" if not missing else "FAIL", "missing": missing}
 
 

@@ -16,6 +16,7 @@ Orchestrator merges, dedupes by fingerprint, and can prefer multi-hit businesses
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
 import re
@@ -35,7 +36,8 @@ from app.integrations.prod.discovery_runtime import (
 
 logger = logging.getLogger("lead_engine.multi_source")
 
-SERPER_MAPS = "https://google.serper.dev/maps"
+# /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
+SERPER_MAPS = "https://google.serper.dev/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 
 # Default mix — no single source dominates
@@ -72,10 +74,10 @@ DEFAULT_QUERIES = {
 }
 
 
-async def _serper_search(query: str, num: int = 10) -> list[dict]:
-    """Organic web search: SearXNG (all pages) first, Serper only as paid fallback."""
+async def _serper_search(query: str, num: int = 10, pages: int | None = None) -> list[dict]:
+    """Organic web search: SearXNG (all pages) first, Serper only as paid fallback. ``pages`` bounds how deep to page."""
     from app.integrations.prod.web_search import web_search
-    return await web_search(query)
+    return await web_search(query, pages)
 
 
 async def _decodo_search(query: str, num: int = 10) -> list[dict]:
@@ -105,13 +107,13 @@ async def _decodo_search(query: str, num: int = 10) -> list[dict]:
         return []
 
 
-async def _web_search(query: str, num: int = 10) -> list[dict]:
+async def _web_search(query: str, num: int = 10, pages: int | None = None) -> list[dict]:
     """Use optional Decodo search first, then spend Serper only for a gap."""
     decodo = await _decodo_search(query, num)
-    return decodo or await _serper_search(query, num)
+    return decodo or await _serper_search(query, num, pages)
 
 
-async def _serper_maps(query: str, location: str, num: int = 20) -> list[dict]:
+async def _serper_maps(query: str, location: str, num: int = 20, page: int = 1) -> list[dict]:
     """Maps search. Never send ll:null — Serper returns 400 for null ll."""
     q = f"{(query or '').strip()} {(location or '').strip()}".strip()
     if len(q) < 2:
@@ -120,7 +122,10 @@ async def _serper_maps(query: str, location: str, num: int = 20) -> list[dict]:
 
     async def _call(api_key: str) -> list[dict]:
         # Only include fields Serper accepts; omit ll entirely (null → 400)
-        payload = {"q": q, "num": num}
+        # Never send "num": with it Serper returns page 1 only (page 2+ come back empty). Without it each page holds 10 places.
+        payload = {"q": q}
+        if page > 1:
+            payload["page"] = int(page)
         async with httpx.AsyncClient(timeout=30) as client:
             r = await client.post(
                 SERPER_MAPS,
@@ -244,24 +249,107 @@ def _from_organic(
 
 # ─── Per-source collectors ───────────────────────────────────────────────────
 
+# A pipeline run calls discovery once per round with the same arguments. Without a cursor each round re-reads page 1 and
+# finds only duplicates, so a run could never get past the first few pages. The cursor is scoped to one run (a ContextVar
+# set by start_run_cursor) and records the next page per (lane, location, query); None means "no run": always start at page 1.
+_RUN_CURSOR: contextvars.ContextVar[dict | None] = contextvars.ContextVar("leadx_discovery_cursor", default=None)
+def MAPS_MAX_PAGES() -> int:  # read at call time so ops and tests can change it
+    return max(1, int(os.getenv("LEADX_MAPS_MAX_PAGES", "40")))
+
+
+def WEB_MAX_PAGES() -> int:
+    return max(1, int(os.getenv("LEADX_WEB_MAX_PAGES", "10")))
+
+
+def start_run_cursor() -> dict:
+    cursor: dict = {}
+    _RUN_CURSOR.set(cursor)
+    return cursor
+
+
+def _cursor_key(*parts: str) -> str:
+    return "|".join(str(p).strip().lower() for p in parts)
+
+
+async def _maps_scan(industry: str, location: str, queries: list[str], budget: int, seen: set[str], stale_limit: int = 2) -> list[dict]:
+    """Page every query to its end (or the budget), round-robin so one query cannot starve the others.
+
+    A query is finished when a page is empty or adds nothing new; a finished query stays finished for the rest of the run."""
+    cursor = _RUN_CURSOR.get()
+    out: list[dict] = []
+    live = {q: 1 for q in queries}  # query -> next page
+    done: set[str] = set()
+    for q in queries:
+        state = (cursor or {}).get(_cursor_key("maps", location, q))
+        if state == "done":
+            done.add(q)
+        elif state:
+            live[q] = int(state)
+    stale: dict[str, int] = defaultdict(int)
+    window = max(1, int(os.getenv("LEADX_MAPS_PAGE_CONCURRENCY", "4")))  # pages are 2-4s each; read a window at once
+    last_page = MAPS_MAX_PAGES()
+    capped = False
+    while not capped and len(out) < budget and len(done) < len(queries):
+        active = [q for q in queries if q not in done]
+        # Page 1 alone first: most sub-areas have one sparse page, so a window there would spend credits on empty pages.
+        need = -(-(budget - len(out)) // (10 * max(1, len(active))))  # pages per query the remaining budget can use (10 places a page)
+        span = {q: 1 if live[q] == 1 else max(1, min(window, need)) for q in active}
+        jobs = [(q, pg) for q in active for pg in range(live[q], min(live[q] + span[q], last_page + 1))]
+        for q in active:
+            if live[q] > last_page:
+                done.add(q)
+        if not jobs:
+            break
+        fetched = dict(zip(jobs, await asyncio.gather(*[_serper_maps(q, location, num=20, page=pg) for q, pg in jobs])))
+        for q in active:
+            for pg in range(live[q], min(live[q] + span[q], last_page + 1)):
+                raw = fetched[(q, pg)]
+                fresh = 0
+                for r in raw:
+                    if len(out) >= budget:  # hard cap: stop mid-page and leave the cursor on it, the next round re-reads it
+                        capped = True
+                        break
+                    lead = _from_maps(r, industry, location)
+                    if not lead or lead["fingerprint"] in seen:
+                        continue
+                    seen.add(lead["fingerprint"])
+                    out.append(lead)
+                    fresh += 1
+                if capped:
+                    live[q] = pg
+                    break
+                live[q] = pg + 1
+                stale[q] = 0 if fresh else stale[q] + 1
+                if len(raw) < 10 or stale[q] >= stale_limit:  # /places pages hold 10; a short page is the last one
+                    done.add(q)
+                    break
+            if cursor is not None:
+                cursor[_cursor_key("maps", location, q)] = "done" if q in done else live[q]
+            if capped:
+                break
+        await asyncio.sleep(0.15)
+    return out
+
+
 async def source_maps(industry: str, location: str, queries: list[str], budget: int) -> list[dict]:
+    """The location first, then (while budget remains) its suburbs and neighbouring towns: one search tops out near 120 places."""
     budget = max(0, int(budget or 0))
     if budget == 0:
         return _route_output([], source="maps", industry=industry, location=location, requested_limit=0)
-    out: list[dict] = []
     seen: set[str] = set()
-    per_q = max(5, budget // max(1, len(queries)))
-    for q in queries:
-        raw = await _serper_maps(q, location, num=per_q)
-        for r in raw:
-            lead = _from_maps(r, industry, location)
-            if not lead or lead["fingerprint"] in seen:
-                continue
-            seen.add(lead["fingerprint"])
-            out.append(lead)
+    out = await _maps_scan(industry, location, queries, budget, seen)
+    if len(out) < budget:
+        from app.integrations.prod.geo_subareas import sub_areas, zip_codes
+        # ZIPs first: they stay inside the city the user asked for; suburbs and nearby towns come after.
+        areas = await zip_codes(location) + await sub_areas(location)
+        step = max(1, int(os.getenv("LEADX_AREA_CONCURRENCY", "4")))
+        for i in range(0, len(areas), step):
             if len(out) >= budget:
-                return _route_output(out, source="maps", industry=industry, location=location, query="|".join(queries), requested_limit=budget)
-        await asyncio.sleep(0.15)
+                break
+            # A sub-area search soon repeats what the city search found; stop at the first page that adds nothing new.
+            for rows in await asyncio.gather(*[_maps_scan(industry, a, queries[:2], budget - len(out), seen, stale_limit=1) for a in areas[i:i + step]]):
+                out += rows
+        out = out[:budget]  # concurrent areas can overshoot by a few; the budget stays a hard cap
     return _route_output(out, source="maps", industry=industry, location=location, query="|".join(queries), requested_limit=budget)
 
 
@@ -324,70 +412,60 @@ async def source_instagram(industry: str, location: str, budget: int) -> list[di
     return _route_output(out, source="instagram", industry=industry, location=location, requested_limit=budget)
 
 
-async def source_web(industry: str, location: str, queries: list[str], budget: int) -> list[dict]:
-    budget = max(0, int(budget or 0))
-    if budget == 0:
-        return _route_output([], source="web", industry=industry, location=location, requested_limit=0)
+async def _paged_organic(queries: list[str], budget: int, make_lead, *, source: str, industry: str, location: str, skip=None) -> list[dict]:
+    """Run each query to its last result page (or the budget). A query that adds no new lead stops early."""
     out: list[dict] = []
     seen: set[str] = set()
-    qlist = [
-        f'{queries[0]} "{location}" official website',
-        f'{industry} near {location} -job -salary',
-        f'best {industry} {location}',
-    ]
-    for q in qlist:
-        results = await _web_search(q, num=10)
+    for q in queries:
+        results = await _web_search(q, num=10, pages=WEB_MAX_PAGES())
         for item in results:
-            lead = _from_organic(item, industry, location, "web")
+            if skip and skip(item):
+                continue
+            lead = make_lead(item)
             if not lead or lead["fingerprint"] in seen:
                 continue
             seen.add(lead["fingerprint"])
             out.append(lead)
             if len(out) >= budget:
-                return _route_output(out, source="web", industry=industry, location=location, query="|".join(queries), requested_limit=budget)
+                return _route_output(out, source=source, industry=industry, location=location, query="|".join(queries), requested_limit=budget)
         await asyncio.sleep(0.1)
-    return _route_output(out, source="web", industry=industry, location=location, query="|".join(queries), requested_limit=budget)
+    return _route_output(out, source=source, industry=industry, location=location, query="|".join(queries), requested_limit=budget)
+
+
+async def source_web(industry: str, location: str, queries: list[str], budget: int) -> list[dict]:
+    budget = max(0, int(budget or 0))
+    if budget == 0:
+        return _route_output([], source="web", industry=industry, location=location, requested_limit=0)
+    qlist = [f'{q} "{location}" official website' for q in queries[:4]] + [
+        f'{industry} near {location} -job -salary',
+        f'best {industry} {location}',
+        f'{industry} companies in {location} contact',
+    ]
+    return await _paged_organic(qlist, budget, lambda item: _from_organic(item, industry, location, "web"),
+                                source="web", industry=industry, location=location)
 
 
 async def source_yelp(industry: str, location: str, budget: int) -> list[dict]:
     budget = max(0, int(budget or 0))
     if budget == 0:
         return _route_output([], source="yelp", industry=industry, location=location, requested_limit=0)
-    out: list[dict] = []
-    seen: set[str] = set()
-    q = f'site:yelp.com {industry} {location}'
-    results = await _serper_search(q, num=min(15, budget + 5))
-    for item in results:
-        lead = _from_organic(item, industry, location, "yelp", domain_hint="yelp.com")
-        if not lead or lead["fingerprint"] in seen:
-            continue
-        seen.add(lead["fingerprint"])
-        out.append(lead)
-        if len(out) >= budget:
-            break
-    return _route_output(out, source="yelp", industry=industry, location=location, query=q, requested_limit=budget)
+    qlist = [f'site:yelp.com/biz {industry} {location}', f'site:yelp.com {industry} {location}']
+    return await _paged_organic(qlist, budget, lambda item: _from_organic(item, industry, location, "yelp", domain_hint="yelp.com"),
+                                source="yelp", industry=industry, location=location)
 
 
 async def source_facebook(industry: str, location: str, budget: int) -> list[dict]:
     budget = max(0, int(budget or 0))
     if budget == 0:
         return _route_output([], source="facebook", industry=industry, location=location, requested_limit=0)
-    out: list[dict] = []
-    seen: set[str] = set()
-    q = f'site:facebook.com {industry} {location} pages'
-    results = await _serper_search(q, num=min(15, budget + 5))
-    for item in results:
+    qlist = [f'site:facebook.com {industry} {location} pages', f'site:facebook.com "{industry}" "{location}" about']
+
+    def post_link(item: dict) -> bool:
         link = (item.get("link") or "").lower()
-        if "/posts/" in link or "/photos/" in link or "/reel" in link:
-            continue
-        lead = _from_organic(item, industry, location, "facebook", domain_hint="facebook.com")
-        if not lead or lead["fingerprint"] in seen:
-            continue
-        seen.add(lead["fingerprint"])
-        out.append(lead)
-        if len(out) >= budget:
-            break
-    return _route_output(out, source="facebook", industry=industry, location=location, query=q, requested_limit=budget)
+        return "/posts/" in link or "/photos/" in link or "/reel" in link or "/videos/" in link
+
+    return await _paged_organic(qlist, budget, lambda item: _from_organic(item, industry, location, "facebook", domain_hint="facebook.com"),
+                                source="facebook", industry=industry, location=location, skip=post_link)
 
 
 # ─── Merge: multi-source hits boost quality ──────────────────────────────────
@@ -594,7 +672,8 @@ async def discover_multi_source(
 
     enabled = {**DEFAULT_SOURCES, **(sources or {})}
     budgets = {**DEFAULT_BUDGET, **(budget or {})}
-    qlist = list(queries or DEFAULT_QUERIES.get(industry.lower().replace(" ", ""), [industry]))
+    from app.integrations.prod.industry_terms import terms
+    qlist = list(queries or DEFAULT_QUERIES.get(industry.lower().replace(" ", "")) or terms(industry) or [industry])
     if target_metric not in {"assigned", "delivered"}:
         raise ValueError("target_metric must be assigned or delivered")
     route_events: list[dict[str, Any]] = []

@@ -3,7 +3,7 @@ Production scoring, quality gate, exclusivity, quota.
 """
 from __future__ import annotations
 
-from app.services.aio import aexec, to_async
+from app.services.aio import aexec, offload, to_async
 import logging
 import os
 from datetime import datetime, timezone, timedelta
@@ -900,6 +900,9 @@ async def assign_lead(
         )
     except Exception as exc:
         logger.debug("Task-16 assignment projections skipped: %s", type(exc).__name__)
+
+    from app.integrations.prod.outbound_sync import enqueue_push
+    await offload(enqueue_push, str(tenant_id), str(assignment_id))
 
     return {"assigned": True, "reason": "ok", "assignment_id": assignment_id, "run_id": run_id, **crm_projection}
 

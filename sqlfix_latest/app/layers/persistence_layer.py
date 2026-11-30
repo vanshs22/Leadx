@@ -137,7 +137,15 @@ def upsert_enrichment(lead_id:str,lead:dict)->None:
     try:
         sb.table("enrichment").upsert(payload,on_conflict="lead_id").execute()
         # Keep the CRM-facing global projection from retaining a URL as email.
-        sb.table("leads_global").update({"email": email}).eq("id", str(lead_id)).execute()
+        update = {"email": email}
+        if email:
+            # Persist the verdict the pipeline already computed. It lived only in memory and in a side table, so every row in
+            # leads_global read email_status='unknown' and any later check (send time, re-use by another tenant) saw nothing.
+            from app.integrations.prod.contact_state import email_reason
+            reason = email_reason({**lead, "email": email})
+            update["email_status"] = {"valid": "valid", "probable": "probable", "invalid": "invalid", "disposable": "disposable"}.get(reason, "unknown")
+            update["email_verified_at"] = datetime.now(timezone.utc).isoformat()
+        sb.table("leads_global").update(update).eq("id", str(lead_id)).execute()
         from app.integrations.prod.evidence_graph import record_field_evidence
         record_field_evidence(lead_id, {k:v for k,v in payload.items() if k != "lead_id"}, source=payload.get("enrichment_method") or "enrichment", confidence=0.7)
     except Exception:

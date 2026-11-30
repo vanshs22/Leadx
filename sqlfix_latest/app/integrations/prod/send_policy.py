@@ -376,6 +376,57 @@ def jitter_seconds() -> float:
     return random.uniform(0, max(0, SEND_JITTER_MAX_SECONDS))
 
 
+# Auto-pause: inbox providers throttle senders whose complaint rate passes 0.3% and practitioners keep hard bounces under 2%.
+# Sending stops for the workspace when its trailing rate crosses these lines on a meaningful sample, and resumes by itself
+# once the rate falls back (the window moves forward while sending is paused).
+PAUSE_HARD_BOUNCE_PCT = float(os.getenv("AUTO_PAUSE_HARD_BOUNCE_PCT", "3"))
+PAUSE_COMPLAINT_PCT = float(os.getenv("AUTO_PAUSE_COMPLAINT_PCT", "0.3"))
+PAUSE_MIN_SENDS = int(os.getenv("AUTO_PAUSE_MIN_SENDS", "50"))
+PAUSE_WINDOW_DAYS = int(os.getenv("AUTO_PAUSE_WINDOW_DAYS", "14"))
+_health_cache: dict[str, tuple[float, dict]] = {}
+
+
+def deliverability_health(tenant_id: str) -> dict:
+    """{ok, sends, hard_bounces, complaints, hard_bounce_pct, complaint_pct, reason}. Cached 10 minutes per workspace."""
+    import time
+    hit = _health_cache.get(tenant_id)
+    if hit and time.monotonic() - hit[0] < 600:
+        return hit[1]
+    since = (_now() - timedelta(days=PAUSE_WINDOW_DAYS)).isoformat()
+    try:
+        sends = len(_sb().table("email_sends").select("id").eq("tenant_id", tenant_id).eq("status", "sent")
+                    .gte("created_at", since).limit(20000).execute().data or [])
+        events = (_sb().table("email_bounces").select("event_type,bounce_type").eq("tenant_id", tenant_id)
+                  .gte("created_at", since).limit(20000).execute().data or [])
+    except Exception as exc:  # health data unavailable must not stop all email; the per-address suppression still applies
+        logger.warning("deliverability health unavailable for %s: %s", tenant_id, type(exc).__name__)
+        return {"ok": True, "reason": "health_unavailable"}
+    hard = sum(1 for e in events if e.get("event_type") == "Bounce" and e.get("bounce_type") == "Permanent")
+    complaints = sum(1 for e in events if e.get("event_type") == "Complaint")
+    hard_pct = round(100 * hard / sends, 2) if sends else 0.0
+    complaint_pct = round(100 * complaints / sends, 3) if sends else 0.0
+    reason = None
+    if sends >= PAUSE_MIN_SENDS:
+        if hard_pct >= PAUSE_HARD_BOUNCE_PCT:
+            reason = "paused_high_bounce_rate"
+        elif complaint_pct >= PAUSE_COMPLAINT_PCT:
+            reason = "paused_high_complaint_rate"
+    out = {"ok": reason is None, "reason": reason, "sends": sends, "hard_bounces": hard, "complaints": complaints,
+           "hard_bounce_pct": hard_pct, "complaint_pct": complaint_pct, "window_days": PAUSE_WINDOW_DAYS}
+    if reason and not (hit and not hit[1].get("ok")):  # notify on the transition into paused, not on every check
+        try:
+            from app.integrations.prod.notifications import notify_sync
+            notify_sync(scope="tenant", tenant_id=tenant_id, kind="sending_paused", severity="warning",
+                        title="Outreach paused to protect your sender reputation",
+                        body=f"{hard_pct}% hard bounces and {complaint_pct}% spam complaints over {PAUSE_WINDOW_DAYS} days ({sends} emails). "
+                             "Sending resumes automatically when the rate falls. Check the list quality before adding more leads.",
+                        link="/settings/email")
+        except Exception as exc:
+            logger.debug("pause notification skipped: %s", exc)
+    _health_cache[tenant_id] = (time.monotonic(), out)
+    return out
+
+
 def can_send_now(
     tenant_id: str,
     lead: dict[str, Any],
@@ -387,6 +438,10 @@ def can_send_now(
     """One call, all four gates. Returns
     {ok, reason, retry_after (iso|None), domain, sent_today, cap}."""
     domain = sending_domain(from_email)
+    health = deliverability_health(tenant_id)
+    if not health.get("ok"):
+        return {"ok": False, "reason": health["reason"], "retry_after": (_now() + timedelta(hours=6)).isoformat(),
+                "domain": domain, "sent_today": 0, "cap": 0, "health": health}
     allowed, sent, cap = domain_under_cap(tenant_id, domain) if domain else (True, 0, 0)
     if not allowed:
         # Tomorrow's cap resets at UTC midnight, which is when the

@@ -1,9 +1,9 @@
 """
 Service-key auth for operator endpoints.
 
-Simple testing mode (default for non-production):
-  No key required when ENVIRONMENT is not production/staging,
-  or LEAD_ENGINE_DEV_AUTH_BYPASS=1.
+Simple testing mode (opt-in only):
+  No key required only when LEAD_ENGINE_DEV_AUTH_BYPASS=1 AND ENVIRONMENT is
+  development/dev/local/test. Anything else requires LEAD_ENGINE_SERVICE_KEY.
 
 Production:
   Set ENVIRONMENT=production and LEAD_ENGINE_SERVICE_KEY (16+ chars).
@@ -53,7 +53,10 @@ def _open_mode() -> bool:
                 "staging — operator-key bypass FORCE-DISABLED. Remove the flag."
             )
         return False
-    return True  # development / local / empty → simple open testing
+    # Open only when explicitly requested AND the environment is a recognised dev name. An unset or unusual
+    # ENVIRONMENT (uat, live, a typo) used to open every operator endpoint with no key at all.
+    dev_env = os.getenv("ENVIRONMENT", "").strip().lower() in {"development", "dev", "local", "test"}
+    return bypass_requested and dev_env
 
 
 def _service_key() -> str:

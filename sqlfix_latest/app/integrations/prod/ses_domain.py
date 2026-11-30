@@ -199,6 +199,7 @@ async def send_via_ses(
     from_addr: str = "",
     reply_to: Optional[str] = None,
     unsubscribe_url_value: Optional[str] = None,
+    extra_headers: Optional[dict] = None,
 ) -> dict:
     """Send one email via OUR SES account (From must be on a verified identity)."""
     st = ses_status()
@@ -229,8 +230,11 @@ async def send_via_ses(
                 {"Name": "List-Unsubscribe", "Value": f"<{unsubscribe_url_value}>"},
                 {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"},
             ]
+        if extra_headers:
+            msg["Headers"] = msg.get("Headers", []) + [{"Name": k, "Value": v} for k, v in extra_headers.items()]
         resp = c.send_email(**kwargs)
-        return {"ok": True, "provider": "ses", "id": resp.get("MessageId")}
+        # provider_id is the key send_to_lead logs; without it SES sends could not be matched to replies or bounces.
+        return {"ok": True, "provider": "ses", "id": resp.get("MessageId"), "provider_id": resp.get("MessageId")}
     except Exception as e:
         logger.warning("SES send: %s", e)
         return {"ok": False, "error": str(e)[:400], "provider": "ses"}

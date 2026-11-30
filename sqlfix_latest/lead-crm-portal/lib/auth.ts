@@ -207,6 +207,23 @@ export async function signUpWithPassword(email: string, password: string) {
   return data;
 }
 
+/** Emails a password-reset link that opens /reset-password signed in for the recovery. */
+export async function requestPasswordReset(email: string) {
+  const redirectTo = typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined;
+  const { error } = await getSupabase().auth.resetPasswordForEmail(email, redirectTo ? { redirectTo } : undefined);
+  if (error) throw new Error(error.message);
+}
+
+/** Sets a new password for the user signed in by the recovery link. */
+export async function updatePassword(password: string) {
+  const client = getSupabase();
+  const { data } = await client.auth.getSession();  // waits for the session read from the link
+  if (!data.session) throw new Error("This reset link has expired or was already used. Request a new one.");
+  const { error } = await client.auth.updateUser({ password });
+  if (error) throw new Error(error.message);
+  await client.auth.signOut();
+}
+
 /** Passwordless — Supabase emails a one-tap link. */
 export async function signInWithMagicLink(email: string) {
   const redirectTo =

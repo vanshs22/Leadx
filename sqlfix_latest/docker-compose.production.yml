@@ -32,7 +32,7 @@ services:
       LEAD_ENGINE_SERVICE_KEY: ${LEAD_ENGINE_SERVICE_KEY:?set a service key}
       LEADX_PROCESS: api
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
-    networks: [internal]
+    networks: [internal, egress]
     volumes:
       - leadx-production-durable-data:/var/lib/leadx
     init: true
@@ -78,7 +78,7 @@ services:
       WORKER_ID: ${WORKER_ID:?set a unique production worker identity}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
       WORKER_QUEUE_FAILURE_POLICY: stop
-    networks: [internal]
+    networks: [internal, egress]
     volumes:
       - leadx-production-durable-data:/var/lib/leadx
     init: true
@@ -172,7 +172,7 @@ services:
       CHROMEDRIVER_PATH: /usr/bin/chromedriver
       CHROME_SINGLE_PROCESS: "0"
       LINKEDIN_PAGE_WAIT: "2.5"
-    networks: [internal]
+    networks: [internal, egress]
     restart: "unless-stopped"
     mem_limit: 1024m
     memswap_limit: 2048m
@@ -187,4 +187,6 @@ volumes:
 networks:
   internal:
     internal: true
+  # Outbound-only path for the API, worker and scraper (Supabase, Stripe, SES, providers); nothing is published on it.
+  egress:
   edge:

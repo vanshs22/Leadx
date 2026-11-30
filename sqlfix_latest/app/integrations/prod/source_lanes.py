@@ -158,7 +158,9 @@ def pack_with_lane_reserves(
         "linkedin": 0.16 if en.get("linkedin") else 0.0,
         "instagram": 0.12 if en.get("instagram") else 0.0,
     }
-    s = sum(lane_share.values()) or 1.0
+    if not any(lane_share.values()):
+        lane_share["local"] = 1.0  # only sources with no lane of their own are on (e.g. osm): without this the rounding loop below never ends
+    s = sum(lane_share.values())
     lane_share = {k: v / s for k, v in lane_share.items()}
     reserves = {k: int(t * lane_share[k]) for k in lane_share}
     # fix rounding to sum to t

@@ -438,6 +438,8 @@ export interface LeadCard {
   company_name?: string | null;
   phone_normalized?: string | null;
   phone_e164?: string | null;
+  /** What the client can do with this lead now; computed server-side from the same rules the send gate enforces. */
+  contact_readiness?: { channel: "email_ready" | "call_ready" | "needs_contact"; reason: string };
   website?: string | null;
   address?: string | null;
   city?: string | null;
@@ -658,6 +660,7 @@ export interface DiscoveryRequestStatus {
 }
 
 export const crm = {
+  deliverability: (tenantId: string) => api<any>(`/crm/${tenantId}/deliverability`),
   dashboard: (tenantId: string) => api<DashboardResponse>(`/crm/${tenantId}/dashboard`),
 
   leads: (tenantId: string, params: Record<string, string | number | undefined> = {}) => {

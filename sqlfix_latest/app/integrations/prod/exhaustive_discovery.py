@@ -20,6 +20,7 @@ import logging
 import math
 import os
 import re
+import time
 from typing import Any, Optional
 
 import httpx
@@ -30,27 +31,52 @@ from app.integrations.prod.discovery_runtime import annotate_route_result, route
 
 logger = logging.getLogger("lead_engine.exhaustive_discovery")
 
-SERPER_MAPS = "https://google.serper.dev/maps"
+# /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
+SERPER_MAPS = "https://google.serper.dev/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 # Mirrors tried in order; Overpass answers 406 to clients with no User-Agent, so every call sends HTTP_HEADERS.
-OVERPASS_URLS = [u.strip() for u in os.getenv("OVERPASS_URLS", f"{OVERPASS_URL},https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter").split(",") if u.strip()]
+OVERPASS_URLS = [u.strip() for u in os.getenv("OVERPASS_URLS", f"{OVERPASS_URL},https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter").split(",") if u.strip()]
 HTTP_HEADERS = {"User-Agent": os.getenv("LEADX_HTTP_UA", "LeadX/1.0 (+contact)"), "Accept": "application/json"}
-_dead_mirrors: set[str] = set()
+# Public Overpass mirrors are flaky (one answers in 6 s, another times out, the best flips between 200 and 502),
+# so the query is raced against every healthy mirror and a failed mirror sits out a cooldown instead of being banned for good.
+_mirror_down_until: dict[str, float] = {}
+MIRROR_COOLDOWN_S = float(os.getenv("OVERPASS_MIRROR_COOLDOWN_S", "300"))
 
 
 async def _overpass_post(client: httpx.AsyncClient, query: str) -> dict:
-    """POST to the first live mirror; a mirror that fails is skipped for the rest of the process."""
-    err: Exception = RuntimeError("no overpass mirror")
-    for url in [u for u in OVERPASS_URLS if u not in _dead_mirrors] or OVERPASS_URLS:
+    """POST to all healthy mirrors at once; the first 200 wins and the rest are cancelled."""
+    now = time.monotonic()
+    live = [u for u in OVERPASS_URLS if _mirror_down_until.get(u, 0.0) <= now]
+    if not live:  # every mirror just failed: fall through to the Nominatim fallback now instead of re-waiting on all of them each round
+        raise RuntimeError("overpass_all_mirrors_cooling_down")
+
+    async def one(url: str) -> tuple[str, dict]:
         try:
             r = await client.post(url, data=query)
             r.raise_for_status()
-            return r.json() or {}
-        except Exception as e:
-            _dead_mirrors.add(url)
-            err = e
-    raise err
+            return url, r.json() or {}
+        except Exception:
+            _mirror_down_until[url] = time.monotonic() + MIRROR_COOLDOWN_S
+            raise
+
+    tasks = [asyncio.create_task(one(u)) for u in live]
+    err: Exception = RuntimeError("no overpass mirror")
+    try:
+        for fut in asyncio.as_completed(tasks):
+            try:
+                _, data = await fut
+                return data
+            except Exception as e:
+                err = e
+        raise err
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
 GOOGLE_PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 FSQ_SEARCH_URL = "https://places-api.foursquare.com/places/search"
@@ -188,7 +214,7 @@ async def _serper_maps_page(key: str, query: str, location: str, page: int, num:
         r = await client.post(
             SERPER_MAPS,
             headers={"X-API-KEY": key, "Content-Type": "application/json"},
-            json={"q": f"{query} {location}".strip(), "num": min(20, max(1, num)), "page": page},
+            json={"q": f"{query} {location}".strip(), "page": page},
         )
         r.raise_for_status()
         return (r.json() or {}).get("places") or []
@@ -251,7 +277,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
                 stale_pages += 1
             else:
                 stale_pages = 0
-            if stale_pages >= 2 or new == 0 or len(batch) < 20:
+            if stale_pages >= 2 or new == 0:  # pages hold 10 places, so a short page is not the end; an empty one is
                 terminated_exhausted = True
                 break
             previous_page_keys = page_keys

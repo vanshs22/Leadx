@@ -20,6 +20,7 @@ import json
 import logging
 import re
 from email.header import decode_header
+from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from typing import Optional
 
@@ -179,6 +180,41 @@ def _find_assignment(tenant_id: str, from_email: str) -> Optional[str]:
     return rows[0]["id"] if rows else None
 
 
+async def _assignment_from_thread(tenant_id: str, referenced: list[str]) -> Optional[str]:
+    """The assignment whose outbound send this message answers (In-Reply-To / References against email_sends.provider_id)."""
+    if not referenced:
+        return None
+    from app.integrations.prod.inbound_classify import match_send
+    sb = get_supabase()
+    rows = (await aexec(sb.table("email_sends").select("assignment_id,provider_id").eq("tenant_id", tenant_id)
+            .order("created_at", desc=True).limit(500))).data or []
+    for row in rows:
+        if row.get("assignment_id") and match_send(row.get("provider_id"), referenced):
+            return row["assignment_id"]
+    return None
+
+
+async def _handle_bounce_message(tenant_id: str, msg, kind: dict, message_id: str, subject: str, body: str) -> dict:
+    """A delivery-failure notice: record it against the address that failed, suppress hard bounces, stop that address's sequences."""
+    sb = get_supabase()
+    failed = kind.get("failed_recipient")
+    if message_id:
+        seen = (await aexec(sb.table("email_bounces").select("id").eq("tenant_id", tenant_id).eq("diagnostic", f"msgid:{message_id}").limit(1))).data or []
+        if seen:
+            return {"ok": True, "duplicate": True, "category": "bounce"}
+    if failed:
+        (await aexec(sb.table("email_bounces").insert({
+            "tenant_id": tenant_id, "email": failed, "event_type": "bounce", "bounce_type": kind["bounce_type"],
+            "diagnostic": f"msgid:{message_id}" if message_id else (subject or "")[:200], "suppressed": kind["bounce_type"] == "hard",
+        })))
+        if kind["bounce_type"] == "hard":
+            from app.integrations.prod.suppression import add_global_opt_out
+            await add_global_opt_out(email=failed, reason="hard_bounce", requested_by="inbound_dsn")
+            from app.integrations.prod.unsubscribe import stop_sequences_for_email
+            await stop_sequences_for_email(failed, status="stopped_bounce")
+    return {"ok": True, "tenant_id": tenant_id, "category": "bounce", "bounce_type": kind["bounce_type"], "failed_recipient": failed}
+
+
 async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     """tenant_id is given by the IMAP poller; the SES path derives it from the plus-tag."""
     sb = get_supabase()
@@ -210,8 +246,36 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
                     "assignment_id": duplicate[0].get("assignment_id"),
                     "category": duplicate[0].get("category")}
 
-    category = keyword_category(body) or await llm_category(body)
+    from app.integrations.prod import inbound_classify as ic
+    kind = ic.classify_inbound(msg, body)
+    if kind["kind"] == ic.BOUNCE:
+        return await _handle_bounce_message(tenant_id, msg, kind, message_id, subject, body)
+
+    # A person's reply is matched by sender first. When they answer from another mailbox (the owner replies from a personal address) the
+    # sender matches nothing, so fall back to the Message-ID this reply references and find the send it answers.
     assignment_id = await _find_assignment(tenant_id, from_email)
+    if not assignment_id:
+        assignment_id = await _assignment_from_thread(tenant_id, ic.referenced_ids(msg))
+    if kind["kind"] == ic.AUTO_REPLY:
+        # Out-of-office and other automatic mail: keep it on record, but it is not an answer. It must not stop the sequence, score as
+        # intent or wake a "hot reply" automation.
+        (await aexec(sb.table("email_replies").insert({
+            "tenant_id": tenant_id, "assignment_id": assignment_id, "from_email": from_email, "subject": subject,
+            "body_text": body[:2000], "category": "auto_reply", "message_id": message_id or None,
+        })))
+        back = ic.ooo_return_date(body)
+        if back and assignment_id:
+            # Hold the next follow-up until the day after they are back, so it is not buried under a week of unread mail.
+            resume = datetime.combine(back + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc).replace(hour=14).isoformat()
+            try:
+                (await aexec(sb.table("email_sequence_enrollments").update({"next_send_at": resume, "deferred_reason": "out_of_office"})
+                             .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id).eq("status", "active").lt("next_send_at", resume)))
+            except Exception:
+                logger.warning("out-of-office reschedule failed for %s", assignment_id, exc_info=True)
+        return {"ok": True, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": "auto_reply", "auto_reply": True,
+                "resume_after": back.isoformat() if back else None}
+
+    category = keyword_category(body) or await llm_category(body)
     from app.integrations.prod.reply_intelligence import score_reply
     intelligence = score_reply(body, category)
 

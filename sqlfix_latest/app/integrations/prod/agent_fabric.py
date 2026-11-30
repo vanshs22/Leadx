@@ -219,7 +219,16 @@ async def execute_specialized(agent: str, data: dict[str, Any]) -> dict[str, Any
         return {"agent":agent,"results":results,"lead_ids":[str(x.get("id")) for x in leads if x.get("id")]}
     if agent == "compliance":
         from app.integrations.prod.approval_inbox import auto_approve_enabled
-        return {"agent":agent,"auto_approval":auto_approve_enabled(str(data.get("tenant_id") or "")),"external_send_allowed":False if data.get("require_approval",True) else True}
+        from app.integrations.prod.email_outreach import load_email_evidence, outreach_block_reason
+        from app.integrations.prod.suppression import is_blocked
+        tenant=str(data.get("tenant_id") or ""); verdicts=[]
+        for item in leads[:100]:
+            lead=await load_email_evidence(item)
+            blocked,why=await is_blocked(tenant,name=str(lead.get("name") or ""),phone=lead.get("phone"),website=lead.get("website"),email=lead.get("email")) if tenant else (False,"")
+            reason=why or outreach_block_reason(lead)
+            verdicts.append({"lead_id":str(item.get("id")),"sendable":reason is None,"blocked_reason":reason})
+        return {"agent":agent,"auto_approval":auto_approve_enabled(tenant) if tenant else False,"external_send_allowed":False if data.get("require_approval",True) else True,
+                "leads_checked":len(verdicts),"sendable":sum(v["sendable"] for v in verdicts),"verdicts":verdicts,"lead_ids":[str(x.get("id")) for x in leads if x.get("id")]}
     if agent == "routing":
         return {"agent":agent,"recommendation":{"tenant_id":data.get("tenant_id"),"owner_id":data.get("owner_id"),"reason":"Use existing assignment/quota/exclusivity gates before write.","lead_ids":list(data.get("lead_ids") or [])[:5000]},"ready_for_assignment":bool(data.get("lead_ids"))}
     if agent in {"data_quality","crm_hygiene"}:
@@ -242,10 +251,14 @@ async def execute_specialized(agent: str, data: dict[str, Any]) -> dict[str, Any
     if agent == "cost_optimizer":
         from app.integrations.prod.provider_intelligence import ProviderIntelligence, load_global_snapshot
         catalog=adapter_catalog(); intelligence=ProviderIntelligence(load_global_snapshot())
-        ranked=[]
-        for x in catalog:
-            ranked.append({**x,"cost_rank":0 if x.get("executable") else 1})
-        return {"agent":agent,"ranked":sorted(ranked,key=lambda x:(x.get("cost_rank",1),x.get("name",""))),"policy":"minimize expected cost per verified field subject to quality gates"}
+        usable=[x for x in catalog if x.get("executable") and x.get("configured")]
+        by_field: dict[str,list]={}
+        for x in usable:
+            for field in x.get("capabilities") or []:
+                by_field.setdefault(field,[]).append({"provider":x["name"],"score":round(intelligence.score(x["name"],field),3)})
+        for rows in by_field.values(): rows.sort(key=lambda r:(-r["score"],r["provider"]))
+        return {"agent":agent,"by_field":by_field,"configured_providers":[x["name"] for x in usable],"unconfigured":[x["name"] for x in catalog if x.get("executable") and not x.get("configured")],
+                "policy":"rank by measured hit rate, verified rate, latency and failures; providers with fewer than 5 calls use their prior"}
     if agent == "campaign_optimizer":
         from app.integrations.prod.revenue_ops import daily_brief
         return {"agent":agent,"brief":await asyncio.to_thread(daily_brief,str(data.get("tenant_id") or ""),int(data.get("days") or 30))}

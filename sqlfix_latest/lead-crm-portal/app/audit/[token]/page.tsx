@@ -1,4 +1,5 @@
 "use client";
+import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/config";
 import { Icon } from "@/components/ui/Icon";
@@ -12,15 +13,16 @@ function AuditBrand() {
   );
 }
 
-export default function AuditPage({ params }: { params: { token: string } }) {
+export default function AuditPage() {
+  const { token } = useParams<{ token: string }>();
   const [d, setD] = useState<any>();
   const [e, setE] = useState("");
   useEffect(() => {
-    fetch(`${getApiBase()}/crm/public/audits/${params.token}`)
+    fetch(`${getApiBase()}/crm/public/audits/${encodeURIComponent(token)}`)
       .then(async (r) => { if (!r.ok) throw new Error("Audit unavailable"); return r.json(); })
       .then((x) => setD(x.audit))
       .catch((x) => setE(x.message || "Audit unavailable"));
-  }, [params.token]);
+  }, [token]);
 
   if (e) {
     return (

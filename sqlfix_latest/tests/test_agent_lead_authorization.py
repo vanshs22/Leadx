@@ -122,3 +122,54 @@ def test_user_principal_requires_active_tenant_membership(monkeypatch):
     )
     assert not decision.authorized
     assert decision.reason_code == "tenant_membership_required"
+
+
+def test_compliance_agent_reports_per_lead_send_verdicts(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.prod import agents_support, approval_inbox, email_outreach, suppression
+    leads = [{"id": "ok", "email": "a@x.com", "email_status": "valid"}, {"id": "unv", "email": "b@gmail.com"},
+             {"id": "opt", "email": "c@x.com", "email_status": "valid"}]
+    monkeypatch.setattr(agents_support, "authorize_lead_access", lambda *a, **k: SimpleNamespace(authorized=True))
+    async def load(*a, **k): return leads
+    monkeypatch.setattr(agent_fabric, "_load_leads", load)
+    async def evidence(lead): return lead
+    monkeypatch.setattr(email_outreach, "load_email_evidence", evidence)
+    async def blocked(tenant, **k): return (True, "opt_out") if k["email"] == "c@x.com" else (False, "")
+    monkeypatch.setattr(suppression, "is_blocked", blocked)
+    monkeypatch.setattr(approval_inbox, "auto_approve_enabled", lambda t: False)
+    out = asyncio.run(agent_fabric.execute_specialized("compliance", {"tenant_id": "t1", "lead_ids": ["ok", "unv", "opt"]}))
+    got = {v["lead_id"]: v["blocked_reason"] for v in out["verdicts"]}
+    assert got == {"ok": None, "unv": "email_not_verified", "opt": "opt_out"} and out["sendable"] == 1
+
+
+def test_cost_optimizer_ranks_configured_providers_by_measured_score(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.prod import agents_support, provider_intelligence
+    monkeypatch.setattr(agents_support, "authorize_lead_access", lambda *a, **k: SimpleNamespace(authorized=True))
+    monkeypatch.setattr(agent_fabric, "adapter_catalog", lambda: [
+        {"name": "good", "executable": True, "configured": True, "capabilities": ["email"]},
+        {"name": "bad", "executable": True, "configured": True, "capabilities": ["email"]},
+        {"name": "nokey", "executable": True, "configured": False, "capabilities": ["email"]}])
+    pi = provider_intelligence.ProviderIntelligence()
+    for _ in range(10):
+        pi.record("good", "email", hit=True, verified=True)
+        pi.record("bad", "email", hit=False, failed=True)
+    monkeypatch.setattr(provider_intelligence, "load_global_snapshot", pi.snapshot)
+    out = asyncio.run(agent_fabric.execute_specialized("cost_optimizer", {"tenant_id": "t1"}))
+    assert [r["provider"] for r in out["by_field"]["email"]] == ["good", "bad"] and out["unconfigured"] == ["nokey"]
+
+
+def test_qualification_agent_stores_the_pipeline_tier(monkeypatch, fake_supabase):
+    from app.integrations.prod import agent_runtime
+    from app.integrations.prod.scoring import score_lead_v3
+    lead = {"id": "l1", "name": "Acme Roofing", "website": "https://acme.example", "phone_e164": "+15125550100",
+            "email": "owner@acme.example", "email_status": "valid", "google_rating": 4.8, "review_count": 120, "industry": "roofing"}
+    monkeypatch.setattr(agent_runtime, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(agent_runtime, "_lead", lambda *a, **k: dict(lead))
+    monkeypatch.setattr(agent_runtime, "update_run", lambda *a, **k: {})
+    fake_supabase.store.update({"scores": []})
+    asyncio.run(agent_runtime.execute_agent_task({"id": "r1", "tenant_id": "t1", "agent_id": "qualification",
+                                                  "input_data": {"lead_ids": ["l1"], "industry": "roofing"}}))
+    [row] = fake_supabase.rows("scores")
+    score, tier, _, _ = score_lead_v3(dict(lead), industry="roofing")
+    assert (row["total_score"], row["tier"]) == (score, tier)

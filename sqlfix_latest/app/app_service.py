@@ -313,6 +313,8 @@ async def request_id_middleware(request: Request, call_next):
     response.headers["Cross-Origin-Resource-Policy"] = "same-site"
     if not request.url.path.startswith(("/docs", "/redoc", "/openapi")):
         response.headers.setdefault("Cache-Control", "no-store")
+        # The API returns JSON only, so nothing it serves may load or run content (the interactive docs are exempt: they need scripts).
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
     if os.getenv("ENVIRONMENT", "development").lower() in ("production", "prod", "staging"):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -405,11 +407,17 @@ async def startup():
     logger.info("Lead service started env=%s version=15.8.1", env)
 
 
+def _is_production_env() -> bool:
+    return os.getenv("ENVIRONMENT", "dev").strip().lower() in {"production", "prod"}
+
+
 @app.get("/health/routes")
 def health_routes():
     paths=sorted({getattr(r,"path","") for r in app.routes if getattr(r,"path","")})
     expected={"leads":"/crm/{tenant_id}/leads","pipeline":"/crm/{tenant_id}/pipeline","dashboard":"/crm/{tenant_id}/dashboard","billing":"/billing/create-checkout-session","agents":"/crm/{tenant_id}/agents","email_verification":"/auth/email/send-code"}
     missing={k:v for k,v in expected.items() if v not in paths}
+    if _is_production_env():  # unauthenticated: no route inventory in production
+        return {"ok": not missing}
     return {"ok":not missing,"expected":expected,"missing":missing,"route_count":len(paths)}
 
 def _health_request_id(request: Request) -> str:
@@ -737,6 +745,8 @@ def health_live(request: Request):
 @app.get("/health")
 def health(request: Request):
     payload, ready = _health_snapshot(request)
+    if _is_production_env():  # unauthenticated: no worker/queue/route detail in production
+        return {"ok": bool(ready), "service": "lead-engine", "request_id": payload["request_id"]}
     route_paths = {getattr(route, "path", "") for route in app.routes}
     crm_routes = {
         "me": "/crm/me" in route_paths,
@@ -928,6 +938,13 @@ try:
     logger.info("Mounted /auth email verification")
 except Exception as e:
     emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="email_verification_api", outcome="module_unavailable", error_code=telemetry_error_code(e))
+
+try:
+    from app.api.prod.workspace_api import router as workspace_router
+    app.include_router(workspace_router)
+    logger.info("Mounted /auth/workspace self-serve")
+except Exception as e:
+    emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="workspace_api", outcome="module_unavailable", error_code=telemetry_error_code(e))
 
 try:
     from app.api.prod.support_api import client_router as support_client_router, admin_router as support_admin_router

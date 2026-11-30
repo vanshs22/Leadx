@@ -122,7 +122,7 @@ def test_valid_a_b_c_gate_and_contact_selection_remain_compatible():
 
 def test_assignment_crm_delivery_quota_and_lease_contracts_remain_replay_safe(monkeypatch):
     from app.integrations.prod import credits, jobs
-    from runtime_preservation.test_healthy_runtime_property import _ReplayStore
+    from test_healthy_runtime_property import _ReplayStore  # sibling module; tests/runtime_preservation is on sys.path via rootdir conftest
     from app.integrations.prod import scale_control
     from conftest import FakeSupabase
 
@@ -154,7 +154,9 @@ def test_assignment_crm_delivery_quota_and_lease_contracts_remain_replay_safe(mo
     quality = (ROOT / "app/integrations/prod/quality.py").read_text(encoding="utf-8")
     crm = (ROOT / "app/integrations/prod/crm_projection.py").read_text(encoding="utf-8")
     delivery = (ROOT / "app/services/delivery.py").read_text(encoding="utf-8")
-    assert 'on_conflict="lead_id,tenant_id"' in quality
+    # Assignments are idempotent per key and reuse an existing tenant-scoped row instead of inserting a duplicate.
+    assert '"assignment_idempotency_key": assignment_key' in quality
+    assert '.eq("id", existing_assignment_id).eq("tenant_id", tenant_id)' in quality
     assert 'eq("tenant_id", str(tenant_id))' in crm
     assert 'source_lead_id' in crm
     assert "mark_delivery_status(" in delivery
@@ -165,7 +167,7 @@ def test_duplicate_realtime_events_and_tenant_switch_stay_authoritative_and_scop
     api = (ROOT / "lead-crm-portal/lib/api.ts").read_text(encoding="utf-8")
 
     assert 'config: { private: true, broadcast: { self: false, ack: false } }' in realtime
-    assert "invalidateApiCache()" in realtime
+    assert "invalidateApiCache(" in realtime  # tenant-scoped: invalidateApiCache(path, tenantId)
     assert 'event: "reconcile"' in realtime
     assert "disposeTenant" in realtime
     assert 'credentials: "include"' in api

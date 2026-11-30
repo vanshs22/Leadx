@@ -20,7 +20,404 @@
     "required": true,
     "evidence": "signed release/change record outside this source tree"
   },
-  "migrations": {},
+  "migrations": {
+    "20260930000000_leadx_baseline.sql": {
+      "existing_data": "unreviewed: 21 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_global_phone ON leads_global (phone_normalized) WHERE phone_normalized IS NOT NULL;",
+          "probe": "SELECT phone_normalized, count(*) FROM leads_global WHERE phone_normalized IS NOT NULL GROUP BY phone_normalized HAVING count(*) > 1;"
+        },
+        {
+          "statement": "ALTER TABLE public.pipeline_runs ADD CONSTRAINT pipeline_runs_status_check CHECK (status IN ('queued','running','completed','failed','partial'));",
+          "probe": "SELECT count(*) FROM public.pipeline_runs WHERE NOT (status IN ('queued','running','completed','failed','partial'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_optout_phone ON global_opt_out (phone_normalized) WHERE phone_normalized IS NOT NULL;",
+          "probe": "SELECT phone_normalized, count(*) FROM global_opt_out WHERE phone_normalized IS NOT NULL GROUP BY phone_normalized HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_optout_email ON global_opt_out (email) WHERE email IS NOT NULL;",
+          "probe": "SELECT email, count(*) FROM global_opt_out WHERE email IS NOT NULL GROUP BY email HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_optout_domain ON global_opt_out (domain) WHERE domain IS NOT NULL;",
+          "probe": "SELECT domain, count(*) FROM global_opt_out WHERE domain IS NOT NULL GROUP BY domain HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_ops_metrics_global ON ops_metrics_daily (day) WHERE tenant_id IS NULL;",
+          "probe": "SELECT day, count(*) FROM ops_metrics_daily WHERE tenant_id IS NULL GROUP BY day HAVING count(*) > 1;"
+        },
+        {
+          "statement": "ALTER TABLE lead_assignments ADD CONSTRAINT lead_assignments_stage_id_fkey FOREIGN KEY (stage_id) REFERENCES pipeline_stages(id) ON DELETE SET NULL;",
+          "probe": "SELECT count(*) FROM lead_assignments x WHERE x.stage_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pipeline_stages y WHERE y.id = x.stage_id);"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_tenant_domain ON companies (tenant_id, lower(domain)) WHERE domain IS NOT NULL;",
+          "probe": "SELECT tenant_id, lower(domain), count(*) FROM companies WHERE domain IS NOT NULL GROUP BY tenant_id, lower(domain) HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_one_primary ON contacts (company_id) WHERE is_primary = true AND company_id IS NOT NULL;",
+          "probe": "SELECT company_id, count(*) FROM contacts WHERE is_primary = true AND company_id IS NOT NULL GROUP BY company_id HAVING count(*) > 1;"
+        },
+        {
+          "statement": "ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK (provider IN ( 'serper', 'firecrawl', 'anthropic', 'gemini', 'groq', 'openai', 'resend', 'linkedin_scraper', 'linkedin'",
+          "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper', 'firecrawl', 'anthropic', 'gemini', 'groq', 'openai', 'resend', 'linkedin_scraper', 'linkedin', 'instagram', 'twilio', 'vapi', 'scrapingbee', 'bright_data' ));"
+        },
+        {
+          "statement": "ALTER TABLE public.lead_assignments ADD CONSTRAINT lead_assignments_delivery_status_check CHECK (delivery_status IN ('pending','sent','failed','skipped','portal','delivered'));",
+          "probe": "SELECT count(*) FROM public.lead_assignments WHERE NOT (delivery_status IN ('pending','sent','failed','skipped','portal','delivered'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_members_tenant_email ON public.tenant_members (tenant_id, email) WHERE email IS NOT NULL AND email <> '';",
+          "probe": "SELECT tenant_id, email, count(*) FROM public.tenant_members WHERE email IS NOT NULL AND email <> '' GROUP BY tenant_id, email HAVING count(*) > 1;"
+        },
+        {
+          "statement": "ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend', 'linkedin_scraper','linkedin','insta",
+          "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend', 'linkedin_scraper','linkedin','instagram','twilio','vapi','brevo' ));"
+        },
+        {
+          "statement": "ALTER TABLE public.lead_assignments ADD CONSTRAINT lead_assignments_delivery_status_check CHECK (delivery_status IS NULL OR delivery_status IN ( 'pending','sent','failed','skipped','portal','delivered",
+          "probe": "SELECT count(*) FROM public.lead_assignments WHERE NOT (delivery_status IS NULL OR delivery_status IN ( 'pending','sent','failed','skipped','portal','delivered' ));"
+        },
+        {
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check CHECK (plan IN ('free','starter','growth','agency'));",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (plan IN ('free','starter','growth','agency'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_email_optouts_tenant_email ON email_optouts(tenant_id, email);",
+          "probe": "SELECT tenant_id, email, count(*) FROM email_optouts GROUP BY tenant_id, email HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_template_variant_stats_tenant ON template_variant_stats(tenant_id, category, variant_key) WHERE tenant_id IS NOT NULL;",
+          "probe": "SELECT tenant_id, category, variant_key, count(*) FROM template_variant_stats WHERE tenant_id IS NOT NULL GROUP BY tenant_id, category, variant_key HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_template_variant_stats_global ON template_variant_stats(category, variant_key) WHERE tenant_id IS NULL;",
+          "probe": "SELECT category, variant_key, count(*) FROM template_variant_stats WHERE tenant_id IS NULL GROUP BY category, variant_key HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_webhook_events_event_id ON webhook_events(event_id);",
+          "probe": "SELECT event_id, count(*) FROM webhook_events GROUP BY event_id HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS idx_tenants_single_operator_runtime ON tenants(is_operator) WHERE is_operator;",
+          "probe": "SELECT is_operator, count(*) FROM tenants WHERE is_operator GROUP BY is_operator HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_email_verification_active ON email_verification_codes(lower(email), purpose) WHERE consumed_at IS NULL;",
+          "probe": "SELECT lower(email), purpose, count(*) FROM email_verification_codes WHERE consumed_at IS NULL GROUP BY lower(email), purpose HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20260930000200_competitive_upgrade.sql": {
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_no_self_parent CHECK (parent_tenant_id IS NULL OR parent_tenant_id <> id);",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (parent_tenant_id IS NULL OR parent_tenant_id <> id);"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_lead_signals_dedupe ON public.lead_signals(lead_id, signal_type, source, observed_at);",
+          "probe": "SELECT lead_id, signal_type, source, observed_at, count(*) FROM public.lead_signals GROUP BY lead_id, signal_type, source, observed_at HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20260930000900_leadx_9_automation_quota.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_workflow_runs_idempotency ON workflow_runs(workflow_id, idempotency_key) WHERE idempotency_key IS NOT NULL;",
+          "probe": "SELECT workflow_id, idempotency_key, count(*) FROM workflow_runs WHERE idempotency_key IS NOT NULL GROUP BY workflow_id, idempotency_key HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20260930001050_leadx_15_3_runtime_foundation.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_support_faq_category_question ON public.support_faq(category,question);",
+          "probe": "SELECT category,question, count(*) FROM public.support_faq GROUP BY category,question HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261001000000_leadx_13_security_queue.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "create unique index if not exists jobs_active_unique_kind_tenant_idx on public.jobs (kind, tenant_id) where status in ('queued','running');",
+          "probe": "SELECT kind, tenant_id, count(*) FROM public.jobs WHERE status in ('queued','running') GROUP BY kind, tenant_id HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261001000200_leadx_15_agent_missions.sql": {
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "create unique index if not exists agent_mission_tasks_task_key_idx on public.agent_mission_tasks(mission_id, task_id);",
+          "probe": "SELECT mission_id, task_id, count(*) FROM public.agent_mission_tasks GROUP BY mission_id, task_id HAVING count(*) > 1;"
+        },
+        {
+          "statement": "create unique index if not exists agent_mission_tasks_topological_order_idx on public.agent_mission_tasks(mission_id, topological_order);",
+          "probe": "SELECT mission_id, topological_order, count(*) FROM public.agent_mission_tasks GROUP BY mission_id, topological_order HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261001000300_leadx_15_4_security_reliability.sql": {
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','agency'));",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (plan IN ('free','starter','growth','agency'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_operation_idempotency_scope ON public.operation_idempotency(scope_hash,idempotency_key,operation);",
+          "probe": "SELECT scope_hash,idempotency_key,operation, count(*) FROM public.operation_idempotency GROUP BY scope_hash,idempotency_key,operation HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261001000410_leadx_15_5_billing_consistency.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE IF EXISTS public.tenants ADD CONSTRAINT tenants_pending_plan_check_15_5 CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','agency'));",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','agency'));"
+        }
+      ]
+    },
+    "20261001000700_leadx_15_8_pipeline_run_lifecycle.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.pipeline_runs ADD CONSTRAINT pipeline_runs_status_check CHECK (status IN ('queued','running','completed','failed','partial'));",
+          "probe": "SELECT count(*) FROM public.pipeline_runs WHERE NOT (status IN ('queued','running','completed','failed','partial'));"
+        }
+      ]
+    },
+    "20261001000800_leadx_15_9_durable_job_accounting.sql": {
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_job_operations_operation_key ON public.job_operations(operation_kind, idempotency_key);",
+          "probe": "SELECT operation_kind, idempotency_key, count(*) FROM public.job_operations GROUP BY operation_kind, idempotency_key HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_job_operations_job ON public.job_operations(job_id) WHERE job_id IS NOT NULL;",
+          "probe": "SELECT job_id, count(*) FROM public.job_operations WHERE job_id IS NOT NULL GROUP BY job_id HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261001001150_leadx_task4_approval_scheduling.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.discovery_requests ADD CONSTRAINT discovery_requests_status_check CHECK (status IN ('pending_approval','approved','queued','running','completed','partially_completed','rejected','ex",
+          "probe": "SELECT count(*) FROM public.discovery_requests WHERE NOT (status IN ('pending_approval','approved','queued','running','completed','partially_completed','rejected','expired','cancelled','failed'));"
+        }
+      ]
+    },
+    "20261001001300_leadx_16_delivery_outbox.sql": {
+      "existing_data": "unreviewed: 3 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.delivery_outbox ADD CONSTRAINT delivery_outbox_outbox_state_check CHECK (outbox_state IN ('pending','processing','delivered','retryable','dead-letter','cancelled')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.delivery_outbox WHERE NOT (outbox_state IN ('pending','processing','delivered','retryable','dead-letter','cancelled'));"
+        },
+        {
+          "statement": "ALTER TABLE public.delivery_outbox ADD CONSTRAINT delivery_outbox_destination_check CHECK (destination IN ('email','webhook','salesforce','hubspot','pipedrive','close','gohighlevel','export','portal')",
+          "probe": "SELECT count(*) FROM public.delivery_outbox WHERE NOT (destination IN ('email','webhook','salesforce','hubspot','pipedrive','close','gohighlevel','export','portal'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_outbox_stable_destination ON public.delivery_outbox(tenant_id, stable_event_id, destination) WHERE stable_event_id IS NOT NULL;",
+          "probe": "SELECT tenant_id, stable_event_id, destination, count(*) FROM public.delivery_outbox WHERE stable_event_id IS NOT NULL GROUP BY tenant_id, stable_event_id, destination HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261020001600_leadx_21_realtime_capture.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_discovery_requests_settlement_key ON public.discovery_requests(tenant_id, settlement_key) WHERE settlement_key IS NOT NULL;",
+          "probe": "SELECT tenant_id, settlement_key, count(*) FROM public.discovery_requests WHERE settlement_key IS NOT NULL GROUP BY tenant_id, settlement_key HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261020001700_leadx_5_tenant_scope_hardening.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_job_operations_scoped_identity ON public.job_operations(tenant_id, principal_scope, operation_kind, idempotency_key);",
+          "probe": "SELECT tenant_id, principal_scope, operation_kind, idempotency_key, count(*) FROM public.job_operations GROUP BY tenant_id, principal_scope, operation_kind, idempotency_key HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261025000200_leadx_scoped_work_operation_ledger.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_scoped_reset_operation_key ON public.scoped_work_reset_operations(operation_key);",
+          "probe": "SELECT operation_key, count(*) FROM public.scoped_work_reset_operations GROUP BY operation_key HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261025000300_leadx_task8_stage_accounting.sql": {
+      "existing_data": "unreviewed: 3 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.pipeline_run_leads ADD CONSTRAINT pipeline_run_leads_stage_status_check CHECK (stage_status IN ('accepted','rejected','retryable','skipped','terminal')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.pipeline_run_leads WHERE NOT (stage_status IN ('accepted','rejected','retryable','skipped','terminal'));"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_pipeline_run_leads_stage_operation ON public.pipeline_run_leads(run_id, lead_id, stage_idempotency_key) WHERE stage_idempotency_key IS NOT NULL;",
+          "probe": "SELECT run_id, lead_id, stage_idempotency_key, count(*) FROM public.pipeline_run_leads WHERE stage_idempotency_key IS NOT NULL GROUP BY run_id, lead_id, stage_idempotency_key HAVING count(*) > 1;"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_lead_assignments_idempotency ON public.lead_assignments(tenant_id, assignment_idempotency_key) WHERE assignment_idempotency_key IS NOT NULL;",
+          "probe": "SELECT tenant_id, assignment_idempotency_key, count(*) FROM public.lead_assignments WHERE assignment_idempotency_key IS NOT NULL GROUP BY tenant_id, assignment_idempotency_key HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261029000500_leadx_pipeline_run_cancelled_status.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.pipeline_runs ADD CONSTRAINT pipeline_runs_status_check CHECK (status IN ('queued','running','completed','failed','partial','cancelled'));",
+          "probe": "SELECT count(*) FROM public.pipeline_runs WHERE NOT (status IN ('queued','running','completed','failed','partial','cancelled'));"
+        }
+      ]
+    },
+    "20261030000600_leadx_product_state_authority.sql": {
+      "existing_data": "unreviewed: 3 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_payment_method_state_check CHECK (payment_method_state IS NULL OR payment_method_state IN ('present','absent','unknown','pending')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (payment_method_state IS NULL OR payment_method_state IN ('present','absent','unknown','pending'));"
+        },
+        {
+          "statement": "ALTER TABLE public.support_conversations ADD CONSTRAINT support_ticket_status_check CHECK (ticket_status IN ('open','triaged','in_progress','waiting','resolved','closed')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.support_conversations WHERE NOT (ticket_status IN ('open','triaged','in_progress','waiting','resolved','closed'));"
+        },
+        {
+          "statement": "ALTER TABLE public.pipeline_runs ADD CONSTRAINT pipeline_runs_target_metric_check CHECK (target_metric IN ('assigned','delivered')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.pipeline_runs WHERE NOT (target_metric IN ('assigned','delivered'));"
+        }
+      ]
+    },
+    "20261117000200_leadx_jobs_singleton_kinds.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS jobs_active_singleton_kind_tenant_idx ON public.jobs (kind, tenant_id) WHERE status IN ('queued','running') AND kind IN ('pipeline.run','sequences.process_due','autom",
+          "probe": "SELECT kind, tenant_id, count(*) FROM public.jobs WHERE status IN ('queued','running') AND kind IN ('pipeline.run','sequences.process_due','automations.process_events','approvals.expire','alerts.run', 'schedules.tick','leads.reverify','autonomous.campaign_tick','autonomous.campaign_run', 'webhooks.deliver','agent.goals.tick','signals.refresh','searches.alerts') GROUP BY kind, tenant_id HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261117000400_leadx_workflow_runs_fk.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.workflow_runs ADD CONSTRAINT workflow_runs_workflow_definition_fkey FOREIGN KEY (workflow_id) REFERENCES public.workflow_definitions(id) ON DELETE CASCADE NOT VALID;",
+          "probe": "SELECT count(*) FROM public.workflow_runs x WHERE x.workflow_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.workflow_definitions y WHERE y.id = x.workflow_id);"
+        }
+      ]
+    },
+    "20261117000500_leadx_agent_missions_graph_count.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE IF EXISTS public.agent_missions ADD CONSTRAINT agent_missions_graph_count_check CHECK (graph_count BETWEEN 1 AND 200);",
+          "probe": "SELECT count(*) FROM public.agent_missions WHERE NOT (graph_count BETWEEN 1 AND 200);"
+        }
+      ]
+    },
+    "20261118000100_leadx_email_format_guard.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.%I ADD CONSTRAINT %I CHECK ( email IS NULL OR ( email ~* '^[a-z0-9._%%+\\-]{1,64}@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)*\\.[a-z]{2,24}$' AND email !~* '(tiktok|instagram|facebook|linkedin|twitte",
+          "probe": "SELECT count(*) FROM public.%I WHERE NOT ( email IS NULL OR ( email ~* '^[a-z0-9._%%+\\-]{1,64}@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)*\\.[a-z]{2,24}$' AND email !~* '(tiktok|instagram|facebook|linkedin|twitter|youtube|pinterest)\\.com' AND email !~* '@[0-9]x\\.' AND email !~* '\\.(png|jpe?g|gif|webp|svg|css|js)$' ));"
+        }
+      ]
+    },
+    "20261118000200_leadx_data_engine_ledgers.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "create unique index if not exists lead_review_queue_tenant_lead_pending_idx on public.lead_review_queue(tenant_id, lead_id) where status = 'pending';",
+          "probe": "SELECT tenant_id, lead_id, count(*) FROM public.lead_review_queue WHERE status = 'pending' GROUP BY tenant_id, lead_id HAVING count(*) > 1;"
+        }
+      ]
+    }
+  },
   "limitations": [
     "This file records the safety boundary; it is not proof that a backup, restore drill, or disposable-schema validation has run.",
     "No migration in this repository is authorized for live apply by this metadata alone."

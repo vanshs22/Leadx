@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getApiBase } from "../../lib/config";
 import { Icon } from "@/components/ui/Icon";
+import { ThemeToggle } from "@/components/theme/ThemeProvider";
 
 const FALLBACK_PLANS = [
   {
     key: "free", name: "Free", price: 0, annual: 0, label: "Explore the engine",
     leads: "100 qualified leads / month", research: "10 deep research runs",
-    features: ["Business discovery", "Company enrichment", "Email verification", "Basic CRM & pipeline", "Export lead data"],
+    features: ["Business discovery", "Company enrichment", "Email verification", "CRM & pipeline", "CSV export", "Unlimited teammates"],
     cta: "Start free", tone: "plain",
   },
   {
@@ -21,13 +22,13 @@ const FALLBACK_PLANS = [
   {
     key: "growth", name: "Growth", price: 149, annual: 119, label: "For teams building a repeatable motion",
     leads: "2,500 qualified leads / month", research: "300 deep research runs",
-    features: ["Everything in Starter", "Multi-provider waterfalls", "BYOK enrichment", "Advanced research", "CRM integrations", "API & webhooks", "Usage analytics"],
+    features: ["Everything in Starter", "Multi-provider waterfalls", "Bring your own provider keys", "Exclusive leads by territory", "HubSpot, Pipedrive, Close & GoHighLevel push", "Signed webhooks", "Usage analytics"],
     cta: "Choose Growth", tone: "featured",
   },
   {
     key: "agency", name: "Agency", price: 399, annual: 319, label: "For multi-client GTM teams",
     leads: "8,000 qualified leads / month", research: "1,500 deep research runs",
-    features: ["Everything in Growth", "Multi-client workspaces", "10 users", "Client reporting", "White-label options", "Priority support", "Advanced provider controls"],
+    features: ["Everything in Growth", "Up to 25 client workspaces", "Client reporting", "Priority support", "Advanced provider controls"],
     cta: "Choose Agency", tone: "plain",
   },
 ];
@@ -54,7 +55,7 @@ export default function PricingPage() {
 
   function start(plan: string) {
     setLoading(plan);
-    window.location.href = plan === "free" ? "/login?plan=free" : `/checkout?plan=${plan}&interval=${annual ? "annual" : "monthly"}`;
+    window.location.href = plan === "free" ? "/signup" : `/checkout?plan=${plan}&interval=${annual ? "annual" : "monthly"}`;
   }
 
   return (
@@ -66,6 +67,7 @@ export default function PricingPage() {
             <span className="brand-wordmark">LeadX</span>
           </Link>
           <div className="flex items-center gap-2">
+            <ThemeToggle />
             <Link href="/sample" className="btn-ghost btn-sm hidden sm:inline-flex">Free sample</Link>
             <Link href="/login" className="btn-secondary btn-sm">Sign in</Link>
           </div>
@@ -76,7 +78,7 @@ export default function PricingPage() {
         <div className="mx-auto max-w-3xl text-center">
           <p className="eyebrow text-brand-700 dark:text-brand-300">Simple pricing. Serious prospecting.</p>
           <h1 className="mt-4 font-display text-[2.25rem] font-semibold leading-[1.08] tracking-[-0.032em] text-ink sm:text-[3.25rem]">Pay for qualified leads, not a maze of credits.</h1>
-          <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-ink-muted">LeadX finds and enriches the businesses your team asks for. Your client-facing workspace gets the lead data; the deeper GTM intelligence stays in your operating layer.</p>
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-ink-muted">One price covers discovery, enrichment, verification, CRM and outreach, with no add-on meters and no per-seat fees. A lead is delivered only when it has a checked email or phone, and dead contacts are credited back.</p>
           <div className="tabs mt-8" role="group" aria-label="Billing interval">
             <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={`${!annual ? "tab-active" : "tab"} px-4 py-2 text-[0.8125rem]`}>Monthly</button>
             <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={`${annual ? "tab-active" : "tab"} px-4 py-2 text-[0.8125rem]`}>Annual <span className="ml-1 font-semibold text-signal-600 dark:text-signal-300">save 20%</span></button>
@@ -134,7 +136,7 @@ export default function PricingPage() {
 
         <div className="mx-auto mt-4 flex max-w-5xl flex-col items-start justify-between gap-3 rounded-xl border border-line bg-surface-2 px-6 py-5 text-[0.8125rem] text-ink-muted shadow-card sm:flex-row sm:items-center">
           <p>Need more than <span className="tabular-nums">8,000</span> qualified leads or custom security, procurement, or data terms? Enterprise plans are available.</p>
-          <Link href="/login" className="btn-secondary btn-sm shrink-0">Talk to sales</Link>
+          <Link href="/contact" className="btn-secondary btn-sm shrink-0">Talk to sales</Link>
         </div>
 
         <div className="mx-auto mt-16 max-w-3xl border-t border-line pt-10">

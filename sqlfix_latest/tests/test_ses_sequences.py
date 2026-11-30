@@ -293,3 +293,103 @@ def test_email_settings_rejects_cross_tenant_context():
     with pytest.raises(HTTPException) as exc:
         crm_api.get_email_settings("other-tenant", TenantContext(tenant_id="tenant-a", user_id="u1", role="owner"))
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reap_stuck_sending_advances_sent_releases_unsent_ignores_fresh(fake_supabase, monkeypatch):
+    monkeypatch.setattr(sequences, "get_supabase", lambda: fake_supabase)
+    old, fresh = "2000-01-01T00:00:00+00:00", "2999-01-01T00:00:00+00:00"
+    base = {"tenant_id": "t1", "sequence_id": "seq1", "assignment_id": "a1", "current_step": 0, "status": "sending", "locked_by": "dead"}
+    fake_supabase.store.update({
+        "email_sequence_steps": [{"sequence_id": "seq1", "step_number": 2, "delay_days": 3}],
+        "email_sequence_enrollments": [
+            {**base, "id": "sent", "locked_at": old}, {**base, "id": "unsent", "locked_at": old}, {**base, "id": "fresh", "locked_at": fresh},
+        ],
+        "email_sequence_sends": [{"enrollment_id": "sent", "step_number": 1, "status": "sent"}],
+    })
+    out = await sequences.reap_stuck_sending()
+    assert out == {"stuck": 2, "released": 1, "advanced": 1}
+    by = {r["id"]: r for r in fake_supabase.rows("email_sequence_enrollments")}
+    assert by["sent"]["current_step"] == 1 and by["sent"]["status"] == "active"
+    assert by["unsent"]["current_step"] == 0 and by["unsent"]["status"] == "active"
+    assert by["fresh"]["status"] == "sending"
+
+
+@pytest.mark.asyncio
+async def test_follow_up_replies_in_the_first_emails_thread(fake_supabase, monkeypatch):
+    monkeypatch.setattr(sequences, "get_supabase", lambda: fake_supabase)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    fake_supabase.store.update({
+        "email_sequences": [{"id": "seq1", "tenant_id": "t1", "name": "Demo", "status": "active"}],
+        "email_sequence_steps": [
+            {"id": "s1", "sequence_id": "seq1", "step_number": 1, "delay_days": 0, "subject": "Quick question", "body_html": "Hi"},
+            {"id": "s2", "sequence_id": "seq1", "step_number": 2, "delay_days": 0, "subject": "Following up", "body_html": "Bump"},
+        ],
+        "email_sequence_enrollments": [{"id": "e1", "tenant_id": "t1", "sequence_id": "seq1", "assignment_id": "a1",
+                                        "current_step": 0, "status": "active", "next_send_at": "2000-01-01T00:00:00+00:00"}],
+        "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
+        "leads_global": [{"id": "l1", "name": "Acme", "email": "owner@acme.com", "state": "TX"}],
+        "email_replies": [], "email_sends": [],
+    })
+    monkeypatch.setattr("app.integrations.prod.send_policy.can_send_now", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr("app.integrations.prod.send_policy.jitter_seconds", lambda: 0)
+    calls: list = []
+
+    async def send(tenant_id, assignment_id, subject, *a, **k):
+        calls.append((subject, k.get("extra_headers")))
+        fake_supabase.store["email_sends"].append({"tenant_id": tenant_id, "provider_id": f"msg-{len(calls)}", "subject": subject})
+        return {"ok": True, "provider": "ses", "provider_id": f"msg-{len(calls)}"}
+    monkeypatch.setattr("app.integrations.prod.email_outreach.send_to_lead", send)
+
+    await sequences.process_due_sends(limit=10)
+    fake_supabase.rows("email_sequence_enrollments")[0]["next_send_at"] = "2000-01-01T00:00:00+00:00"  # make step 2 due now
+    await sequences.process_due_sends(limit=10)
+    assert calls[0] == ("Quick question", None)
+    assert calls[1] == ("Re: Quick question", {"In-Reply-To": "<msg-1@email.amazonses.com>", "References": "<msg-1@email.amazonses.com>"})
+
+
+@pytest.mark.asyncio
+async def test_rfc_message_id_per_provider(monkeypatch):
+    from app.integrations.prod.email_outreach import rfc_message_id
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    assert await rfc_message_id("ses", "abc") == "<abc@eu-west-1.amazonses.com>"
+    assert await rfc_message_id("smtp", "<x@acme.com>") == "<x@acme.com>"
+    assert await rfc_message_id("brevo", "<y@smtp-relay.brevo.com>") == "<y@smtp-relay.brevo.com>"
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    assert await rfc_message_id("resend", "uuid-1") is None and await rfc_message_id("ses", "") is None
+
+
+def test_sequence_stats_count_replies_per_contacted_lead(fake_supabase):
+    fake_supabase.store.update({
+        "email_sequence_sends": [{"enrollment_id": e, "status": "sent"} for e in ("e1", "e2", "e3", "e4")] + [{"enrollment_id": "e1", "status": "sent"}],
+        "email_replies": [{"tenant_id": "t1", "assignment_id": "a1", "category": "positive"},
+                          {"tenant_id": "t1", "assignment_id": "a2", "category": "negative"},
+                          {"tenant_id": "t1", "assignment_id": "a3", "category": "auto_reply"}],
+    })
+    enrollments = [{"id": f"e{i}", "assignment_id": f"a{i}", "status": "active"} for i in range(1, 5)] + [{"id": "e5", "assignment_id": "a5", "status": "stopped_bounce"}]
+    st = sequences.sequence_stats(fake_supabase, "t1", enrollments)
+    assert (st["contacted"], st["sent"], st["replied"], st["positive"]) == (4, 5, 2, 1)  # an out-of-office is not a reply
+    assert st["reply_rate"] == 50.0 and st["positive_rate"] == 25.0
+    assert sequences.sequence_stats(fake_supabase, "t1", [])["reply_rate"] is None
+
+
+@pytest.mark.asyncio
+async def test_out_of_office_pushes_the_next_follow_up_past_the_return_date(fake_supabase, monkeypatch):
+    from datetime import date, timedelta
+    from app.integrations.prod import inbound_email
+    monkeypatch.setattr(inbound_email, "get_supabase", lambda: fake_supabase)
+    back = date.today() + timedelta(days=10)
+    fake_supabase.store.update({
+        "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
+        "leads_global": [{"id": "l1", "email": "owner@acme.com"}],
+        "email_replies": [],
+        "email_sequence_enrollments": [{"id": "e1", "tenant_id": "t1", "assignment_id": "a1", "status": "active",
+                                        "next_send_at": "2000-01-01T00:00:00+00:00"}],
+    })
+    raw = ("From: owner@acme.com\r\nTo: replies+t1@example.com\r\nSubject: Automatic reply: Quick question\r\n"
+           "Auto-Submitted: auto-replied\r\nMessage-ID: <ooo1@acme.com>\r\n\r\n"
+           f"I am out of the office and will be back on {back.strftime('%B')} {back.day}.\r\n")
+    out = await inbound_email.handle_reply(raw, tenant_id="t1")
+    assert out["category"] == "auto_reply" and out["resume_after"] == back.isoformat()
+    enr = fake_supabase.rows("email_sequence_enrollments")[0]
+    assert enr["status"] == "active" and enr["next_send_at"].startswith((back + timedelta(days=1)).isoformat())

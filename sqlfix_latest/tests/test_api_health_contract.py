@@ -184,3 +184,10 @@ def test_aggregate_health_is_operator_safe_when_dependency_is_down(monkeypatch):
     assert body["checks"]["dependencies"]["db"]["reason"] == "dependency_unavailable"
     assert "db_error" not in str(body)
     assert "lead@example.com" not in str(body)
+
+
+def test_api_responses_carry_a_locked_down_csp_except_the_docs(monkeypatch):
+    client = TestClient(app_service.app)
+    csp = client.get("/health/live").headers.get("content-security-policy", "")
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
+    assert "content-security-policy" not in client.get("/openapi.json").headers  # docs pages need scripts

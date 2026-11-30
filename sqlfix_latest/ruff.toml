@@ -1,0 +1,17 @@
+# Runtime-bug rules stay ON: F821 undefined name (it found a NameError that silently disabled post-delivery agents),
+# F63x/F7xx, F50x, E9xx syntax errors.
+#
+# Style-only (off): the codebase deliberately writes dense one-line statements, so E701/E702/E731/E703/E713, import layout
+# E401/E402 and ambiguous names E741 are off.
+# F401/F403/F405 are off because many "unused" imports are re-exports that tests and callers import from the module;
+# bulk autofix broke two tests, so clean them per module.
+# Cosmetic backlog (about 65 sites, no runtime effect): F841 unused locals, F811 redefined imports, F541 bare f-strings,
+# F601 duplicate dict keys with identical values, F402. Remove from this list as modules are cleaned.
+target-version = "py312"
+
+[lint]
+ignore = [
+  "E701", "E702", "E703", "E713", "E731", "E401", "E402", "E741",
+  "F401", "F403", "F405",
+  "F841", "F811", "F541", "F601", "F402",
+]

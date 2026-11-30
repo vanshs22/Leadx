@@ -110,7 +110,7 @@ def test_missing_and_empty_ci_checks_fail_closed(monkeypatch, tmp_path):
     )
     empty_result = final_gtm_audit.execute_local_check(empty_check, tmp_path)
     assert empty_result["status"] in {"BLOCKED", "FAIL"}
-    assert empty_result["details"].get("collected_tests") not in {None, 0}
+    assert empty_result["details"].get("collected") == 0  # an empty check is reported with its collected count
 
 
 def test_customer_id_is_not_payment_method_evidence(monkeypatch):

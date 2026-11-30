@@ -3,7 +3,7 @@
 /** LeadX 8.0: one private Broadcast channel per tenant/browser. */
 import { useEffect, useRef, useState } from "react";
 import { getSupabase } from "./supabaseClient";
-import { isLocalAuthProfile } from "./config";
+import { getApiBase, isLocalAuthProfile } from "./config";
 import { getTenantId } from "./tenant";
 import { invalidateApiCache } from "./api";
 
@@ -102,7 +102,17 @@ async function connect(manager: Manager) {
   if (manager.disposed) { manager.connecting = false; return; }
 
   const sb = getSupabase();
-  try { await sb.realtime.setAuth(); } catch {}
+  try {
+    // The browser Supabase client does not persist a session (the API session is an HttpOnly cookie), so after a reload it has
+    // no token and the private channel is refused. Fetch the session's access token for the Realtime socket only.
+    const { data } = await sb.auth.getSession();
+    let token = data.session?.access_token || "";
+    if (!token) {
+      const res = await fetch(`${getApiBase()}/auth/session/realtime`, { credentials: "include", cache: "no-store" });
+      if (res.ok) token = String((await res.json())?.access_token || "");
+    }
+    await sb.realtime.setAuth(token || undefined);
+  } catch {}
   const channel = sb.channel(`crm:${manager.tenantId}`, {
     // Private Broadcast is authorized by the browser Supabase session. The API
     // session remains authoritative for business data; this channel carries

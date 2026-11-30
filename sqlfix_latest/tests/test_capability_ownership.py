@@ -160,7 +160,9 @@ def test_preservation_baseline_keeps_local_discovery_contract(
     direct, layered, compatibility = asyncio.run(run_calls())
 
     assert isinstance(layered, LayerResult)
-    assert layered.items == direct == compatibility
+    from conftest import without_observed_at
+
+    assert without_observed_at(layered.items) == without_observed_at(direct) == without_observed_at(compatibility)
     assert layered.errors == []
     assert layered.meta == {"layer": "discovery", "count": len(direct)}
     for row in direct:

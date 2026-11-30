@@ -98,7 +98,8 @@ def expand_queries(industry: str, base: Optional[list[str]] = None) -> list[str]
     # try exact and fuzzy
     expanded = list(QUERY_EXPANSIONS.get(industry.lower(), []) or QUERY_EXPANSIONS.get(key, []))
     if not expanded:
-        expanded = [industry, f"{industry} near me", f"best {industry}", f"{industry} clinic"]
+        from app.integrations.prod.industry_terms import terms
+        expanded = terms(industry) or [industry]
     if base:
         for q in base:
             if q not in expanded:

@@ -11,6 +11,7 @@ import hashlib
 import logging
 import os
 import secrets
+import time
 from datetime import datetime, timezone
 
 import httpx
@@ -29,6 +30,42 @@ from app.middleware.auth import (
 from app.middleware.rate_limit import check_rate_limit_async, client_ip
 
 logger = logging.getLogger("lead_engine.session")
+_CONFIRMED_AT_CACHE: dict[str, tuple[float, str | None]] = {}
+_CONFIRMED_AT_TTL_S = 300.0
+
+
+async def _email_confirmed_at(payload: dict, token: str) -> str | None:
+    """When the user confirmed their email.
+
+    Supabase access-token JWTs carry no ``email_confirmed_at`` claim (it lives on the user record), so reading it from the
+    payload returned null for every verified user and the portal sent them back to "Verify your email" after each reload.
+    Take the claim when present, otherwise ask Supabase once and cache the answer briefly per user.
+    """
+    claim = payload.get("email_confirmed_at")
+    if claim:
+        return str(claim)
+    if payload.get("iss") == "leadx-local":
+        return None
+    uid = str(payload.get("sub") or "")
+    now = time.monotonic()
+    hit = _CONFIRMED_AT_CACHE.get(uid)
+    if hit and now - hit[0] < _CONFIRMED_AT_TTL_S:
+        return hit[1]
+    url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    if not url or not uid:
+        return None
+    try:
+        from app.middleware.auth import _get_http_client
+        r = await (await _get_http_client()).get(f"{url}/auth/v1/user", headers={"Authorization": f"Bearer {token}", "apikey": os.getenv("SUPABASE_ANON_KEY", "")})
+        value = (r.json() or {}).get("email_confirmed_at") if r.status_code == 200 else None
+    except Exception:
+        return None  # do not cache a transient failure as "unverified"
+    _CONFIRMED_AT_CACHE[uid] = (now, value)
+    if len(_CONFIRMED_AT_CACHE) > 2000:
+        _CONFIRMED_AT_CACHE.pop(next(iter(_CONFIRMED_AT_CACHE)))
+    return value
+
+
 router = APIRouter(prefix="/auth/session", tags=["session"])
 
 ACCESS_COOKIE = "leadx_session"
@@ -142,7 +179,7 @@ async def establish_session(request: Request, response: Response, body: SessionE
         _set_cookie(response, REFRESH_COOKIE, body.refresh_token, max_age=REFRESH_MAX_AGE, httponly=True)
     _set_cookie(response, CSRF_COOKIE, csrf, max_age=REFRESH_MAX_AGE, httponly=False)
     return {"ok": True, "user": {"id": payload.get("sub"), "email": payload.get("email"),
-                                   "email_confirmed_at": payload.get("email_confirmed_at")}}
+                                   "email_confirmed_at": await _email_confirmed_at(payload, body.access_token)}}
 
 
 @router.get("")
@@ -160,7 +197,32 @@ async def current_session(request: Request):
     if not uid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
     return {"ok": True, "user": _local_user_response(payload) if payload.get("iss") == "leadx-local" else {"id": uid, "email": payload.get("email"),
-                                  "email_confirmed_at": payload.get("email_confirmed_at")}}
+                                  "email_confirmed_at": await _email_confirmed_at(payload, token)}}
+
+
+@router.get("/realtime")
+async def realtime_token(request: Request, response: Response):
+    """Access token for the browser's Realtime socket only.
+
+    The session lives in HttpOnly cookies and the browser Supabase client does not persist a session, so after any reload it had
+    no token and the private ``crm:{tenant}`` channel never authorised ("Reconnecting" forever). Realtime access itself is still
+    enforced by RLS on realtime.messages; this only lets the page present the token it was signed in with. Access token only
+    (never the refresh token), uncacheable, rate limited, and refused for the synthetic local issuer.
+    """
+    token = request.cookies.get(ACCESS_COOKIE)
+    if not token:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No active session")
+    try:
+        payload = await _verify_supabase_jwt(token)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
+    if not payload.get("sub") or payload.get("iss") == "leadx-local":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
+    await check_rate_limit_async(f"{client_ip(request)}:{payload.get('sub')}", "realtime_token", 30, 60)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True, "access_token": token, "expires_at": payload.get("exp")}
 
 
 @router.post("/refresh")
@@ -197,7 +259,7 @@ async def refresh_session(request: Request, response: Response):
     _set_cookie(response, REFRESH_COOKIE, new_refresh, max_age=REFRESH_MAX_AGE, httponly=True)
     _set_cookie(response, CSRF_COOKIE, secrets.token_urlsafe(32), max_age=REFRESH_MAX_AGE, httponly=False)
     return {"ok": True, "user": {"id": payload.get("sub"), "email": payload.get("email"),
-                                  "email_confirmed_at": payload.get("email_confirmed_at")}}
+                                  "email_confirmed_at": await _email_confirmed_at(payload, access)}}
 
 
 @router.delete("")
