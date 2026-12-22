@@ -4,7 +4,7 @@
 
 /* ==========================================================================
    LeadX design system
-   Matte black by default, warm paper in light mode. White or black primary buttons;
+   Obsidian black by default, warm paper in light mode. White or black primary buttons;
    violet only marks selection and chart lines.
    Cards are neutral, rise in and lift on hover.
    ========================================================================== */
@@ -33,14 +33,14 @@
 }
 
 .dark {
-  --surface: 17 17 17;
-  --surface-2: 25 25 25;
-  --surface-3: 35 35 35;
-  --ink: 242 242 242;
-  --ink-muted: 176 176 176;
-  --ink-faint: 138 138 138;
-  --line: 44 44 44;
-  --line-strong: 70 70 70;
+  --surface: 4 4 5;
+  --surface-2: 12 12 14;
+  --surface-3: 22 22 25;
+  --ink: 252 252 253;
+  --ink-muted: 208 208 214;
+  --ink-faint: 170 170 178;
+  --line: 36 36 41;
+  --line-strong: 68 68 76;
   --brand: 224 224 224;
   --brand-soft: 35 35 35;
   --accent: 139 110 255;
@@ -48,9 +48,9 @@
   --success: 92 196 148;
   --warn: 226 172 84;
   --danger: 240 128 114;
-  --sidebar: 13 13 13;
-  --sidebar-border: 44 44 44;
-  --rail: 13 13 13;
+  --sidebar: 0 0 0;
+  --sidebar-border: 36 36 41;
+  --rail: 0 0 0;
   --shadow-color: 0 0 0;
   color-scheme: dark;
 }
@@ -77,7 +77,7 @@ h1, h2, h3, h4 {
   font-family: var(--font-display), var(--font-sans), sans-serif;
   font-optical-sizing: auto;
   letter-spacing: -0.018em;
-  font-weight: 600;
+  font-weight: 700;
   color: rgb(var(--ink));
 }
 h1 { letter-spacing: -0.024em; }
@@ -107,14 +107,14 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
   .page-shell { @apply page; }
   .page-header { @apply flex flex-wrap items-end justify-between gap-x-6 gap-y-3; }
   .page-actions { @apply flex flex-wrap items-center gap-2; }
-  .page-title { @apply font-display text-2xl font-semibold leading-tight tracking-[-0.015em] text-ink; }
+  .page-title { @apply font-display text-2xl font-bold leading-tight tracking-[-0.015em] text-ink; }
   .page-sub { @apply mt-1 max-w-2xl text-sm leading-6 text-ink-muted; }
   .page-meta { @apply mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-faint; }
   .breadcrumbs { @apply flex flex-wrap items-center gap-1.5 text-xs font-medium capitalize text-ink-faint; }
 
   /* Type roles */
   .label, .section-kicker, .eyebrow, .stat-label { @apply text-xs font-medium text-ink-faint; }
-  .section-title { @apply font-display text-[0.9375rem] font-semibold tracking-[-0.01em] text-ink; }
+  .section-title { @apply font-display text-base font-bold tracking-[-0.01em] text-ink; }
   .section-sub { @apply mt-0.5 text-[0.8125rem] leading-5 text-ink-muted; }
   .field-label { @apply mb-1.5 block text-[0.8125rem] font-medium text-ink; }
   .field-hint { @apply mt-1 text-xs text-ink-faint; }
@@ -136,7 +136,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 
   /* KPI / stat tiles */
   .kpi { @apply card-pad relative; }
-  .kpi-value, .metric-number, .stat-value { @apply mt-2 font-mono text-2xl font-medium leading-none text-ink tabular-nums; }
+  .kpi-value, .metric-number, .stat-value { @apply mt-2 font-mono text-2xl font-bold leading-none text-ink tabular-nums; }
   /* one bordered strip instead of a row of separate stat cards */
   .stat-strip { @apply grid gap-3; }
   .stat-strip > * { @apply rounded-xl border border-line bg-surface-2; }
@@ -246,7 +246,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .operator-topbar { background: rgb(var(--surface-2) / .92); }
 
 /* Both navigation rails are pine in either theme; their text tokens are local. */
-.workspace-rail, .operator-rail { --surface-2: 34 34 34; --surface-3: 34 34 34; --ink: 242 242 242; --ink-muted: 176 176 176; --ink-faint: 138 138 138; --line: 44 44 44; --line-strong: 70 70 70; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
+.workspace-rail, .operator-rail { --surface-2: 24 24 27; --surface-3: 24 24 27; --ink: 252 252 253; --ink-muted: 208 208 214; --ink-faint: 170 170 178; --line: 36 36 41; --line-strong: 68 68 76; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
 .workspace-rail .btn-secondary, .workspace-rail .btn-ghost, .operator-rail .btn-secondary, .operator-rail .btn-ghost { background: transparent; border-color: rgb(var(--line-strong)); color: rgb(var(--ink-muted)); }
 .workspace-rail .btn-secondary:hover, .workspace-rail .btn-ghost:hover, .operator-rail .btn-secondary:hover, .operator-rail .btn-ghost:hover { background: rgb(255 255 255 / .07); color: rgb(var(--ink)); }
 .workspace-rail .brand-mark, .operator-brand-mark { background: rgb(var(--accent)); color: white; }
@@ -296,9 +296,9 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .table-wrap tbody tr, .lead-card, .card-pad[data-lazy] { content-visibility: auto; contain-intrinsic-size: 0 64px; }
 
 /* ---------- Public landing (dark editorial front door) ------------------- */
-.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #111111; }
+.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #040405; }
 .landing-page::selection { background: rgb(244 123 53 / .3); color: white; }
-.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #2C2C2C; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
+.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #242429; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
 .landing-mark span { position: absolute; right: 5px; top: 5px; height: 4px; width: 4px; border-radius: 999px; background: #6A46E8; }
 .landing-mark-small { height: 22px; width: 22px; border-radius: 6px; font-size: 8px; }
 .landing-mark-small span { right: 3px; top: 3px; height: 3px; width: 3px; }
@@ -307,9 +307,9 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .landing-accent { color: #6A46E8; }
 .landing-nav-link { @apply rounded-md px-3 py-2 text-sm font-medium text-[#ABABB4] transition hover:bg-white/5 hover:text-white; }
 .landing-nav-cta { @apply inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-white/10; }
-.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-semibold text-[#111111] transition hover:bg-[#D4D4D2]; }
+.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-semibold text-[#040405] transition hover:bg-[#D4D4D2]; }
 .landing-secondary { @apply inline-flex items-center rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-[#E4E4E7] transition hover:border-white/30 hover:bg-white/5; }
-.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #191919; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
+.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #0C0C0E; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
 .landing-console-kicker { color: #85858E; font: 500 11px/1 var(--font-sans), sans-serif; }
 .landing-tier { display: inline-flex; height: 24px; width: 24px; flex: none; align-items: center; justify-content: center; border-radius: 6px; font: 600 10px/1 var(--font-sans), sans-serif; }
 .landing-tier-a { background: rgb(244 123 53 / .16); color: #8B6EFF; }
@@ -376,3 +376,6 @@ a.kpi:hover, .action-card:hover, .board :is(article, .lead-card):hover { transfo
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
 }
+
+/* obsidian: a hairline of light on the top edge of dark panels */
+.dark :is(.card, .card-pad, .kpi, .data-card, .action-card, .stat-strip > *) { box-shadow: inset 0 1px 0 rgb(255 255 255 / .07); }
