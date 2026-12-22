@@ -117,11 +117,7 @@ export function StatCard({
 }) {
   const body = (
     <>
-      <span className={`absolute inset-x-0 top-0 h-[2px] rounded-t-xl ${TONE_BAR[tone]}`} aria-hidden="true" />
-      <div className="flex items-start justify-between gap-3">
-        <div className="stat-label">{label}</div>
-        {icon ? <span className="text-ink-faint">{icon}</span> : null}
-      </div>
+      <div className="stat-label">{label}</div>
       <div className="stat-value">{value}</div>
       {hint ? <div className="stat-delta">{hint}</div> : null}
     </>

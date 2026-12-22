@@ -104,7 +104,7 @@ export function ErrorState({
   const unavailable = details.retryable && details.action === "retry";
   return (
     <div role="alert" className={`notice ${unavailable ? "notice-warning" : "notice-danger"} my-1 flex-col !items-start !justify-start gap-0`}>
-      <p className="font-semibold">{unavailable ? "LeadX is reconnecting" : "Couldn&apos;t load this"}</p>
+      <p className="font-semibold">{unavailable ? "LeadX is reconnecting" : "Couldn’t load this"}</p>
       <p className="mt-0.5 break-words text-xs opacity-85">{message}</p>
       {details.requestId ? <p className="mt-2 text-[11px] opacity-70">Request ID: <code className="font-mono">{details.requestId}</code></p> : null}
       {onRetry && (details.retryable || details.action === "refresh" || details.action === "sign_in") ? (

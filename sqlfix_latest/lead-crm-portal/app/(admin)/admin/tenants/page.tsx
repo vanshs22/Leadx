@@ -125,7 +125,7 @@ export default function AdminTenantsPage() {
   }
 
   if (loading) return <div className="page"><h1 className="page-title">Clients</h1><LoadingRows rows={5} cols={5} /></div>;
-  if (error) return <div className="space-y-3 p-8"><h1 className="text-xl font-semibold text-ink">Clients</h1><ErrorState error={error} onRetry={load} /><Link href="/admin/login" className="text-sm text-brand-600 hover:underline">Re-login</Link></div>;
+  if (error) return <div className="space-y-3 p-8"><h1 className="text-xl font-semibold text-ink">Clients</h1><ErrorState error={error} onRetry={load} /><Link href="/admin/login" className="link text-sm">Sign in again</Link></div>;
 
   return (
     <div className="page">

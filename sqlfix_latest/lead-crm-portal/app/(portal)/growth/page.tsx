@@ -279,10 +279,10 @@ export default function GrowthPage() {
         }
       />
 
-      {failedPanels.length > 0 && (
+      {failedPanels.length > 0 && !error && (
         <div className="notice notice-warning items-center" role="status">
           <span>
-            <b className="font-semibold">Some signals are degraded.</b> Core CRM data remains available; affected panels will recover on the next refresh.
+            <b className="font-semibold">Some panels did not load.</b> Core CRM data is still available. Retry to reload them.
           </span>
           <button type="button" aria-label="Retry degraded growth panels" className="btn-secondary btn-sm shrink-0" onClick={() => void refresh(true)}>Retry</button>
         </div>

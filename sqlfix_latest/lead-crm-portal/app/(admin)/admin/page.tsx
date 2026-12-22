@@ -69,7 +69,7 @@ export default function AdminOverviewPage() {
   }
 
   const actions = [
-    { href: "/admin/pipeline", title: "Run pipeline", desc: "Discover → enrich → deliver for a client ICP" },
+    { href: "/admin/pipeline", title: "Run pipeline", desc: "Discover, enrich and deliver for a client ICP" },
     { href: "/admin/intelligence", title: "Intelligence", desc: "Sample packs, QA accuracy, territories, bad leads" },
     { href: "/admin/tenants", title: "Clients", desc: "Quotas, branding, delivery channels" },
     { href: "/admin/icps", title: "ICPs", desc: "Vertical + geo + offer category targets" },
@@ -130,21 +130,32 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {actions.map((a) => (
-          <Link key={a.href} href={a.href} className="card-pad transition hover:shadow-lift hover:border-brand-300 dark:hover:border-brand-500/40">
-            <div className="flex items-center gap-2 text-base font-semibold text-ink"><Icon name={a.href.includes("security") ? "security" : a.href.includes("ops") ? "health" : a.href.includes("intelligence") ? "brain" : a.href.includes("clients") ? "clients" : a.href.includes("icps") ? "icp" : a.href.includes("keys") ? "key" : "run"} size={17} className="text-brand-600" />{a.title}</div>
-            <p className="mt-2 text-sm text-ink-muted">{a.desc}</p>
-          </Link>
-        ))}
-      </div>
+      <section className="panel">
+        <div className="panel-header">
+          <h2 className="section-title">Areas</h2>
+          <span className="text-xs text-ink-faint">Jump to a workspace</span>
+        </div>
+        <ul className="divide-y divide-line">
+          {actions.map((a) => (
+            <li key={a.href}>
+              <Link href={a.href} className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-surface-3/60">
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-ink">{a.title}</span>
+                  <span className="mt-0.5 block text-xs text-ink-muted">{a.desc}</span>
+                </span>
+                <span aria-hidden="true" className="text-ink-faint">→</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <section className="hero-panel overflow-hidden p-5 md:p-6">
         <div className="flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
           <div>
             <div className="section-kicker text-signal-700 dark:text-signal-300">Control center</div>
-            <h2 className="mt-1 text-xl font-semibold text-ink md:text-2xl">Operate the entire revenue engine</h2>
-            <p className="mt-1 max-w-2xl text-sm text-ink-muted">Client health, discovery, enrichment, delivery, queues, billing and quality—one place to spot risk and act.</p>
+            <h2 className="mt-1 text-xl font-semibold text-ink md:text-2xl">Operations overview</h2>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">Client health, pipeline runs, queues and lead quality.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" aria-label="Run all ICPs" className="btn-primary" disabled={!!actionBusy} onClick={() => control("pipeline", () => admin.runAllIcps({}))}>{actionBusy === "pipeline" ? "Starting…" : "Run all ICPs"}</button>
@@ -170,7 +181,7 @@ export default function AdminOverviewPage() {
           <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="health" size={15} className="text-signal-600" /><span className="stat-label">Provider health</span></div><div className="mt-2 text-sm font-semibold text-ink">{providerHealth ? `${providerHealth.healthy ?? providerHealth.ok ?? "—"} healthy lanes` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Discovery, enrichment and delivery dependencies</div></div>
           <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="usage" size={15} className="text-signal-600" /><span className="stat-label">Platform snapshot</span></div><div className="mt-2 text-sm font-semibold text-ink">{platformSummary ? `${platformSummary.status || platformSummary.ok ? "Online" : "Review"}` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Cost and platform telemetry are available in Usage</div></div>
         </div>
-        {lastRefresh && <div className="mt-3 text-[10px] text-ink-faint">Auto-refresh every 30s · last checked {lastRefresh.toLocaleTimeString()}</div>}
+        {lastRefresh && <div className="mt-3 text-xs text-ink-faint">Refreshes every 30 seconds · last checked {lastRefresh.toLocaleTimeString()}</div>}
       </section>
 
       <div className="grid gap-4 lg:grid-cols-3">

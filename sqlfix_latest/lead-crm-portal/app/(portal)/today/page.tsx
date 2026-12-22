@@ -28,7 +28,7 @@ export default function TodayPage() {
       title="Today"
       description="The five leads worth acting on first, with the evidence behind each one."
       actions={<button type="button" aria-label="Refresh today brief" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>}
-      meta={<FreshnessNote label="Live action queue" detail={`${leads.length} leads · read-side refresh only`} />}
+      meta={<FreshnessNote label="Live action queue" detail={`${leads.length} leads`} />}
     />
     {deadline ? <PollingDeadlineState onRefresh={refresh} /> : null}
     {error ? <ErrorState error={error} onRetry={refresh} /> : null}

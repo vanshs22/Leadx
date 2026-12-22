@@ -341,8 +341,8 @@ export default function LeadsPage() {
         actions={<>
           <button aria-label="Refresh leads" onClick={load} className="btn-ghost"><Icon name="refresh" size={14} />Refresh</button>
           <button aria-label="Export leads as CSV" onClick={handleExport} className="btn-secondary"><Icon name="download" size={14} />Export CSV</button>
-          <button aria-label="Enroll selected leads" onClick={() => setSeqOpen(true)} className="btn-secondary"><Icon name="sequence" size={14} />Enroll in sequence…</button>
-          <button aria-label="Email selected leads" onClick={() => setBulkOpen(true)} className="btn-primary"><Icon name="mail" size={14} />Email…</button>
+          <button aria-label="Enroll selected leads" onClick={() => setSeqOpen(true)} className="btn-secondary"><Icon name="sequence" size={14} />Enroll in sequence</button>
+          <button aria-label="Email selected leads" onClick={() => setBulkOpen(true)} className="btn-primary"><Icon name="mail" size={14} />Email</button>
         </>}
       />
 
@@ -524,8 +524,8 @@ export default function LeadsPage() {
         noun={`lead${selected.size === 1 ? "" : "s"} selected`}
         onClear={() => setSelected(new Set())}
         actions={[
-          { label: "Email…", onClick: () => setBulkOpen(true) },
-          { label: "Enroll in sequence…", onClick: () => setSeqOpen(true) },
+          { label: "Email", onClick: () => setBulkOpen(true) },
+          { label: "Enroll in sequence", onClick: () => setSeqOpen(true) },
           { label: "Add tag…", onClick: addTagToSelected, disabled: tagBusy },
         ]}
       />
