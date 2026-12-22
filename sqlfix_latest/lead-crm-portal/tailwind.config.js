@@ -5,22 +5,22 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // LeadX "Survey": pine does the work, one survey-orange marker.
+        // Neutral ink does the work, violet marks selection.
         // `brand` and `signal` keep their names so every page follows the theme.
         brand: {
-          50: "#F0F5F1", 100: "#E0EBE3", 200: "#C3D8CA", 300: "#9BBFA8",
-          400: "#6A9C80", 500: "#467D61", 600: "#33634B", 700: "#23493A",
-          800: "#17362B", 900: "#0E241D",
+          50: "#F5F5F4", 100: "#E9E9E7", 200: "#D4D4D2", 300: "#B8B8BE",
+          400: "#85858E", 500: "#5F5F66", 600: "#45454B", 700: "#2B2B2F",
+          800: "#1D1D20", 900: "#121214",
         },
         signal: {
-          50: "#FFF5ED", 100: "#FFE8D5", 200: "#FDCDA9", 300: "#FBAA72",
-          400: "#F47B35", 500: "#DD5B12", 600: "#B9470D", 700: "#94370E",
-          800: "#762E10", 900: "#431608",
+          50: "#F2F0FF", 100: "#E6E1FF", 200: "#CFC5FF", 300: "#B3A2FF",
+          400: "#8B6EFF", 500: "#7A58F6", 600: "#6A46E8", 700: "#5735C4",
+          800: "#442A99", 900: "#22144D",
         },
         accent: {
-          50: "#FFF5ED", 100: "#FFE8D5", 200: "#FDCDA9", 300: "#FBAA72",
-          400: "#F47B35", 500: "#DD5B12", 600: "#B9470D", 700: "#94370E",
-          800: "#762E10", 900: "#431608",
+          50: "#F2F0FF", 100: "#E6E1FF", 200: "#CFC5FF", 300: "#B3A2FF",
+          400: "#8B6EFF", 500: "#7A58F6", 600: "#6A46E8", 700: "#5735C4",
+          800: "#442A99", 900: "#22144D",
         },
         // Danger scale (legacy name).
         rust: {
@@ -57,10 +57,10 @@ module.exports = {
         glow: "0 0 0 1px rgb(var(--brand) / .18)",
       },
       borderRadius: {
-        lg: "0.375rem",
-        xl: "0.5rem",
-        "2xl": "0.625rem",
-        xl2: "0.5rem",
+        lg: "0.625rem",
+        xl: "1rem",
+        "2xl": "1.25rem",
+        xl2: "1rem",
       },
     },
   },

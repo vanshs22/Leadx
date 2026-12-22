@@ -38,7 +38,7 @@ export function Sparkline({
             stroke={color || "currentColor"}
             strokeWidth={1.75}
             dot={false}
-            isAnimationActive={false}
+            animationDuration={900}
           />
         </LineChart>
       </ResponsiveContainer>

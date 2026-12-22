@@ -6,9 +6,9 @@
  * variables at runtime. Keep in sync with tailwind.config.js by hand.
  */
 export const chartColors = {
-  brand: { 300: "#FBAA72", 400: "#F47B35", 500: "#DD5B12", 600: "#B9470D" },
-  signal: { 300: "#9BBFA8", 400: "#6A9C80", 500: "#467D61", 600: "#33634B" },
-  rust: { 300: "#D9CBA6", 400: "#C7AF72", 500: "#AD8F45", 600: "#8C7233" },
+  brand: { 300: "#B3A2FF", 400: "#8B6EFF", 500: "#7A58F6", 600: "#6A46E8" },
+  signal: { 300: "#6FB39A", 400: "#3E8E72", 500: "#2A6E57", 600: "#285A49" },
+  rust: { 300: "#F7DE8A", 400: "#F2CD46", 500: "#D9B22C", 600: "#B08F1E" },
 };
 
 export function tierColor(tier: string, dark = false) {

@@ -115,6 +115,7 @@ export function StatCard({
 }) {
   const body = (
     <>
+      {icon ? <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-surface-3 text-ink" aria-hidden="true">{icon}</span> : null}
       <div className="stat-label">{label}</div>
       <div className="stat-value">{value}</div>
       {hint ? <div className="stat-delta">{hint}</div> : null}

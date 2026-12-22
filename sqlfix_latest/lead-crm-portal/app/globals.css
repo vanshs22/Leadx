@@ -3,54 +3,53 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   LeadX design system — "Survey"
-   Map-sheet greens: a pine navigation rail, a tinted canvas, paper panels
-   and one survey-orange marker for selection and the primary action.
-   Figures are tabular; identifiers are mono.
+   LeadX design system
+   Near-black by default, warm paper in light mode, violet for selection.
+   Pipeline cards carry a solid stage colour. Cards rise in, lift on hover.
    ========================================================================== */
 
 :root {
-  --surface: 233 239 234;
-  --surface-2: 253 254 252;
-  --surface-3: 224 233 226;
-  --ink: 16 33 27;
-  --ink-muted: 66 86 77;
-  --ink-faint: 90 110 101;
-  --line: 207 219 210;
-  --line-strong: 180 198 186;
-  --brand: 23 74 57;
-  --brand-soft: 224 235 227;
-  --accent: 214 82 12;
-  --accent-soft: 255 238 224;
+  --surface: 240 239 232;
+  --surface-2: 251 250 245;
+  --surface-3: 232 231 222;
+  --ink: 22 22 20;
+  --ink-muted: 82 81 74;
+  --ink-faint: 108 106 96;
+  --line: 222 220 208;
+  --line-strong: 200 198 184;
+  --brand: 22 22 20;
+  --brand-soft: 232 231 222;
+  --accent: 106 70 232;
+  --accent-soft: 238 235 255;
   --success: 30 122 85;
   --warn: 161 98 7;
   --danger: 185 44 44;
-  --sidebar: 17 46 37;
-  --sidebar-border: 17 46 37;
-  --rail: 17 46 37;
-  --shadow-color: 16 33 27;
+  --sidebar: 18 18 20;
+  --sidebar-border: 18 18 20;
+  --rail: 18 18 20;
+  --shadow-color: 30 28 20;
   color-scheme: light;
 }
 
 .dark {
-  --surface: 9 21 18;
-  --surface-2: 18 36 30;
-  --surface-3: 29 52 43;
-  --ink: 231 240 234;
-  --ink-muted: 167 189 178;
-  --ink-faint: 128 153 141;
-  --line: 40 67 56;
-  --line-strong: 61 95 81;
-  --brand: 155 191 168;
-  --brand-soft: 29 52 43;
-  --accent: 250 138 66;
-  --accent-soft: 58 33 17;
+  --surface: 11 11 13;
+  --surface-2: 19 19 22;
+  --surface-3: 29 29 34;
+  --ink: 237 237 240;
+  --ink-muted: 167 167 177;
+  --ink-faint: 128 128 140;
+  --line: 37 37 43;
+  --line-strong: 56 56 65;
+  --brand: 212 212 218;
+  --brand-soft: 29 29 34;
+  --accent: 139 110 255;
+  --accent-soft: 32 26 62;
   --success: 92 196 148;
   --warn: 226 172 84;
   --danger: 240 128 114;
-  --sidebar: 6 14 12;
-  --sidebar-border: 40 67 56;
-  --rail: 6 14 12;
+  --sidebar: 14 14 16;
+  --sidebar-border: 37 37 43;
+  --rail: 14 14 16;
   --shadow-color: 0 0 0;
   color-scheme: dark;
 }
@@ -138,15 +137,15 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
   .kpi { @apply card-pad relative; }
   .kpi-value, .metric-number, .stat-value { @apply mt-2 font-mono text-2xl font-medium leading-none text-ink tabular-nums; }
   /* one bordered strip instead of a row of separate stat cards */
-  .stat-strip { @apply grid gap-px overflow-hidden rounded-xl border border-line bg-line; }
-  .stat-strip > * { @apply rounded-none border-0; }
+  .stat-strip { @apply grid gap-3; }
+  .stat-strip > * { @apply rounded-xl border border-line bg-surface-2; }
   /* orange tick on the selected nav item */
   .sidebar-link-active::before { content: ""; position: absolute; left: -12px; top: 6px; bottom: 6px; width: 3px; border-radius: 0 2px 2px 0; background: rgb(var(--accent)); }
   .stat-delta { @apply mt-2 text-xs font-medium text-ink-muted; }
 
   /* Buttons */
   .btn { @apply inline-flex min-h-[36px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-[0.8125rem] font-semibold leading-none transition duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-1 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-primary { @apply btn bg-signal-600 text-white hover:bg-signal-700 active:bg-signal-800 dark:bg-signal-400 dark:text-signal-900 dark:hover:bg-signal-300; }
+  .btn-primary { @apply btn bg-brand-900 text-white hover:bg-brand-700 dark:bg-signal-600 dark:text-white dark:hover:bg-signal-500; }
   .btn-secondary { @apply btn border border-line-strong bg-surface-2 text-ink hover:bg-surface-3; }
   .btn-ghost { @apply btn text-ink-muted hover:bg-surface-3 hover:text-ink; }
   .btn-accent { @apply btn bg-signal-600 text-white hover:bg-signal-700; }
@@ -235,7 +234,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 
   /* Feature banner (growth workspace, upgrade prompts) */
   .growth-banner { @apply rounded-xl border border-brand-800 bg-brand-900 text-white; }
-  .growth-banner .label, .growth-banner .eyebrow { color: rgb(251 170 114); }
+  .growth-banner .label, .growth-banner .eyebrow { color: rgb(179 162 255); }
   .growth-banner .text-ink { color: rgb(250 250 250); }
   .growth-banner .text-ink-muted, .growth-banner .text-ink-faint { color: rgb(180 180 187); }
 }
@@ -246,7 +245,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .operator-topbar { background: rgb(var(--surface-2) / .92); }
 
 /* Both navigation rails are pine in either theme; their text tokens are local. */
-.workspace-rail, .operator-rail { --surface-2: 30 66 54; --surface-3: 30 66 54; --ink: 241 247 243; --ink-muted: 183 205 194; --ink-faint: 138 166 153; --line: 40 74 62; --line-strong: 66 104 89; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
+.workspace-rail, .operator-rail { --surface-2: 32 32 37; --surface-3: 32 32 37; --ink: 240 240 243; --ink-muted: 175 175 185; --ink-faint: 130 130 142; --line: 38 38 44; --line-strong: 62 62 72; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
 .workspace-rail .btn-secondary, .workspace-rail .btn-ghost, .operator-rail .btn-secondary, .operator-rail .btn-ghost { background: transparent; border-color: rgb(var(--line-strong)); color: rgb(var(--ink-muted)); }
 .workspace-rail .btn-secondary:hover, .workspace-rail .btn-ghost:hover, .operator-rail .btn-secondary:hover, .operator-rail .btn-ghost:hover { background: rgb(255 255 255 / .07); color: rgb(var(--ink)); }
 .workspace-rail .brand-mark, .operator-brand-mark { background: rgb(var(--accent)); color: white; }
@@ -262,7 +261,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .input:focus-visible, .select:focus-visible, .textarea:focus-visible { outline: none; }
 
 @keyframes leadx-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.page, .page-shell { animation: leadx-enter 200ms cubic-bezier(.2,.7,.2,1) both; }
+
 
 .skeleton {
   border-radius: .5rem;
@@ -296,27 +295,27 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .table-wrap tbody tr, .lead-card, .card-pad[data-lazy] { content-visibility: auto; contain-intrinsic-size: 0 64px; }
 
 /* ---------- Public landing (dark editorial front door) ------------------- */
-.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #091512; }
+.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #0B0B0D; }
 .landing-page::selection { background: rgb(244 123 53 / .3); color: white; }
-.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #1E4236; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
-.landing-mark span { position: absolute; right: 5px; top: 5px; height: 4px; width: 4px; border-radius: 999px; background: #F47B35; }
+.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #27272C; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
+.landing-mark span { position: absolute; right: 5px; top: 5px; height: 4px; width: 4px; border-radius: 999px; background: #6A46E8; }
 .landing-mark-small { height: 22px; width: 22px; border-radius: 6px; font-size: 8px; }
 .landing-mark-small span { right: 3px; top: 3px; height: 3px; width: 3px; }
-.landing-eyebrow { display: inline-flex; align-items: center; gap: .55rem; color: #F47B35; font: 500 12px/1 var(--font-sans), sans-serif; }
+.landing-eyebrow { display: inline-flex; align-items: center; gap: .55rem; color: #6A46E8; font: 500 12px/1 var(--font-sans), sans-serif; }
 .landing-live-dot, .landing-console-dot { display: inline-block; height: 7px; width: 7px; border-radius: 999px; background: #5CC494; box-shadow: 0 0 0 4px rgb(92 196 148 / .14); }
-.landing-accent { color: #F47B35; }
+.landing-accent { color: #6A46E8; }
 .landing-nav-link { @apply rounded-md px-3 py-2 text-sm font-medium text-[#ABABB4] transition hover:bg-white/5 hover:text-white; }
 .landing-nav-cta { @apply inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-white/10; }
-.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-[#F47B35] px-5 py-3 text-sm font-semibold text-[#10211B] transition hover:bg-[#FBAA72]; }
+.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-[#6A46E8] px-5 py-3 text-sm font-semibold text-[#FFFFFF] transition hover:bg-[#8B6EFF]; }
 .landing-secondary { @apply inline-flex items-center rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-[#E4E4E7] transition hover:border-white/30 hover:bg-white/5; }
-.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #112420; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
+.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #131316; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
 .landing-console-kicker { color: #85858E; font: 500 11px/1 var(--font-sans), sans-serif; }
 .landing-tier { display: inline-flex; height: 24px; width: 24px; flex: none; align-items: center; justify-content: center; border-radius: 6px; font: 600 10px/1 var(--font-sans), sans-serif; }
-.landing-tier-a { background: rgb(244 123 53 / .16); color: #FBAA72; }
+.landing-tier-a { background: rgb(244 123 53 / .16); color: #8B6EFF; }
 .landing-tier-b { background: rgb(161 161 170 / .16); color: #D4D4D8; }
 .landing-proof { min-height: 220px; border: 1px solid rgb(161 161 170 / .14); border-radius: 14px; background: rgb(255 255 255 / .025); padding: 1.25rem; transition: border-color 160ms ease, background 160ms ease; }
 .landing-proof:hover { border-color: rgb(161 161 170 / .3); background: rgb(255 255 255 / .045); }
-.landing-proof-icon { display: inline-flex; height: 36px; width: 36px; align-items: center; justify-content: center; border-radius: 9px; background: rgb(244 123 53 / .12); color: #F47B35; }
+.landing-proof-icon { display: inline-flex; height: 36px; width: 36px; align-items: center; justify-content: center; border-radius: 9px; background: rgb(244 123 53 / .12); color: #6A46E8; }
 
 /* ---------- Run board ---------------------------------------------------- */
 .run-summary-grid { display: flex; flex-wrap: nowrap; gap: .5rem; overflow-x: auto; }
@@ -354,3 +353,34 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 /* Horizontal scrollers must be the containing block for absolutely positioned descendants (sr-only text, badges). Otherwise those
    escape the scroller and widen the whole page: the deal board made /deals scroll sideways by up to 1,400px. */
 .overflow-x-auto { position: relative; }
+
+/* ---------- Stage cards --------------------------------------------------- */
+/* Solid colour per pipeline column, repeating. Text tokens are local so
+   everything inside the card stays readable in both themes. */
+.board > :nth-child(4n+1) :is(article, .lead-card) { --stage: 242 205 70; --ink: 33 25 0; --ink-muted: 66 52 0; --ink-faint: 82 66 0; --line: 176 146 34; --line-strong: 150 122 20; --surface-2: 250 226 128; --surface-3: 250 226 128; }
+.board > :nth-child(4n+2) :is(article, .lead-card) { --stage: 40 90 73; --ink: 244 250 247; --ink-muted: 210 231 221; --ink-faint: 186 214 201; --line: 72 126 106; --line-strong: 100 154 134; --surface-2: 30 70 56; --surface-3: 30 70 56; }
+.board > :nth-child(4n+3) :is(article, .lead-card) { --stage: 188 62 26; --ink: 255 255 255; --ink-muted: 255 230 220; --ink-faint: 255 214 200; --line: 222 108 74; --line-strong: 240 140 108; --surface-2: 150 46 16; --surface-3: 150 46 16; }
+.board > :nth-child(4n) :is(article, .lead-card) { --stage: 38 38 44; --ink: 242 242 245; --ink-muted: 196 196 206; --ink-faint: 166 166 178; --line: 70 70 80; --line-strong: 96 96 108; --surface-2: 24 24 28; --surface-3: 24 24 28; }
+.board :is(article, .lead-card) { background: rgb(var(--stage)); border-color: transparent; border-radius: 16px; color: rgb(var(--ink)); }
+.board :is(article, .lead-card) a { color: rgb(var(--ink)); }
+.board :is(article, .lead-card) [class*="badge"] { background: rgb(0 0 0 / .16); color: rgb(var(--ink)); }
+
+/* ---------- Motion -------------------------------------------------------- */
+/* `backwards` leaves no transform behind, so fixed drawers are unaffected. */
+@keyframes leadx-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } }
+@keyframes leadx-slide { from { opacity: 0; transform: translateX(32px); } }
+@keyframes leadx-pop { from { opacity: 0; transform: scale(.94); } }
+@keyframes leadx-grow { from { transform: scaleX(0); } }
+.page > *, .page-shell > *, .stat-strip > *, .lead-grid > *, .board :is(article, .lead-card) { animation: leadx-rise 420ms cubic-bezier(.2,.8,.2,1) backwards; }
+:is(.page, .page-shell, .stat-strip, .lead-grid, .board > *) > :nth-child(2), .board article:nth-of-type(2) { animation-delay: 60ms; }
+:is(.page, .page-shell, .stat-strip, .lead-grid) > :nth-child(3), .board article:nth-of-type(3) { animation-delay: 120ms; }
+:is(.page, .page-shell, .stat-strip, .lead-grid) > :nth-child(4), .board article:nth-of-type(4) { animation-delay: 180ms; }
+:is(.page, .page-shell, .stat-strip, .lead-grid) > :nth-child(n+5), .board article:nth-of-type(n+5) { animation-delay: 240ms; }
+.drawer-panel { animation: leadx-slide 260ms cubic-bezier(.2,.8,.2,1) backwards; }
+.dialog-panel { animation: leadx-pop 220ms cubic-bezier(.2,.8,.2,1) backwards; }
+[role="progressbar"] > * { transform-origin: left; animation: leadx-grow 800ms cubic-bezier(.2,.8,.2,1) backwards; }
+a.kpi, .action-card, .board :is(article, .lead-card) { transition: transform 180ms cubic-bezier(.2,.8,.2,1), border-color 150ms, box-shadow 180ms; }
+a.kpi:hover, .action-card:hover, .board :is(article, .lead-card):hover { transform: translateY(-3px); box-shadow: 0 10px 24px -12px rgb(var(--shadow-color) / .45); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+}

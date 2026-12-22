@@ -110,6 +110,41 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
   );
 }
 
+function LeadTile({lead, selected, toggle, onPreview}: {lead:any; selected:Set<string>; toggle:(id:string)=>void; onPreview:(lead:any)=>void}) {
+  const id = lead.assignment_id || lead.id;
+  const name = lead.name || lead.company_name || "Unnamed business";
+  const phone = lead.phone_e164 || lead.phone;
+  const score = lead.score ?? lead.total_score;
+  const why = (Array.isArray(lead.opportunity_evidence) && lead.opportunity_evidence[0]) || lead.pitch_line || lead.talking_points;
+  return (
+    <li className={`action-card flex flex-col gap-3 ${selected.has(id) ? "!border-signal-500" : ""}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <input type="checkbox" className="h-4 w-4 accent-signal-600" aria-label={`Select ${name}`} checked={selected.has(id)} onChange={() => toggle(id)} />
+          <TierBadge tier={lead.tier} />
+          {lead.stage_name ? <StagePill stage={lead.stage_name} /> : null}
+        </div>
+        <span className="font-mono text-lg font-semibold tabular-nums text-ink" title="Score">{typeof score === "number" ? score : "—"}</span>
+      </div>
+      <div className="min-w-0">
+        <Link href={`/leads/${id}`} className="block truncate text-base font-semibold text-ink" title={name}>{name}</Link>
+        <div className="truncate text-xs text-ink-faint">{[lead.city, leadUpdated(lead)].filter(Boolean).join(" · ") || "Location unavailable"}</div>
+      </div>
+      {typeof score === "number" ? <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" role="progressbar" aria-label="Lead score" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}><div className="h-full rounded-full bg-signal-500" style={{ width: `${Math.min(100, score)}%` }} /></div> : null}
+      {why ? <p className="line-clamp-2 text-xs text-ink-muted">{why}</p> : null}
+      <div className="rounded-lg bg-surface-3 px-3 py-2 text-xs text-ink-muted">
+        {phone ? <a className="block truncate font-medium tabular-nums text-ink" href={`tel:${phone}`}>{phone}</a> : null}
+        {lead.email ? <a className="block truncate" href={`mailto:${lead.email}`}>{lead.email}</a> : null}
+        {!phone && !lead.email ? "No contact on file" : null}
+      </div>
+      <div className="mt-auto flex items-center justify-end gap-1">
+        <button type="button" className="btn-ghost btn-sm" aria-label={`Preview ${name}`} onClick={() => onPreview(lead)}>Preview</button>
+        <Link href={`/leads/${id}`} className="btn-secondary btn-sm">Open</Link>
+      </div>
+    </li>
+  );
+}
+
 function LeadPreview({ lead }: { lead: any }) {
   const id = lead.assignment_id || lead.id;
   const phone = lead.phone_e164 || lead.phone;
@@ -327,6 +362,7 @@ export default function LeadsPage() {
     return acc;
   }, {});
 
+  const [view, setView] = useState<"cards" | "table">("cards");
   const toggleAll = (checked: boolean) => setSelected(checked ? new Set(leads.map(leadId)) : new Set());
 
   return (
@@ -385,7 +421,11 @@ export default function LeadsPage() {
       <Panel
         title="Lead list"
         description="Start with Tier A. Report bad numbers for credit."
-        actions={<span className="text-xs tabular-nums text-ink-faint" aria-live="polite">{selected.size ? `${selected.size} selected · ` : ""}{sortedLeads.length} of {total.toLocaleString()} shown</span>}
+        actions={<div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs tabular-nums text-ink-faint" aria-live="polite">{selected.size ? `${selected.size} selected · ` : ""}{sortedLeads.length} of {total.toLocaleString()} shown</span>
+          {view === "cards" ? <label className="flex items-center gap-1.5 text-xs text-ink-muted"><input type="checkbox" className="h-4 w-4 accent-signal-600" checked={allSelected} onChange={(e) => toggleAll(e.target.checked)} />Select all</label> : null}
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setView(view === "cards" ? "table" : "cards")}>{view === "cards" ? "Table view" : "Card view"}</button>
+        </div>}
         bodyClassName="p-0"
       >
         {loading ? (
@@ -397,6 +437,10 @@ export default function LeadsPage() {
           <div className="p-5"><ErrorState error={loadError} onRetry={load} /></div>
         ) : leads.length === 0 ? (
           <EmptyState title="No leads match these filters" hint="Clear a filter or wait for the next delivery batch. LeadX will keep this view current through the CRM stream." />
+        ) : view === "cards" && sortedLeads.length <= 100 ? (
+          <ul className="lead-grid grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {sortedLeads.map((lead:any) => <LeadTile key={leadId(lead)} lead={lead} selected={selected} toggle={toggle} onPreview={setPreview} />)}
+          </ul>
         ) : sortedLeads.length > 100 ? (
           <div className="overflow-x-auto">
             <table className="data-table min-w-[860px] table-fixed">

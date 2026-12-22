@@ -458,7 +458,7 @@ export default function DealsPage() {
         <div className="card"><EmptyState title="No deals match this view" hint="Clear the search or status filter. A missing value or account is shown as unavailable rather than inferred." /></div>
       ) : (
         <div className="min-w-0 overflow-x-auto pb-2" role="region" aria-label="Deal board">
-          <div className="flex w-max gap-3">
+          <div className="board flex w-max gap-3">
             {columns.map((col) => {
               const items = byStage.get(col.id) || [];
               const sum = items.reduce((acc, d) => acc + (d.value || 0), 0);

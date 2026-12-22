@@ -243,7 +243,7 @@ export default function PipelinePage() {
       </div>
 
       <div className="min-w-0 overflow-x-auto pb-2" role="region" aria-label="Lead lifecycle board">
-        <div className="flex w-max gap-3">
+        <div className="board flex w-max gap-3">
           {board.stages.map((stage) => {
             const leads = stage.leads || [];
             const value = stageValue(leads);

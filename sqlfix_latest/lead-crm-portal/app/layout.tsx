@@ -14,14 +14,14 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#E9EFEA" },
-    { media: "(prefers-color-scheme: dark)", color: "#091512" },
+    { media: "(prefers-color-scheme: light)", color: "#F0EFE8" },
+    { media: "(prefers-color-scheme: dark)", color: "#0B0B0D" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="dark" suppressHydrationWarning>
       <body
         className="font-sans antialiased"
         style={{
