@@ -122,7 +122,7 @@ export default function AutonomousGrowthPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Operator autopilot" title="Autonomous growth" description="Choose an ICP once. LeadX continuously finds qualified prospects, writes evidence-grounded personalized emails, and respects daily safety gates." actions={<button className="btn-secondary" onClick={() => { setPollingExpired(false); void load(); }} disabled={busy}>Refresh</button>} />
+      <PageHeader eyebrow="Operator autopilot" title="Autonomous growth" description="Pick an ICP. LeadX finds prospects and drafts emails within daily limits." actions={<button className="btn-secondary" onClick={() => { setPollingExpired(false); void load(); }} disabled={busy}>Refresh</button>} />
       {pollingExpired && <PollingDeadlineState onRefresh={() => { setPollingExpired(false); void load(); }} />}
       <header className="hero-panel p-6 md:p-8">
         <div className="flex flex-wrap items-start justify-between gap-5">
@@ -140,7 +140,7 @@ export default function AutonomousGrowthPage() {
       {error && <div className="card-pad border-rust-300 text-sm text-rust-700 dark:text-rust-300">{error}</div>}
       {msg && <div className="card-pad border-signal-300 text-sm text-signal-700 dark:text-signal-300">{msg}</div>}
 
-      <section className="grid gap-3 sm:grid-cols-4">
+      <section className="stat-strip sm:grid-cols-4">
         {[["Active campaigns", active], ["Leads found today", todayFound], ["Emails sent today", todaySent], ["Safety gates", "Reply + opt-out"]].map(([label, value]) => (
           <div className="data-card data-card-hover p-5" key={String(label)}><div className="stat-label">{label}</div><div className="mt-2 metric-number">{value}</div></div>
         ))}

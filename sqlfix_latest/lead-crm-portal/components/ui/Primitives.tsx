@@ -9,7 +9,6 @@ import { Icon } from "./Icon";
    ------------------------------------------------------------------------- */
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
@@ -24,8 +23,7 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div className="min-w-0">
-        {eyebrow ? <div className="eyebrow text-brand-600 dark:text-brand-300">{eyebrow}</div> : null}
-        <h1 className={`page-title ${eyebrow ? "mt-1.5" : ""}`}>{title}</h1>
+        <h1 className="page-title">{title}</h1>
         {description ? <p className="page-sub">{description}</p> : null}
         {meta ? <div className="page-meta">{meta}</div> : null}
       </div>
@@ -128,7 +126,7 @@ export function StatCard({
 
 export function StatGrid({ children, cols = 4, className = "" }: { children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6; className?: string }) {
   const map = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-2 lg:grid-cols-3", 4: "sm:grid-cols-2 lg:grid-cols-4", 5: "sm:grid-cols-2 lg:grid-cols-5", 6: "sm:grid-cols-3 lg:grid-cols-6" } as const;
-  return <div className={`grid gap-3 ${map[cols]} ${className}`}>{children}</div>;
+  return <div className={`stat-strip ${map[cols]} ${className}`}>{children}</div>;
 }
 
 /** Definition list for record detail panels. */

@@ -142,14 +142,14 @@ function JobsMonitor() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Control plane" title="Jobs" description="Background queue for pipelines, sends, imports, and scheduled work. Visibility-aware refresh pauses in hidden tabs." meta={<FreshnessNote label="Live queue monitor" detail="refreshes while visible" />} actions={<div className="flex gap-2"><button type="button" aria-label="Reap stale jobs" className="btn-secondary" onClick={() => act("reap", () => adminExtras.reapJobs())}>Reap stale</button><button type="button" aria-label="Refresh jobs" className="btn-secondary" onClick={refresh}>Refresh</button></div>} />
+      <PageHeader eyebrow="Control plane" title="Jobs" description="Queued pipelines, sends, imports and scheduled work." meta={<FreshnessNote label="Live queue monitor" detail="refreshes while visible" />} actions={<div className="flex gap-2"><button type="button" aria-label="Reap stale jobs" className="btn-secondary" onClick={() => act("reap", () => adminExtras.reapJobs())}>Reap stale</button><button type="button" aria-label="Refresh jobs" className="btn-secondary" onClick={refresh}>Refresh</button></div>} />
 
       {loading ? <div className="card-pad text-sm text-ink-faint" aria-busy="true">Loading jobs…</div> : null}
       {error ? <ErrorState error={error} onRetry={refresh} /> : null}
       {pollingExpired ? <PollingDeadlineState onRefresh={refresh} /> : null}
 
       {operational && (
-        <section className={`card-pad border-l-2 ${operational.ok ? "border-l-signal-500" : "border-l-rust-500"}`} aria-label="Queue operational status">
+        <section className={`card-pad border-l-2 ${operational.ok ? "border-l-emerald-600" : "border-l-rust-500"}`} aria-label="Queue operational status">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-medium text-ink">

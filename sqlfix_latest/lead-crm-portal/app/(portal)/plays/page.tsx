@@ -48,7 +48,7 @@ export default function PlaysPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Engage" title="Plays" description="When LeadX detects a change on a lead's website (redesign, new contact details, new technology), run an action automatically. Checks run from a lead's “Check website for changes” button." />
+      <PageHeader eyebrow="Engage" title="Plays" description="Run an action when a lead's website changes. Start a check from the lead." />
       {note && <Notice tone={note.tone} onDismiss={() => setNote(null)}>{note.text}</Notice>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Panel title="Your plays" description="Plays are stored as automations and appear on the Automations page too.">

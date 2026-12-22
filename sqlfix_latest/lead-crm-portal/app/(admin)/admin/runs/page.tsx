@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/ui/Primitives";
 
 const STATUS_STYLE: Record<string, string> = {
   queued: "bg-surface-3 text-ink-muted",
-  completed: "bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300",
+  completed: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   failed: "bg-rust-50 text-rust-700 dark:bg-rust-900/30 dark:text-rust-300",
   running: "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-700 dark:text-brand-300",
 };
@@ -59,17 +59,17 @@ export default function AdminRunsPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Control plane" title="Pipeline runs" description="Recent discover → enrich → gate → assign → deliver jobs. Run telemetry refreshes while this tab is visible." meta={<FreshnessNote label="Live run monitor" detail={lastUpdated ? `updated ${lastUpdated}` : "waiting for first response"} />} />
+      <PageHeader eyebrow="Control plane" title="Pipeline runs" description="Recent runs, from discovery to delivery." meta={<FreshnessNote label="Live run monitor" detail={lastUpdated ? `updated ${lastUpdated}` : "waiting for first response"} />} />
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="stat-strip sm:grid-cols-2 lg:grid-cols-4">
         <div className="kpi">
           <div className="label">Total runs</div>
           <div className="kpi-value mt-2">{total}</div>
         </div>
         <div className="kpi">
           <div className="label">Completed</div>
-          <div className="kpi-value mt-2 text-signal-600 dark:text-signal-300">{completed}</div>
+          <div className="kpi-value mt-2 text-emerald-700 dark:text-emerald-300">{completed}</div>
         </div>
         <div className="kpi">
           <div className="label">Failed</div>

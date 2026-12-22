@@ -97,11 +97,11 @@ export default function AdminOverviewPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="LeadX control plane" title="Operator console" description="Run the service, protect quality, and keep clients supplied." actions={<div className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${system?.ok === false ? "border-rust-300 bg-rust-50 text-rust-700 dark:bg-rust-500/10 dark:text-rust-300" : "border-signal-300 bg-signal-50 text-signal-700 dark:bg-signal-500/10 dark:text-signal-300"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" /> API {system?.ok === false ? "degraded" : "healthy"}</div>} />
+      <PageHeader eyebrow="LeadX control plane" title="Operator console" description="Run the service, protect quality, and keep clients supplied." actions={<div className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${system?.ok === false ? "border-rust-300 bg-rust-50 text-rust-700 dark:bg-rust-500/10 dark:text-rust-300" : "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" /> API {system?.ok === false ? "degraded" : "healthy"}</div>} />
 
       {err && <ErrorState error={err} onRetry={refresh} />}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="stat-strip sm:grid-cols-2 lg:grid-cols-5">
         {kpis.map((k) => (
           <div key={k.label} className="kpi">
             <div className="flex items-start justify-between gap-2">
@@ -109,7 +109,6 @@ export default function AdminOverviewPage() {
                 <div className="label">{k.label}</div>
                 <div className="kpi-value mt-2">{loading ? "…" : k.value}</div>
               </div>
-              {k.spark && k.spark.length > 1 && <Sparkline data={k.spark} color={k.color} />}
             </div>
             <div className="mt-1 text-xs text-ink-faint">{k.hint}</div>
           </div>
@@ -125,7 +124,7 @@ export default function AdminOverviewPage() {
             </Link>
           </div>
           <div className="mt-4 h-16 w-full">
-            <Sparkline data={runsTrend} color={chartColors.brand[500]} />
+            <Sparkline data={runsTrend} color={chartColors.brand[500]} className="h-16 w-full" label="Pipeline runs per day" />
           </div>
         </div>
       )}
@@ -163,7 +162,7 @@ export default function AdminOverviewPage() {
             <button type="button" aria-label="Reap stuck jobs" className="btn-secondary" disabled={!!actionBusy} onClick={() => control("reap", () => adminExtras.reapJobs())}>{actionBusy === "reap" ? "Repairing…" : "Reap stuck jobs"}</button>
           </div>
         </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="stat-strip mt-4 sm:grid-cols-2 xl:grid-cols-5">
           {[
             ["Clients at risk", tenantHealth?.at_risk ?? tenantHealth?.risk_count ?? 0, "/admin/health"],
             ["Cron health", cron ? (cron.all_healthy ? "100%" : "Review") : "—", "/admin/automation"],
@@ -178,8 +177,8 @@ export default function AdminOverviewPage() {
           ))}
         </div>
         <div className="mt-5 grid gap-3 md:grid-cols-2">
-          <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="health" size={15} className="text-signal-600" /><span className="stat-label">Provider health</span></div><div className="mt-2 text-sm font-semibold text-ink">{providerHealth ? `${providerHealth.healthy ?? providerHealth.ok ?? "—"} healthy lanes` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Discovery, enrichment and delivery dependencies</div></div>
-          <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="usage" size={15} className="text-signal-600" /><span className="stat-label">Platform snapshot</span></div><div className="mt-2 text-sm font-semibold text-ink">{platformSummary ? `${platformSummary.status || platformSummary.ok ? "Online" : "Review"}` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Cost and platform telemetry are available in Usage</div></div>
+          <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="health" size={15} className="text-ink-faint" /><span className="stat-label">Provider health</span></div><div className="mt-2 text-sm font-semibold text-ink">{providerHealth ? `${providerHealth.healthy ?? providerHealth.ok ?? "—"} healthy lanes` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Discovery, enrichment and delivery dependencies</div></div>
+          <div className="rounded-xl border border-line bg-surface-3/40 p-3"><div className="flex items-center gap-2"><Icon name="usage" size={15} className="text-ink-faint" /><span className="stat-label">Platform snapshot</span></div><div className="mt-2 text-sm font-semibold text-ink">{platformSummary ? `${platformSummary.status || platformSummary.ok ? "Online" : "Review"}` : "Unavailable"}</div><div className="mt-1 text-xs text-ink-faint">Cost and platform telemetry are available in Usage</div></div>
         </div>
         {lastRefresh && <div className="mt-3 text-xs text-ink-faint">Refreshes every 30 seconds · last checked {lastRefresh.toLocaleTimeString()}</div>}
       </section>

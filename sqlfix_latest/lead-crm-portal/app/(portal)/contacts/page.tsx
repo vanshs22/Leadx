@@ -180,8 +180,8 @@ export default function ContactsPage() {
       <PageHeader
         eyebrow="CRM"
         title="Contacts"
-        description={<><span className="tabular-nums">{total.toLocaleString()}</span> people across your accounts. Keep decision-makers, reachability and ownership visible.</>}
-        meta={<><FreshnessNote label="Live CRM view" detail="contact records" /><span>Reachability reflects only email and phone fields returned by the API.</span></>}
+        description={<><span className="tabular-nums">{total.toLocaleString()}</span> people across your accounts</>}
+        meta={<><FreshnessNote label="Live CRM view" detail="contact records" /></>}
         actions={<>
           <button aria-label="Refresh contacts" type="button" onClick={load} className="btn-secondary"><Icon name="refresh" size={14} />Refresh</button>
           <button aria-label="Create contact" type="button" onClick={() => setFormOpen(true)} className="btn-primary"><Icon name="plus" size={14} />New contact</button>

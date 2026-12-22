@@ -242,8 +242,8 @@ export default function CompaniesPage() {
       <PageHeader
         eyebrow="CRM"
         title="Companies"
-        description={<><span className="tabular-nums">{total.toLocaleString()}</span> accounts. Inspect activity, ownership and next steps without losing your place.</>}
-        meta={<><FreshnessNote label="Live CRM view" detail="account records" /><span>Timeline opens inline; fields not returned by the API stay unavailable.</span></>}
+        description={<><span className="tabular-nums">{total.toLocaleString()}</span> accounts</>}
+        meta={<><FreshnessNote label="Live CRM view" detail="account records" /></>}
         actions={<>
           <button aria-label="Refresh companies" type="button" onClick={load} className="btn-secondary"><Icon name="refresh" size={14} />Refresh</button>
           <button aria-label="Create company" type="button" onClick={() => setFormOpen(true)} className="btn-primary"><Icon name="plus" size={14} />New company</button>

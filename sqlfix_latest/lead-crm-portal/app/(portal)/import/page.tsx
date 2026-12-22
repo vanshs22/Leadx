@@ -80,7 +80,7 @@ export default function ImportPage() {
           bodyClassName={(prev.sample || []).length ? "p-0" : "panel-body"}
           footer={<><span className="tabular-nums">{prev?.total_rows ? `${prev.total_rows} rows ready` : "Row count unavailable"}</span><button disabled={!prev?.ok || busy} onClick={() => void doImport()} className="btn-primary shrink-0">{busy ? "Working…" : `Import ${prev?.total_rows ? `${prev.total_rows} rows` : ""}`}</button></>}
         >
-          {(prev.sample || []).length ? <div className="overflow-x-auto"><table className="data-table"><caption className="sr-only">Import preview rows</caption><thead><tr>{Object.keys(prev.sample[0]).map((h) => <th key={h} className="whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{prev.sample.map((r: any, i: number) => <tr key={i}>{Object.keys(prev.sample[0]).map((h) => <td key={h} className="max-w-[200px] truncate">{r[h]}</td>)}</tr>)}</tbody></table></div> : <EmptyState title="No sample rows" hint="The preview returned no rows to show." />}
+          {(prev.sample || []).length ? <div className="overflow-x-auto"><table className="data-table"><caption className="sr-only">Import preview rows</caption><thead><tr>{Object.keys(prev.sample[0]).map((h) => <th key={h} className="whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{prev.sample.map((r: any, i: number) => <tr key={i}>{Object.keys(prev.sample[0]).map((h) => <td key={h} className="max-w-[200px] truncate">{r[h]}</td>)}</tr>)}</tbody></table></div> : <EmptyState title="No sample rows" hint="The file has no rows to preview." />}
         </Panel>
       </> : null}
     </div>

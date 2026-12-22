@@ -6,9 +6,9 @@
  * variables at runtime. Keep in sync with tailwind.config.js by hand.
  */
 export const chartColors = {
-  brand: { 300: "#D6AF68", 400: "#C6994F", 500: "#B3853F", 600: "#966D31" },
-  signal: { 300: "#75BCA7", 400: "#52A78D", 500: "#3D8E77", 600: "#2F715F" },
-  rust: { 300: "#D3826A", 400: "#C2643F", 500: "#B0503F", 600: "#8F3F31" },
+  brand: { 300: "#FBAA72", 400: "#F47B35", 500: "#DD5B12", 600: "#B9470D" },
+  signal: { 300: "#9BBFA8", 400: "#6A9C80", 500: "#467D61", 600: "#33634B" },
+  rust: { 300: "#D9CBA6", 400: "#C7AF72", 500: "#AD8F45", 600: "#8C7233" },
 };
 
 export function tierColor(tier: string, dark = false) {
@@ -18,12 +18,11 @@ export function tierColor(tier: string, dark = false) {
   return dark ? chartColors.rust[400] : chartColors.rust[500];
 }
 
-// Even-stepped brass shades for funnel stages — darker brass = further
-// down the funnel, so "closer to won" visually reads as more saturated.
+// Green steps for funnel stages, the last (closest to won) takes the accent.
 export const funnelShades = [
-  chartColors.brand[300],
-  chartColors.brand[400],
-  chartColors.brand[500],
-  chartColors.brand[600],
+  chartColors.signal[300],
+  chartColors.signal[400],
   chartColors.signal[500],
+  chartColors.signal[600],
+  chartColors.brand[500],
 ];

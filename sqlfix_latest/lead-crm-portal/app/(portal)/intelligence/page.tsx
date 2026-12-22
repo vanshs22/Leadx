@@ -79,9 +79,9 @@ export default function IntelligenceFabricPage() {
     <PageHeader
       eyebrow="LeadX intelligence fabric"
       title="Discovery & intelligence"
-      description="Plan coverage from the existing catalog, inspect executable lanes, and keep planner output separate from persisted CRM leads."
+      description="Preview a search plan and see which sources can run."
       actions={<button type="button" aria-label="Refresh intelligence fabric" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>}
-      meta={<FreshnessNote label="Read-side snapshot" detail={`${executable.length} executable adapters · no provider work on refresh`} />}
+      meta={<FreshnessNote label="Up to date" detail={`${executable.length} sources ready`} />}
     />
     {deadline ? <PollingDeadlineState onRefresh={refresh} /> : null}
     <DataState
@@ -89,7 +89,7 @@ export default function IntelligenceFabricPage() {
       error={error}
       onRetry={refresh}
       isEmpty={!data && !error}
-      empty={<EmptyState title="Intelligence fabric unavailable" hint="No fabric snapshot was returned for this workspace." />}
+      empty={<EmptyState title="Intelligence fabric unavailable" hint="No data for this workspace yet." />}
       skeleton={<div className="space-y-6" aria-busy="true" aria-live="polite"><span className="sr-only">Loading catalog and execution posture…</span><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="kpi"><div className="skeleton h-3 w-24" /><div className="skeleton mt-3 h-7 w-12" /></div>)}</div><div className="grid gap-4 lg:grid-cols-5" aria-hidden="true"><div className="panel p-5 lg:col-span-2"><div className="skeleton h-4 w-40" /><div className="skeleton mt-4 h-24" /></div><div className="panel lg:col-span-3"><LoadingRows rows={6} cols={4} /></div></div></div>}
     >
       <StatGrid cols={5}>
@@ -105,7 +105,7 @@ export default function IntelligenceFabricPage() {
           id="fabric-planner"
           className="lg:col-span-2"
           title="Plan coverage before execution"
-          description="The planner normalizes vertical, locations, query families, surfaces, and bounded rounds. It does not search providers, create a discovery request, or write leads."
+          description="Preview a search plan. Nothing runs and no leads are created."
           actions={<Badge tone="neutral">Planner only</Badge>}
         >
           <div className="space-y-4" role="search" aria-label="Coverage planner inputs">
@@ -155,13 +155,13 @@ export default function IntelligenceFabricPage() {
       <Panel
         id="fabric-sources"
         title="Free/open coverage vs paid or configured lanes"
-        description="These are catalog lanes only. Execution still requires an explicit approved search or provider operation."
+        description="Available sources. Nothing runs until you approve a search."
         actions={<><Badge tone="success" className="tabular-nums">Free/open {freeSources.length}</Badge><Badge tone="brand" className="tabular-nums">Paid/configured {paidSources.length}</Badge></>}
       >
         {data?.sources?.length ? <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Discovery source lanes">{(data?.sources || []).slice(0, 24).map((source) => <li key={`${source.name}-${source.domain || ""}`} className="flex min-w-0 items-start gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2.5">
           <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${source.mode === "web_domain" ? "bg-emerald-600 dark:bg-emerald-400" : "bg-brand-600 dark:bg-brand-300"}`} aria-hidden="true" />
           <div className="min-w-0"><div className="truncate text-[0.8125rem] font-medium text-ink">{source.name}</div><div className="mt-0.5 truncate text-xs text-ink-faint">{laneLabel(source)} · {source.category || "source"}</div></div>
-        </li>)}</ul> : <EmptyState title="No discovery lanes returned" hint="The backend did not publish a source catalog for this workspace." />}
+        </li>)}</ul> : <EmptyState title="No discovery lanes returned" hint="No sources are set up for this workspace." />}
       </Panel>
     </DataState>
     {message ? <div role="status" aria-live="polite" className="notice notice-neutral">{message}</div> : null}

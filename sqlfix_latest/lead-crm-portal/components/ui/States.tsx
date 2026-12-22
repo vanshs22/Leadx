@@ -41,7 +41,7 @@ export function PollingDeadlineState({ onRefresh }: { onRefresh: () => void }) {
     <div role="status" className="notice notice-warning items-center">
       <div className="min-w-0">
         <p className="font-semibold">Automatic safety refresh window ended</p>
-        <p className="mt-0.5 text-xs opacity-80">Live push updates remain enabled. Refresh to reconcile the latest authoritative state.</p>
+        <p className="mt-0.5 text-xs opacity-80">Live push updates remain enabled. Refresh to get the latest.</p>
       </div>
       <button aria-label="Refresh" type="button" onClick={onRefresh} className="btn-secondary btn-sm shrink-0">Refresh</button>
     </div>
@@ -103,16 +103,15 @@ export function ErrorState({
   const message = details.message;
   const unavailable = details.retryable && details.action === "retry";
   return (
-    <div role="alert" className={`notice ${unavailable ? "notice-warning" : "notice-danger"} my-1 flex-col !items-start !justify-start gap-0`}>
-      <p className="font-semibold">{unavailable ? "LeadX is reconnecting" : "Couldn’t load this"}</p>
-      <p className="mt-0.5 break-words text-xs opacity-85">{message}</p>
-      {details.requestId ? <p className="mt-2 text-[11px] opacity-70">Request ID: <code className="font-mono">{details.requestId}</code></p> : null}
+    <div role="alert" className="card my-1 flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${unavailable ? "bg-amber-500" : "bg-rust-500"}`} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-ink">{unavailable ? "LeadX is reconnecting" : "Couldn’t load this"}</p>
+        <p className="mt-0.5 break-words text-xs text-ink-muted">{message}</p>
+        {details.requestId ? <p className="mt-1 text-xs text-ink-faint">Request ID: <code className="font-mono">{details.requestId}</code></p> : null}
+      </div>
       {onRetry && (details.retryable || details.action === "refresh" || details.action === "sign_in") ? (
-        <button aria-label={actionLabel}
-          type="button"
-          onClick={onRetry}
-          className="btn-secondary btn-sm mt-3"
-        >
+        <button aria-label={actionLabel} type="button" onClick={onRetry} className="btn-secondary btn-sm">
           {actionLabel}
         </button>
       ) : null}

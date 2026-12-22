@@ -256,8 +256,8 @@ export default function GrowthPage() {
     <div className="page">
       <PageHeader
         eyebrow={<QuietBreadcrumbs items={[{ label: "Workspace", href: "/dashboard" }, { label: "Growth" }]} />}
-        title="Turn a target into pipeline"
-        description="Configure who you want, reuse the verified database before fresh discovery, and monitor every handoff from evidence to reply to revenue."
+        title="Growth"
+        description="Set a target, then follow it to replies and revenue."
         actions={
           <button type="button" aria-label="Refresh growth workspace" className="btn-secondary" onClick={() => void refresh(true)} disabled={refreshing}>
             <Icon name="refresh" size={14} />

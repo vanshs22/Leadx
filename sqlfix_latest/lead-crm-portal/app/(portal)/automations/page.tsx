@@ -65,7 +65,7 @@ export default function AutomationsPage() {
   const messageTone = /fail|could not/i.test(message) ? "notice-danger" : "notice-success";
 
   return <div className="page">
-    <PageHeader eyebrow="Engage" title="Automations" description="Event-driven actions with explicit trigger, run, reply, error, and retry state. Refresh only reconciles stored records." actions={<button type="button" aria-label="Refresh automations" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>} meta={<><FreshnessNote label="Live automation telemetry" detail={`${rows.length} definitions · tenant isolated`} /><span className="tabular-nums">{enabledCount} active · {rows.length - enabledCount} paused</span></>} />
+    <PageHeader eyebrow="Engage" title="Automations" description="What runs automatically, and how each run went." actions={<button type="button" aria-label="Refresh automations" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>} meta={<><FreshnessNote label="Live" detail={`${rows.length} definitions · tenant isolated`} /><span className="tabular-nums">{enabledCount} active · {rows.length - enabledCount} paused</span></>} />
     {deadline ? <PollingDeadlineState onRefresh={refresh} /> : null}
     {mutationError ? <ErrorState error={mutationError} onRetry={refresh} /> : null}
     <div className="grid gap-4 lg:grid-cols-3">

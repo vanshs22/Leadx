@@ -178,7 +178,7 @@ export default function SearchPage() {
       <PageHeader
         eyebrow="Discover"
         title="Search & outreach"
-        description="Find businesses with a problem you can solve, not just a list of names."
+        description="Find businesses with a problem you can solve."
         meta={<span className="tabular-nums">{quota ? `${quota.remaining ?? "—"} of ${quota.limit ?? "—"} leads available this month` : "Loading allowance…"}</span>}
         actions={<button type="button" aria-label="Refresh discovery requests" className="btn-secondary" onClick={refreshRequestState}><Icon name="refresh" size={14} />Refresh</button>}
       />
@@ -286,7 +286,7 @@ export default function SearchPage() {
         {requestsLoading ? (
           <LoadingRows rows={4} cols={6} />
         ) : !requestError && requests.length === 0 ? (
-          <EmptyState title="No discovery requests yet" hint="Choose a recipe and request opportunities to start a tenant-scoped run." />
+          <EmptyState title="No discovery requests yet" hint="Choose a recipe and request opportunities to start a run." />
         ) : requests.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="data-table min-w-[880px]">

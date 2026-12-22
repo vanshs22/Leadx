@@ -38,7 +38,7 @@ export default function ActivitiesPage() {
     {message ? <Notice tone={message.includes("Could not") ? "danger" : "success"}>{message}</Notice> : null}
     <DataState loading={loading} error={error} onRetry={() => void load()} isEmpty={!data} skeleton={<div className="grid gap-4 lg:grid-cols-2"><div className="card"><LoadingRows rows={4} cols={3} /></div><div className="card"><LoadingRows rows={4} cols={2} /></div></div>}>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Open tasks" description="Due follow-ups, oldest first as returned by the API." bodyClassName="p-0" actions={<span className="badge-neutral tabular-nums">{tasks.length}</span>}>
+        <Panel title="Open tasks" description="Due follow-ups, oldest first." bodyClassName="p-0" actions={<span className="badge-neutral tabular-nums">{tasks.length}</span>}>
           <ul className="divide-y divide-line">{tasks.length === 0 ? <li><EmptyState title="No open tasks" hint="Follow-ups will appear here when the workspace has work due." icon={<Icon name="check" size={18} />} /></li> : tasks.map((t: any) => {
             const due = dueInfo(t.due_at);
             const priority = String(t.priority || "normal").toLowerCase();

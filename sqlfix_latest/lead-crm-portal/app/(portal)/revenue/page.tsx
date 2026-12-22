@@ -49,7 +49,7 @@ export default function RevenuePage() {
 
   useLiveLoader(load, 30_000, [refreshKey], { onDeadline: () => setDeadlineReached(true) });
 
-  const header = (actions?: ReactNode) => <PageHeader eyebrow="Revenue intelligence" title="From signal to revenue" description="A single view of what LeadX discovers, contacts, converts and ultimately helps close." actions={actions} meta={<span>Window: <span className="tabular-nums">last 90 days</span></span>} />;
+  const header = (actions?: ReactNode) => <PageHeader eyebrow="Revenue intelligence" title="Revenue" description="What was found, contacted and closed." actions={actions} meta={<span>Window: <span className="tabular-nums">last 90 days</span></span>} />;
 
   if (loading && !data) return <div className="page">{header()}<StatGrid cols={4}>{Array.from({ length: 4 }).map((_, i) => <div key={i} className="kpi"><div className="skeleton h-3 w-20" /><div className="skeleton mt-3 h-6 w-24" /></div>)}</StatGrid><div className="card"><LoadingRows rows={4} cols={3} /></div></div>;
   if (error && !data) return <div className="page">{header()}<ErrorState error={error} onRetry={refresh} /></div>;

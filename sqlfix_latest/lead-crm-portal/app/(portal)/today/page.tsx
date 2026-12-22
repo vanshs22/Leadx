@@ -41,12 +41,12 @@ export default function TodayPage() {
     <Panel
       id="today-queue"
       title="Call these now"
-      description="Outcomes write to the existing lead outcome API; they do not trigger provider work."
+      description="Log the outcome after each call."
       actions={leads.length ? <Badge tone="brand" className="tabular-nums">{leads.length} in queue</Badge> : null}
       bodyClassName="p-0"
     >
       {loadingBoard ? <LoadingRows rows={5} cols={3} /> : null}
-      {!loadingBoard && !leads.length ? <EmptyState title="No new leads need action right now" hint="The daily brief returned no actionable lead rows for this workspace." icon={<Icon name="check" size={18} />} /> : null}
+      {!loadingBoard && !leads.length ? <EmptyState title="No new leads need action right now" hint="Nothing is waiting for you right now." icon={<Icon name="check" size={18} />} /> : null}
       {leads.length ? <ol className="divide-y divide-line" aria-label="Leads to act on today">{leads.map((row: any, index: number) => {
         const tier = String(row.tier || "");
         const isTierA = /^(tier[_\s-]?)?a$/i.test(tier);

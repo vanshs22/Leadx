@@ -347,7 +347,7 @@ export default function DealsPage() {
           <>
             <FreshnessNote label="Live CRM board" detail={`${deals.length} loaded`} />
             <span className="tabular-nums">Open value {formatMoney(openPipelineValue, visibleDeals[0]?.currency || "USD")}</span>
-            <span>Forecast totals use only deal values returned by the API.</span>
+            
             <span aria-live="polite" className="text-ink-muted">
               {movingId ? "Saving…" : msg}
             </span>
@@ -453,7 +453,7 @@ export default function DealsPage() {
       </FilterBar>
 
       {stages.length === 0 ? (
-        <div className="card"><EmptyState title="Deal stages are unavailable" hint="No deal-stage rows were returned for this workspace, so LeadX cannot draw the board yet. Ask an operator to seed the deal pipeline." /></div>
+        <div className="card"><EmptyState title="Deal stages are unavailable" hint="This workspace has no deal stages yet. Ask your operator to set up the deal pipeline." /></div>
       ) : visibleDeals.length === 0 ? (
         <div className="card"><EmptyState title="No deals match this view" hint="Clear the search or status filter. A missing value or account is shown as unavailable rather than inferred." /></div>
       ) : (

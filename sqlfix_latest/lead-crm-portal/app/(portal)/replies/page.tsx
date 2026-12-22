@@ -60,7 +60,7 @@ export default function RepliesPage() {
   const refresh = () => { setDeadline(false); setRefreshKey((value) => value + 1); };
 
   return <div className="page">
-    <PageHeader eyebrow="Engage" title="Replies" description="Inbound email responses, categorized by the API so follow-up intent and stop reasons stay visible." actions={<button type="button" aria-label="Refresh replies" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>} meta={<FreshnessNote label="Live reply stream" detail={`${replies.length} in this view · read-side refresh only`} />} />
+    <PageHeader eyebrow="Engage" title="Replies" description="Inbound replies, sorted by intent." actions={<button type="button" aria-label="Refresh replies" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>} meta={<FreshnessNote label="Live reply stream" detail={`${replies.length} in this view`} />} />
     {deadline ? <PollingDeadlineState onRefresh={refresh} /> : null}
     <FilterBar onClear={() => setFilter("")} clearLabel="Show all categories">
       <div className="tabs flex-wrap">

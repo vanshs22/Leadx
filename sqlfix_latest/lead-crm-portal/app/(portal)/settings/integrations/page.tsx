@@ -93,7 +93,7 @@ export default function IntegrationsPage() {
     finally { setBusy(false); }
   }
 
-  const header = (actions?: ReactNode) => <PageHeader eyebrow="LeadX Connect" title="Integrations" description="Connect managed OAuth or your own credentials. Credentials stay server-side and are never rendered back to the browser." actions={actions} meta={catalog.length ? <><FreshnessNote label="Connector catalog" detail={`${catalog.length} providers available`} /><span className="tabular-nums">{connections.length} connected</span></> : null} />;
+  const header = (actions?: ReactNode) => <PageHeader eyebrow="LeadX Connect" title="Integrations" description="Connect managed OAuth or your own credentials. Saved credentials are never shown again." actions={actions} meta={catalog.length ? <><FreshnessNote label="Connector catalog" detail={`${catalog.length} providers available`} /><span className="tabular-nums">{connections.length} connected</span></> : null} />;
   if (loading) return <div className="page">{header()}<div className="card"><LoadingRows rows={5} cols={3} /></div></div>;
   if (error) return <div className="page">{header()}<ErrorState error={error} onRetry={load} /></div>;
 
@@ -134,7 +134,7 @@ export default function IntegrationsPage() {
       </Panel>
       <Panel
         title={<>Connect {selected?.name || provider}</>}
-        description="OAuth follows the provider authorization flow; BYOK encrypts the supplied credential server-side."
+        description="Sign in with the provider, or add your own key. Keys are encrypted."
         className="lg:sticky lg:top-20"
         footer={<><span>{mode === "platform" ? "You'll be redirected to the provider." : "Credentials are not shown again."}</span><button aria-label="Connect selected provider" className="btn-primary shrink-0" disabled={busy} onClick={connect}>{busy ? "Connecting…" : mode === "platform" ? `Connect ${selected?.name || provider}` : "Save encrypted BYOK connection"}</button></>}
       >
@@ -152,7 +152,7 @@ export default function IntegrationsPage() {
         </div>
       </Panel>
     </div>
-    <Panel title="Connected accounts" description="Health is checked on demand from the integrations API." actions={<FreshnessNote label="Connection status" detail="from integrations API" />} bodyClassName={connections.length ? "p-0" : "panel-body"}>
+    <Panel title="Connected accounts" description="Connections are checked when you ask." actions={<FreshnessNote label="Connection status" detail="checked on demand" />} bodyClassName={connections.length ? "p-0" : "panel-body"}>
       {connections.length ? (
         <div className="overflow-x-auto">
           <table className="data-table">

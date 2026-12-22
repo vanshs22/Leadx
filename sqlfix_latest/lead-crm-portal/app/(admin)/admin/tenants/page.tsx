@@ -129,7 +129,7 @@ export default function AdminTenantsPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Control plane" title="Clients" description="Tenant workspaces, delivery posture, quota, and client access. Secrets are only shown at creation time." actions={<button type="button" aria-label={showForm ? "Cancel new client form" : "Create new client"} onClick={() => setShowForm(!showForm)} className="btn-primary">{showForm ? "Cancel" : "New client"}</button>} meta={<FreshnessNote label="Control-plane snapshot" detail={`${tenants.length} clients loaded`} />} />
+      <PageHeader eyebrow="Control plane" title="Clients" description="Quota, delivery and access per client. Secrets are shown once, at creation." actions={<button type="button" aria-label={showForm ? "Cancel new client form" : "Create new client"} onClick={() => setShowForm(!showForm)} className="btn-primary">{showForm ? "Cancel" : "New client"}</button>} meta={<FreshnessNote label="Up to date" detail={`${tenants.length} clients loaded`} />} />
 
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 
@@ -330,7 +330,7 @@ export default function AdminTenantsPage() {
                   <span
                     className={`rounded px-2 py-0.5 text-xs ${
                       t.status === "active"
-                        ? "bg-signal-900/50 text-signal-300"
+                        ? "badge-success"
                         : "bg-surface-3 text-ink-muted"
                     }`}
                   >

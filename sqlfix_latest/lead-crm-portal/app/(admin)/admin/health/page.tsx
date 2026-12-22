@@ -12,7 +12,7 @@ const RISK_STYLES: Record<string, string> = {
   never_active: "bg-brand-50 text-brand-800 dark:bg-brand-500/15 dark:text-brand-700 dark:text-brand-300",
   stale: "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
   quality_issues: "bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300",
-  ok: "bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300",
+  ok: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
 };
 
 export default function AdminTenantHealthPage() {
@@ -51,17 +51,17 @@ export default function AdminTenantHealthPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Control plane" title="Tenant health" description="Churn risk, usage, and quality signals — catch problems before the client cancels." meta={<span className="text-xs text-ink-faint">Authoritative tenant health snapshot</span>} />
+      <PageHeader eyebrow="Control plane" title="Tenant health" description="Churn risk, usage and lead quality per client." meta={<span className="text-xs text-ink-faint">Current health by client</span>} />
 
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="stat-strip sm:grid-cols-2 lg:grid-cols-5">
         {[
           { label: "Total", value: s.total, tone: "text-ink" },
           { label: "Churn risk", value: s.churn_risk, tone: "text-rust-500" },
           { label: "Never active", value: s.never_active, tone: "text-brand-600" },
           { label: "Stale", value: s.stale, tone: "text-orange-600" },
-          { label: "Healthy", value: s.ok, tone: "text-signal-600" },
+          { label: "Healthy", value: s.ok, tone: "text-emerald-600" },
         ].map((c) => (
           <div key={c.label} className="card-pad">
             <div className="text-xs text-ink-faint">{c.label}</div>

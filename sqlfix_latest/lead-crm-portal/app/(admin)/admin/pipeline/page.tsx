@@ -287,7 +287,7 @@ function PipelineForm() {
         <section aria-labelledby="pipeline-monitor-title" className="min-w-0 space-y-3">
           <div className="rounded-xl border border-line bg-surface-2/60 p-4">
             <h2 id="pipeline-monitor-title" className="text-sm font-semibold text-ink">Live monitor</h2>
-            <p className="mt-1 text-xs text-ink-faint">The monitor appears only after an authoritative run record is returned.</p>
+            <p className="mt-1 text-xs text-ink-faint">The monitor appears once the run is recorded.</p>
           </div>
           {liveRun ? (
             <>
@@ -320,7 +320,7 @@ function PipelineForm() {
       </div>
 
       {error ? <ErrorState error={error} onRetry={refreshRun} /> : null}
-      {result && !liveRun && !error ? <p className="rounded-xl border border-line bg-surface-2/60 p-4 text-sm text-ink-muted" role="status">Pipeline request accepted. Waiting for the authoritative run record…</p> : null}
+      {result && !liveRun && !error ? <p className="rounded-xl border border-line bg-surface-2/60 p-4 text-sm text-ink-muted" role="status">Pipeline request accepted. Waiting for the run to start…</p> : null}
     </div>
   );
 }

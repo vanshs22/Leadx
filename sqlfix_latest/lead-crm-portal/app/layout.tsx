@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 // Self-hosted variable fonts: no runtime request to a font CDN, works offline in Docker builds.
-import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/instrument-sans/index.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
@@ -14,8 +14,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F6F6F3" },
-    { media: "(prefers-color-scheme: dark)", color: "#0A0F19" },
+    { media: "(prefers-color-scheme: light)", color: "#E9EFEA" },
+    { media: "(prefers-color-scheme: dark)", color: "#091512" },
   ],
 };
 
@@ -25,8 +25,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body
         className="font-sans antialiased"
         style={{
-          "--font-sans": '"Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-          "--font-display": '"Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          "--font-sans": '"Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          "--font-display": '"Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
           "--font-mono": '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         } as React.CSSProperties}
       >

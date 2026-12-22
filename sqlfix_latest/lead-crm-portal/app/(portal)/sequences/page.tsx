@@ -166,7 +166,7 @@ export default function SequencesPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Engage" title="Follow-up sequences" description="Build follow-up systems once, inspect delivery outcomes, and keep provider-generated copy labeled as such." meta={<FreshnessNote label="Live sequence telemetry" detail={`${sequences.length} sequences · read-side refresh only`} />} />
+      <PageHeader eyebrow="Engage" title="Follow-up sequences" description="Build a follow-up once and track what gets delivered." meta={<FreshnessNote label="Live" detail={`${sequences.length} sequences`} />} />
       {pollingExpired && <PollingDeadlineState onRefresh={() => { setPollingExpired(false); setRefreshKey((value) => value + 1); }} />}
 
       <StatGrid cols={4}>
@@ -327,7 +327,7 @@ export default function SequencesPage() {
         </div>
       </div>
 
-      <Panel title="All sequences" description="Enrollment outcomes per sequence, as reported by the API." bodyClassName="p-0">
+      <Panel title="All sequences" description="Enrollment outcomes per sequence." bodyClassName="p-0">
         {loading ? <LoadingRows rows={4} cols={5} /> : loadError ? <div className="p-4"><ErrorState error={loadError} onRetry={load} /></div> : (
         <div className="overflow-x-auto">
           <table className="data-table">

@@ -30,11 +30,9 @@ function LeadCols() {
       <col />
       <col className="w-[96px]" />
       <col className="w-[120px]" />
-      <col className="w-[200px]" />
-      <col className="w-[72px]" />
-      <col className="w-[92px]" />
-      <col className="w-[96px]" />
-      <col className="w-[128px]" />
+      <col className="w-[230px]" />
+      <col className="w-[76px]" />
+      <col className="w-[136px]" />
     </colgroup>
   );
 }
@@ -49,8 +47,6 @@ function LeadHead({ allSelected, onToggleAll }: { allSelected: boolean; onToggle
         <th scope="col">Stage</th>
         <th scope="col">Contact</th>
         <th scope="col" className="!text-right">Score</th>
-        <th scope="col" className="!text-right">Opportunity</th>
-        <th scope="col" className="!text-right">Updated</th>
         <th scope="col" className="!text-right"><span className="sr-only">Actions</span></th>
       </tr>
     </thead>
@@ -85,6 +81,7 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
             {lead.city && provider ? <span aria-hidden="true">·</span> : null}
             {provider ? <span className="truncate" title={`Provider: ${provider}`}>{provider}</span> : null}
             {!lead.city && !provider ? <span>Location and provider unavailable</span> : null}
+            {updated ? <span className="shrink-0 tabular-nums" title={`Updated ${updated}`}>· {updated}</span> : null}
           </div>
           {why ? <p className="mt-1 truncate text-xs text-ink-muted" title={why}><span className="font-medium text-signal-700 dark:text-signal-300">Why: </span>{why}</p> : null}
         </div>
@@ -98,9 +95,10 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
           {!phone && !email ? <span className="text-ink-faint">No contact on file</span> : null}
         </div>
       </td>
-      <td className={`!py-2.5 text-right font-semibold tabular-nums ${Number(score) >= 85 ? "text-signal-700 dark:text-signal-300" : "text-ink"}`}>{typeof score === "number" ? score : "—"}</td>
-      <td className="!py-2.5 text-right tabular-nums text-ink-muted">{typeof opportunity === "number" ? opportunity : "—"}</td>
-      <td className="!py-2.5 text-right text-xs tabular-nums text-ink-faint" title={updated ? `Updated ${updated}` : "Freshness unavailable"}>{updated || "—"}</td>
+      <td className="!py-2.5 text-right font-mono tabular-nums">
+        <div className={`font-medium ${Number(score) >= 85 ? "text-signal-700 dark:text-signal-300" : "text-ink"}`}>{typeof score === "number" ? score : "—"}</div>
+        {typeof opportunity === "number" ? <div className="text-xs text-ink-faint" title="Opportunity score">opp {opportunity}</div> : null}
+      </td>
       <td className="!py-2.5">
         <div className="flex items-center justify-end gap-1">
           {phone ? <a href={`tel:${phone}`} className="btn-ghost btn-sm !px-2" aria-label={`Call ${name}`} title="Call"><Icon name="phone" size={14} /></a> : null}
@@ -336,8 +334,8 @@ export default function LeadsPage() {
       <PageHeader
         eyebrow="CRM"
         title="Leads"
-        description={<><span className="tabular-nums">{total.toLocaleString()}</span> quality-gated prospects. Prioritize the next best conversation, not a static list.</>}
-        meta={<><FreshnessNote label="Live CRM view" detail={`${leads.length} loaded`} /><span>Evidence and provider fields are shown only when returned by the API.</span></>}
+        description={<><span className="tabular-nums">{total.toLocaleString()}</span> leads, best first</>}
+        meta={<><FreshnessNote label="Live CRM view" detail={`${leads.length} loaded`} /></>}
         actions={<>
           <button aria-label="Refresh leads" onClick={load} className="btn-ghost"><Icon name="refresh" size={14} />Refresh</button>
           <button aria-label="Export leads as CSV" onClick={handleExport} className="btn-secondary"><Icon name="download" size={14} />Export CSV</button>
@@ -349,22 +347,22 @@ export default function LeadsPage() {
       {msg && <Notice tone="neutral" onDismiss={() => setMsg("")}>{msg}</Notice>}
 
       <div className="space-y-3">
+        <Tabs
+          label="Filter leads by tier"
+          value={(tier || "all") as "all" | "A" | "B"}
+          onChange={(v) => setTier(v === "all" ? "" : v)}
+          items={[
+            { value: "all", label: "All tiers" },
+            { value: "A", label: "Tier A", count: tierCounts.A },
+            { value: "B", label: "Tier B", count: tierCounts.B },
+          ]}
+        />
         <FilterBar onClear={() => { setSearch(""); setTier(""); setStage(""); setSort("score_desc"); }}>
           <div className="relative min-w-[220px] flex-1">
             <Icon name="search" size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
             <input className="input h-9 pl-8" type="search" placeholder={smart ? "Ask: hot dentists in Austin with email, score above 70" : "Search company, city, phone…"} value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search leads" />
           </div>
           <button type="button" className={`btn h-9 ${smart ? "btn-primary" : "btn-secondary"}`} aria-pressed={smart} title="Describe the leads you want in plain English" onClick={() => setSmart((v) => !v)}>Smart search</button>
-          <Tabs
-            label="Filter leads by tier"
-            value={(tier || "all") as "all" | "A" | "B"}
-            onChange={(v) => setTier(v === "all" ? "" : v)}
-            items={[
-              { value: "all", label: "All tiers" },
-              { value: "A", label: "Tier A", count: tierCounts.A },
-              { value: "B", label: "Tier B", count: tierCounts.B },
-            ]}
-          />
           <select className="select h-9 w-auto min-w-[140px]" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Filter leads by stage"><option value="">All stages</option><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="won">Won</option><option value="lost">Lost</option></select>
           <select className="select h-9 w-auto min-w-[170px]" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort leads"><option value="score_desc">Score: high to low</option><option value="score_asc">Score: low to high</option><option value="tier_asc">Tier: A → C</option><option value="tier_desc">Tier: C → A</option><option value="name_asc">Name: A → Z</option><option value="name_desc">Name: Z → A</option><option value="city_asc">City: A → Z</option><option value="newest">Newest first</option></select>
         </FilterBar>
@@ -386,7 +384,7 @@ export default function LeadsPage() {
 
       <Panel
         title="Lead list"
-        description="Start with Tier A, use the pitch line, call, then update the stage. Report bad numbers for credit."
+        description="Start with Tier A. Report bad numbers for credit."
         actions={<span className="text-xs tabular-nums text-ink-faint" aria-live="polite">{selected.size ? `${selected.size} selected · ` : ""}{sortedLeads.length} of {total.toLocaleString()} shown</span>}
         bodyClassName="p-0"
       >
@@ -401,14 +399,14 @@ export default function LeadsPage() {
           <EmptyState title="No leads match these filters" hint="Clear a filter or wait for the next delivery batch. LeadX will keep this view current through the CRM stream." />
         ) : sortedLeads.length > 100 ? (
           <div className="overflow-x-auto">
-            <table className="data-table min-w-[940px] table-fixed">
+            <table className="data-table min-w-[860px] table-fixed">
               <caption className="sr-only">Leads</caption>
               <LeadCols />
               <LeadHead allSelected={allSelected} onToggleAll={toggleAll} />
             </table>
-            <div className="min-w-[940px]">
+            <div className="min-w-[860px]">
               <VariableVirtualList items={sortedLeads} estimate={72} height={760} getKey={(lead:any)=>leadId(lead)} render={(lead:any) => (
-                <table className="data-table min-w-[940px] table-fixed border-t border-line/70">
+                <table className="data-table min-w-[860px] table-fixed border-t border-line/70">
                   <LeadCols />
                   <tbody><LeadRow lead={lead} selected={selected} changed={changedLeadIds.has(String(leadId(lead)))} toggle={toggle} onPreview={setPreview} /></tbody>
                 </table>
@@ -417,7 +415,7 @@ export default function LeadsPage() {
           </div>
         ) : (
           <div className="max-h-[calc(100vh-16rem)] min-h-[320px] overflow-auto">
-            <table className="data-table min-w-[940px] table-fixed">
+            <table className="data-table min-w-[860px] table-fixed">
               <caption className="sr-only">Leads</caption>
               <LeadCols />
               <LeadHead allSelected={allSelected} onToggleAll={toggleAll} />

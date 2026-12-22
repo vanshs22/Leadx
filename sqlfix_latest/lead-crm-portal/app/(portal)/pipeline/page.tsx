@@ -181,7 +181,7 @@ export default function PipelinePage() {
     <PageHeader
       eyebrow="Revenue workspace"
       title="Lead lifecycle"
-      description="Drag a lead to move it. The change is persisted to CRM + database immediately."
+      description="Drag a lead to move it. Changes save right away."
       actions={actions}
     />
   );

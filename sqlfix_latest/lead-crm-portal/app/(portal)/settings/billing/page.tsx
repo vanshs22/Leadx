@@ -26,7 +26,7 @@ export default function BillingSettingsPage() {
   const invoices: any[] = Array.isArray(data?.invoices) ? data.invoices : [];
   const status = data?.billing_status || "free";
   return <div className="page max-w-5xl">
-    <PageHeader eyebrow="Workspace settings" title="Billing" description="View the plan and capacity returned by the billing API. Checkout, invoices, and payment methods are not exposed here." actions={<button type="button" aria-label="Refresh billing status" className="btn-secondary" onClick={load} disabled={loading}><Icon name="refresh" size={14} aria-hidden="true" />Refresh</button>} meta={<FreshnessNote label="Billing status" detail="authoritative API snapshot" />} />
+    <PageHeader eyebrow="Workspace settings" title="Billing" description="Your plan and capacity. Invoices and payment methods are not managed here." actions={<button type="button" aria-label="Refresh billing status" className="btn-secondary" onClick={load} disabled={loading}><Icon name="refresh" size={14} aria-hidden="true" />Refresh</button>} meta={<FreshnessNote label="Billing status" detail="current plan" />} />
     {loading ? <div className="grid gap-4 lg:grid-cols-3" aria-busy="true"><span className="sr-only">Loading billing…</span><div className="card-pad lg:col-span-2"><div className="skeleton h-3 w-24" /><div className="skeleton mt-3 h-7 w-40" /><div className="skeleton mt-5 h-2 w-full" /></div><div className="card-pad"><div className="skeleton h-3 w-24" /><div className="skeleton mt-3 h-7 w-28" /></div></div> : error ? <ErrorState error={error} onRetry={load} /> : data ? <>
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <Panel
@@ -75,7 +75,7 @@ export default function BillingSettingsPage() {
               <tbody>{invoices.map((inv, i) => <tr key={inv.id || i}><td><code className="font-mono text-xs">{inv.number || inv.id || "—"}</code></td><td className="tabular-nums text-ink-muted">{String(inv.created_at || inv.date || "").slice(0, 10) || "—"}</td><td><StatusBadge status={inv.status} /></td><td className="text-right tabular-nums">{inv.amount != null ? new Intl.NumberFormat(undefined, { style: "currency", currency: String(inv.currency || "USD").toUpperCase() }).format(Number(inv.amount) || 0) : "—"}</td></tr>)}</tbody>
             </table>
           </div>
-        ) : <EmptyState title="Invoice history isn't available here" hint="Checkout is handled by Stripe. LeadX stores subscription state and plan limits, while provider price IDs stay server-side in environment variables. Invoice history and payment-method management are unavailable in this workspace surface." />}
+        ) : <EmptyState title="Invoice history isn't available here" hint="Checkout is handled by Stripe. Invoice history and payment methods are not available here." />}
       </Panel>
     </> : null}
   </div>;

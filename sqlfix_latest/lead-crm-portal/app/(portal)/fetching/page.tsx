@@ -29,7 +29,7 @@ export default function FetchingPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Data engine" title="Fetching intelligence" description="How website acquisition performs: fetch success, bot-protection blocks, alternative-source recovery, cost and tokens. Challenges are classified and parked for a person, never bypassed." />
+      <PageHeader eyebrow="Data engine" title="Fetching intelligence" description="Website fetch success, blocks and cost. Bot challenges wait for a person." />
       <FilterBar onClear={() => { setFrom(""); setTo(""); setProvider(""); setCategory(""); setSource(""); }}>
         <label className="sr-only" htmlFor="f-from">From date</label><input id="f-from" type="date" className="input md:w-40" value={from} onChange={(e) => setFrom(e.target.value)} />
         <label className="sr-only" htmlFor="f-to">To date</label><input id="f-to" type="date" className="input md:w-40" value={to} onChange={(e) => setTo(e.target.value)} />
@@ -42,7 +42,7 @@ export default function FetchingPage() {
       </FilterBar>
       <DataState loading={loading && !m} error={error} isEmpty={!m || m.websites_attempted === 0} empty={<div className="card"><EmptyState title="No fetch activity in this window" hint="Run a discovery with enrichment, or widen the filters." /></div>} onRetry={() => void load()} skeleton={<div className="card"><LoadingRows rows={6} cols={4} /></div>}>
         {m && (<>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="stat-strip sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="Websites attempted" value={m.websites_attempted} />
             <StatCard label="Successful fetches" value={m.successful_fetches} hint={pct(m.fetch_success_pct)} tone="success" />
             <StatCard label="Bot-protection blocked" value={m.captcha_blocked} hint="Cloudflare, captcha, 403/429" tone="warn" />

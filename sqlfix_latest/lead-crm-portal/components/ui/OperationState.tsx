@@ -264,7 +264,7 @@ export function TaskTraceView({ trace, loading = false, error }: TaskTraceViewPr
       <div className="panel-header">
         <div className="min-w-0">
           <h2 className="panel-title">GTM execution trace</h2>
-          <p className="section-sub">Selected work and evidence from the tenant-safe authoritative projection.</p>
+          <p className="section-sub">Selected work and its evidence.</p>
         </div>
         <StatusBadge status={trace.status || "unknown"} />
       </div>

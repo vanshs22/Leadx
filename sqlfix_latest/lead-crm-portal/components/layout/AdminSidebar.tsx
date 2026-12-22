@@ -49,7 +49,7 @@ export function AdminSidebar() {
   const path = usePathname(); const [open, setOpen] = useState(false); useEffect(() => setOpen(false), [path]);
   useEffect(() => { if (!open) return; const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); }; document.addEventListener("keydown", onKey); const previous = document.body.style.overflow; document.body.style.overflow = "hidden"; return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = previous; }; }, [open]);
   return <>
-    <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-2.5 border-b border-[rgb(30_42_64)] bg-[rgb(var(--rail))] px-3 text-white md:hidden">
+    <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-2.5 border-b border-[rgb(46_46_52)] bg-[rgb(var(--rail))] px-3 text-white md:hidden">
       <button aria-label="Open operator navigation" aria-expanded={open} aria-controls="admin-navigation" onClick={() => setOpen(true)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 text-white/80"><Icon name="menu" size={17} /></button>
       <span className="operator-brand-mark flex h-7 w-7 items-center justify-center rounded-md text-[9px] font-semibold">LX</span>
       <span className="font-display text-sm font-semibold">LeadX Operator</span><span className="ml-auto"><NotificationBell scope="admin" /></span>
@@ -59,7 +59,7 @@ export function AdminSidebar() {
       <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
         <span className="operator-brand-mark flex h-8 w-8 items-center justify-center rounded-lg font-display text-[10px] font-semibold">LX</span>
         <div className="min-w-0"><div className="brand-wordmark leading-tight">LeadX</div><div className="text-[11px] text-ink-faint">Control plane</div></div>
-        <span className="ml-auto rounded border border-[rgb(219_184_111/.35)] px-1.5 py-0.5 text-[10px] font-semibold  text-[rgb(219_184_111)]">Operator</span>
+        <span className="ml-auto rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">Operator</span>
       </div>
       <nav id="admin-navigation-list" aria-label="Control plane sections" className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
         {GROUPS.map((group) => (

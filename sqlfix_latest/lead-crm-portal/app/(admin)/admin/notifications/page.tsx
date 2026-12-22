@@ -39,7 +39,7 @@ export default function AdminNotificationsPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Control plane" title="Notifications" description="Operator-scoped failed jobs, complaint spikes, and positive replies across every client." />
+      <PageHeader eyebrow="Control plane" title="Notifications" description="Failed jobs, complaint spikes and positive replies." />
 
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 

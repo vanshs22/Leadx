@@ -94,7 +94,7 @@ export default function DashboardPage() {
         <PageHeader
           eyebrow={<QuietBreadcrumbs items={[{ label: "Workspace" }, { label: "Overview" }]} />}
           title="Your workspace"
-          description="Opportunity intelligence · verified contacts · next-best actions"
+          description="Your leads, pipeline and what to do next"
         />
         <ErrorState error={error} onRetry={refresh} />
         <a href="/leads" className="link inline-flex items-center gap-1 text-sm">
@@ -166,7 +166,7 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow={<QuietBreadcrumbs items={[{ label: "Workspace" }, { label: "Overview" }]} />}
         title={tenant?.name ? tenant.name : "Your workspace"}
-        description="Opportunity intelligence · verified contacts · next-best actions"
+        description="Your leads, pipeline and what to do next"
         actions={
           <>
             <Link href="/reports" className="btn-secondary">
@@ -205,7 +205,6 @@ export default function DashboardPage() {
           hint={
             <span className="flex items-end justify-between gap-3">
               <span>Assigned to you</span>
-              {sparkData.length > 0 ? <Sparkline data={sparkData} tone="brand" label="Lead delivery trend" className="h-7 w-20" /> : null}
             </span>
           }
         />
@@ -214,7 +213,7 @@ export default function DashboardPage() {
         <StatCard label="Win rate" value={`${kpis?.win_rate_pct ?? 0}%`} hint={<span className="tabular-nums">{Number(kpis?.won ?? 0).toLocaleString()} won</span>} tone="success" href="/reports" icon={<Icon name="revenue" size={16} />} />
       </StatGrid>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid items-start gap-4 lg:grid-cols-3">
         <Panel
           id="dashboard-revenue"
           className="lg:col-span-2"
@@ -240,7 +239,7 @@ export default function DashboardPage() {
               <dd className={`mt-1.5 font-display text-xl font-semibold tabular-nums ${missingNext ? "text-amber-700 dark:text-amber-300" : "text-ink"}`}>{missingNext.toLocaleString()}</dd>
             </div>
           </dl>
-          <p className="mt-3 text-xs text-ink-faint">Pipeline is the sum of open CRM deal values. Weighted is each open deal value multiplied by its CRM probability; leads without a deal are not assigned a dollar value.</p>
+          <p className="mt-3 text-xs text-ink-faint">Pipeline adds up open deal values. Weighted scales each by its win probability.</p>
           {limit > 0 && (
             <div className="mt-6 border-t border-line pt-4">
               <div className="flex items-center justify-between text-xs text-ink-muted">
