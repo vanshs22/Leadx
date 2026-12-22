@@ -5,7 +5,7 @@
 /* ==========================================================================
    LeadX design system
    Near-black by default, warm paper in light mode, violet for selection.
-   Pipeline cards carry a solid stage colour. Cards rise in, lift on hover.
+   Cards are neutral, rise in and lift on hover.
    ========================================================================== */
 
 :root {
@@ -354,16 +354,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
    escape the scroller and widen the whole page: the deal board made /deals scroll sideways by up to 1,400px. */
 .overflow-x-auto { position: relative; }
 
-/* ---------- Stage cards --------------------------------------------------- */
-/* Solid colour per pipeline column, repeating. Text tokens are local so
-   everything inside the card stays readable in both themes. */
-.board > :nth-child(4n+1) :is(article, .lead-card) { --stage: 242 205 70; --ink: 33 25 0; --ink-muted: 66 52 0; --ink-faint: 82 66 0; --line: 176 146 34; --line-strong: 150 122 20; --surface-2: 250 226 128; --surface-3: 250 226 128; }
-.board > :nth-child(4n+2) :is(article, .lead-card) { --stage: 40 90 73; --ink: 244 250 247; --ink-muted: 210 231 221; --ink-faint: 186 214 201; --line: 72 126 106; --line-strong: 100 154 134; --surface-2: 30 70 56; --surface-3: 30 70 56; }
-.board > :nth-child(4n+3) :is(article, .lead-card) { --stage: 188 62 26; --ink: 255 255 255; --ink-muted: 255 230 220; --ink-faint: 255 214 200; --line: 222 108 74; --line-strong: 240 140 108; --surface-2: 150 46 16; --surface-3: 150 46 16; }
-.board > :nth-child(4n) :is(article, .lead-card) { --stage: 38 38 44; --ink: 242 242 245; --ink-muted: 196 196 206; --ink-faint: 166 166 178; --line: 70 70 80; --line-strong: 96 96 108; --surface-2: 24 24 28; --surface-3: 24 24 28; }
-.board :is(article, .lead-card) { background: rgb(var(--stage)); border-color: transparent; border-radius: 16px; color: rgb(var(--ink)); }
-.board :is(article, .lead-card) a { color: rgb(var(--ink)); }
-.board :is(article, .lead-card) [class*="badge"] { background: rgb(0 0 0 / .16); color: rgb(var(--ink)); }
+.board :is(article, .lead-card) { border-radius: 16px; }
 
 /* ---------- Motion -------------------------------------------------------- */
 /* `backwards` leaves no transform behind, so fixed drawers are unaffected. */
