@@ -4,7 +4,8 @@
 
 /* ==========================================================================
    LeadX design system
-   Near-black by default, warm paper in light mode, violet for selection.
+   Matte black by default, warm paper in light mode. White or black primary buttons;
+   violet only marks selection and chart lines.
    Cards are neutral, rise in and lift on hover.
    ========================================================================== */
 
@@ -24,32 +25,32 @@
   --success: 30 122 85;
   --warn: 161 98 7;
   --danger: 185 44 44;
-  --sidebar: 18 18 20;
-  --sidebar-border: 18 18 20;
-  --rail: 18 18 20;
+  --sidebar: 17 17 17;
+  --sidebar-border: 17 17 17;
+  --rail: 17 17 17;
   --shadow-color: 30 28 20;
   color-scheme: light;
 }
 
 .dark {
-  --surface: 11 11 13;
-  --surface-2: 19 19 22;
-  --surface-3: 29 29 34;
-  --ink: 237 237 240;
-  --ink-muted: 167 167 177;
-  --ink-faint: 128 128 140;
-  --line: 37 37 43;
-  --line-strong: 56 56 65;
-  --brand: 212 212 218;
-  --brand-soft: 29 29 34;
+  --surface: 17 17 17;
+  --surface-2: 25 25 25;
+  --surface-3: 35 35 35;
+  --ink: 242 242 242;
+  --ink-muted: 176 176 176;
+  --ink-faint: 138 138 138;
+  --line: 44 44 44;
+  --line-strong: 70 70 70;
+  --brand: 224 224 224;
+  --brand-soft: 35 35 35;
   --accent: 139 110 255;
   --accent-soft: 32 26 62;
   --success: 92 196 148;
   --warn: 226 172 84;
   --danger: 240 128 114;
-  --sidebar: 14 14 16;
-  --sidebar-border: 37 37 43;
-  --rail: 14 14 16;
+  --sidebar: 13 13 13;
+  --sidebar-border: 44 44 44;
+  --rail: 13 13 13;
   --shadow-color: 0 0 0;
   color-scheme: dark;
 }
@@ -145,10 +146,10 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 
   /* Buttons */
   .btn { @apply inline-flex min-h-[36px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-[0.8125rem] font-semibold leading-none transition duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:ring-offset-1 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-primary { @apply btn bg-brand-900 text-white hover:bg-brand-700 dark:bg-signal-600 dark:text-white dark:hover:bg-signal-500; }
-  .btn-secondary { @apply btn border border-line-strong bg-surface-2 text-ink hover:bg-surface-3; }
+  .btn-primary { @apply btn bg-brand-900 text-white hover:bg-brand-700 dark:bg-white dark:text-brand-900 dark:hover:bg-brand-200; }
+  .btn-secondary { @apply btn border border-line-strong bg-surface-3 text-ink hover:border-ink-faint; }
   .btn-ghost { @apply btn text-ink-muted hover:bg-surface-3 hover:text-ink; }
-  .btn-accent { @apply btn bg-signal-600 text-white hover:bg-signal-700; }
+  .btn-accent { @apply btn bg-brand-900 text-white hover:bg-brand-700 dark:bg-white dark:text-brand-900 dark:hover:bg-brand-200; }
   .btn-success { @apply btn bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-emerald-950; }
   .btn-danger { @apply btn border border-rust-200 bg-rust-50 text-rust-700 hover:bg-rust-100 dark:border-rust-800/60 dark:bg-rust-900/30 dark:text-rust-200 dark:hover:bg-rust-900/50; }
   .btn-sm { @apply min-h-[30px] px-2.5 py-1.5 text-xs; }
@@ -245,7 +246,7 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .operator-topbar { background: rgb(var(--surface-2) / .92); }
 
 /* Both navigation rails are pine in either theme; their text tokens are local. */
-.workspace-rail, .operator-rail { --surface-2: 32 32 37; --surface-3: 32 32 37; --ink: 240 240 243; --ink-muted: 175 175 185; --ink-faint: 130 130 142; --line: 38 38 44; --line-strong: 62 62 72; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
+.workspace-rail, .operator-rail { --surface-2: 34 34 34; --surface-3: 34 34 34; --ink: 242 242 242; --ink-muted: 176 176 176; --ink-faint: 138 138 138; --line: 44 44 44; --line-strong: 70 70 70; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
 .workspace-rail .btn-secondary, .workspace-rail .btn-ghost, .operator-rail .btn-secondary, .operator-rail .btn-ghost { background: transparent; border-color: rgb(var(--line-strong)); color: rgb(var(--ink-muted)); }
 .workspace-rail .btn-secondary:hover, .workspace-rail .btn-ghost:hover, .operator-rail .btn-secondary:hover, .operator-rail .btn-ghost:hover { background: rgb(255 255 255 / .07); color: rgb(var(--ink)); }
 .workspace-rail .brand-mark, .operator-brand-mark { background: rgb(var(--accent)); color: white; }
@@ -295,9 +296,9 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .table-wrap tbody tr, .lead-card, .card-pad[data-lazy] { content-visibility: auto; contain-intrinsic-size: 0 64px; }
 
 /* ---------- Public landing (dark editorial front door) ------------------- */
-.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #0B0B0D; }
+.landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #111111; }
 .landing-page::selection { background: rgb(244 123 53 / .3); color: white; }
-.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #27272C; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
+.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #2C2C2C; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
 .landing-mark span { position: absolute; right: 5px; top: 5px; height: 4px; width: 4px; border-radius: 999px; background: #6A46E8; }
 .landing-mark-small { height: 22px; width: 22px; border-radius: 6px; font-size: 8px; }
 .landing-mark-small span { right: 3px; top: 3px; height: 3px; width: 3px; }
@@ -306,9 +307,9 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .landing-accent { color: #6A46E8; }
 .landing-nav-link { @apply rounded-md px-3 py-2 text-sm font-medium text-[#ABABB4] transition hover:bg-white/5 hover:text-white; }
 .landing-nav-cta { @apply inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-white/10; }
-.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-[#6A46E8] px-5 py-3 text-sm font-semibold text-[#FFFFFF] transition hover:bg-[#8B6EFF]; }
+.landing-primary { @apply inline-flex items-center gap-2 rounded-lg bg-white px-5 py-3 text-sm font-semibold text-[#111111] transition hover:bg-[#D4D4D2]; }
 .landing-secondary { @apply inline-flex items-center rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-[#E4E4E7] transition hover:border-white/30 hover:bg-white/5; }
-.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #131316; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
+.landing-console { overflow: hidden; border: 1px solid rgb(161 161 170 / .18); border-radius: 16px; background: #191919; box-shadow: 0 30px 80px -20px rgb(0 0 0 / .6); }
 .landing-console-kicker { color: #85858E; font: 500 11px/1 var(--font-sans), sans-serif; }
 .landing-tier { display: inline-flex; height: 24px; width: 24px; flex: none; align-items: center; justify-content: center; border-radius: 6px; font: 600 10px/1 var(--font-sans), sans-serif; }
 .landing-tier-a { background: rgb(244 123 53 / .16); color: #8B6EFF; }
