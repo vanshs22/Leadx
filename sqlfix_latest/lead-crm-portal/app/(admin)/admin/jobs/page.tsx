@@ -18,7 +18,7 @@ import { adminExtras, type CronCheck, type Job, type OperationalSnapshot, type Q
 
 const STATUS: Record<string, string> = {
   queued: "bg-surface-3 text-ink-muted",
-  running: "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-700 dark:text-brand-300",
+  running: "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
   done: "bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300",
   failed: "bg-rust-50 text-rust-700 dark:bg-rust-900/30 dark:text-rust-300",
   cancelled: "bg-surface-3 text-ink-faint",
@@ -301,7 +301,7 @@ function JobsMonitor() {
                   {(j.status === "failed" || j.status === "cancelled") && (
                     <button
                       disabled={busy === j.id}
-                      className="font-medium text-brand-600 hover:underline disabled:opacity-40 dark:text-brand-700 dark:text-brand-300"
+                      className="font-medium text-brand-600 hover:underline disabled:opacity-40 dark:text-brand-300"
                       onClick={() => act(j.id, () => adminExtras.retryJob(j.id))}
                     >
                       Retry

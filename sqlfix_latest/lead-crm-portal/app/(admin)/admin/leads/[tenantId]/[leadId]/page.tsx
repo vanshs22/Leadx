@@ -75,7 +75,7 @@ export default function AdminLeadDetailPage() {
   if (error) {
     return (
       <div className="space-y-4 p-8">
-        <Link href={`/admin/leads/${tenantId}`} className="text-sm text-brand-400">
+        <Link href={`/admin/leads/${tenantId}`} className="text-sm text-brand-600 dark:text-brand-300">
           ← Back to leads
         </Link>
         <p className="text-rust-400">{error}</p>
@@ -123,7 +123,7 @@ export default function AdminLeadDetailPage() {
     <div className="mx-auto max-w-3xl space-y-6 p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Link href={`/admin/leads/${tenantId}`} className="text-sm text-brand-400 hover:underline">
+          <Link href={`/admin/leads/${tenantId}`} className="text-sm text-brand-600 dark:text-brand-300 hover:underline">
             ← Back to leads
           </Link>
           <h1 className="mt-2 text-2xl font-semibold text-ink">{d.name || g.name || "Lead"}</h1>
@@ -157,7 +157,7 @@ export default function AdminLeadDetailPage() {
       </div>
 
       {msg && (
-        <p className={`text-sm ${msg.includes("fail") || msg.includes("Fail") ? "text-rust-400" : "text-signal-300"}`}>
+        <p className={`text-sm ${msg.includes("fail") || msg.includes("Fail") ? "text-rust-400" : "text-signal-700 dark:text-signal-300"}`}>
           {msg}
         </p>
       )}

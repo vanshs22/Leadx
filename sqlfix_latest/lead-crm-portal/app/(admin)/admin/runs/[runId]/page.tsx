@@ -75,7 +75,7 @@ function LeadCard({
           href={lead.website.startsWith("http") ? lead.website : `https://${lead.website}`}
           target="_blank"
           rel="noreferrer"
-          className="mt-1 block truncate text-[11px] text-brand-600 dark:text-brand-400/80 hover:underline"
+          className="mt-1 block truncate text-[11px] text-brand-600 dark:text-brand-300 hover:underline"
           onClick={(e) => e.stopPropagation()}
         >
           {lead.website.replace(/^https?:\/\//, "")}
@@ -225,7 +225,7 @@ export default function RunBoardPage() {
   return (
     <div className="page">
       <header className="mb-4 shrink-0">
-        <Link href="/admin/runs" className="text-xs text-ink-faint hover:text-brand-600 dark:text-brand-500">
+        <Link href="/admin/runs" className="text-xs text-ink-muted hover:text-ink">
           ← Run history
         </Link>
         <PageHeader eyebrow="Admin operations" title="Run board" description="Quality-gated candidates are assigned automatically until the effective target is reached. Manual drag/drop is for operator corrections only." />

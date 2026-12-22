@@ -42,7 +42,7 @@ export function FunnelChart({
               </span>
             </div>
             <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3" aria-hidden="true">
-              <div className={`h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
+              <div className={`bar-grow h-full rounded-full ${fill}`} style={{ width: `${pct}%` }} />
             </div>
           </li>
         );

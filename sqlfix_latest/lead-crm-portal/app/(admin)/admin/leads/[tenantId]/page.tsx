@@ -32,9 +32,9 @@ function tierBadge(tier?: string) {
   const t = (tier || "?").toUpperCase();
   const cls =
     t === "A"
-      ? "bg-signal-500/15 text-signal-300 ring-signal-500/30"
+      ? "bg-signal-500/15 text-signal-700 dark:text-signal-300 ring-signal-500/30"
       : t === "B"
-        ? "bg-brand-500/15 text-brand-300 ring-brand-500/30"
+        ? "bg-brand-500/15 text-brand-700 dark:text-brand-300 ring-brand-500/30"
         : t === "C"
           ? "bg-surface-3 text-ink-muted ring-line"
           : "bg-surface-3 text-ink-muted ring-line";
@@ -58,11 +58,11 @@ function statusBadge(status?: string) {
     : (status || "—");
   const cls =
     s === "sent" || s === "new" || s === "delivered" || s === "pending" || s === "assigned" || s === "portal" || s === "failed"
-      ? "bg-signal-500/10 text-signal-300"
+      ? "bg-signal-500/10 text-signal-700 dark:text-signal-300"
       : s === "won"
-        ? "bg-signal-500/10 text-signal-300"
+        ? "bg-signal-500/10 text-signal-700 dark:text-signal-300"
         : s === "failed" || s === "rejected" || s === "expired"
-          ? "bg-rust-500/10 text-rust-300"
+          ? "bg-rust-500/10 text-rust-700 dark:text-rust-300"
           : "bg-surface-3 text-ink-muted";
   return (
     <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>
@@ -200,10 +200,10 @@ export default function AdminClientLeadsPage() {
   if (error) {
     return (
       <div className="p-8">
-        <div className="rounded-xl border border-rust-500/30 bg-rust-500/10 px-4 py-3 text-sm text-rust-300">
+        <div className="rounded-xl border border-rust-500/30 bg-rust-500/10 px-4 py-3 text-sm text-rust-700 dark:text-rust-300">
           {error}
         </div>
-        <button type="button" className="mt-4 text-sm text-brand-500 hover:underline" onClick={load}>
+        <button type="button" className="mt-4 text-sm text-brand-600 dark:text-brand-300 hover:underline" onClick={load}>
           Retry
         </button>
       </div>
@@ -211,10 +211,10 @@ export default function AdminClientLeadsPage() {
   }
 
   return (
-    <div className="space-y-6 p-6 md:p-8">
+    <div className="page">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link href="/admin/leads" className="text-xs text-ink-faint hover:text-brand-500">
+          <Link href="/admin/leads" className="text-xs text-ink-muted hover:text-ink">
             ← All clients
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
@@ -251,7 +251,7 @@ export default function AdminClientLeadsPage() {
           <button
             type="button"
             onClick={() => setShowAdd(true)}
-            className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600"
+            className="btn-primary"
           >
             + Add lead
           </button>
@@ -355,7 +355,7 @@ export default function AdminClientLeadsPage() {
                         href={l.website.startsWith("http") ? l.website : `https://${l.website}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-brand-400/90 hover:underline"
+                        className="text-brand-600 dark:text-brand-300 hover:underline"
                       >
                         {l.website.replace(/^https?:\/\//, "")}
                       </a>
@@ -378,7 +378,7 @@ export default function AdminClientLeadsPage() {
                       type="button"
                       disabled={!l.assignment_id || busyId === l.assignment_id}
                       onClick={() => removeLead(l)}
-                      className="rounded-md border border-rust-500/30 px-2.5 py-1 text-xs font-medium text-rust-300 hover:bg-rust-500/10 disabled:opacity-40"
+                      className="rounded-md border border-rust-500/30 px-2.5 py-1 text-xs font-medium text-rust-700 dark:text-rust-300 hover:bg-rust-500/10 disabled:opacity-40"
                     >
                       {busyId === l.assignment_id ? "…" : "Remove"}
                     </button>

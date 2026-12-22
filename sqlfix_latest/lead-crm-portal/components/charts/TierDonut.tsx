@@ -49,7 +49,7 @@ export function TierDonut({ a, b, c }: { a: number; b: number; c: number }) {
                 strokeWidth={STROKE}
                 strokeDasharray={`${arc.dash} ${CIRCUMFERENCE - arc.dash}`}
                 strokeDashoffset={-arc.offset}
-                className={arc.tone}
+                className={`arc-draw ${arc.tone}`}
               />
             ) : null,
           )}

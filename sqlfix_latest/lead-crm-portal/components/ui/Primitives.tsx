@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { Icon } from "./Icon";
 
@@ -87,6 +87,45 @@ export function Panel({
    Metrics
    ------------------------------------------------------------------------- */
 
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Counts from the last shown number to the new one. Text that is not a number renders as is. */
+export function CountUp({ value }: { value: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef(0);
+  const text = typeof value === "number" || typeof value === "string" ? String(value) : null;
+  useIsoLayoutEffect(() => {
+    const match = text?.match(/^([^\d]*)(\d[\d,]*)(\.\d+)?([^\d]*)$/);
+    const el = ref.current;
+    if (!match || !el || text === null) return;
+    const [, before, whole, fraction = "", after] = match;
+    const target = Number(whole.replace(/,/g, "") + fraction);
+    const from = shown.current;
+    if (target === from || prefersReducedMotion()) { shown.current = target; return; }
+    const digits = Math.max(0, fraction.length - 1);
+    const format = { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: whole.includes(",") || from >= 1000 };
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 800));
+      const current = from + (target - from) * (1 - Math.pow(1 - t, 3));
+      shown.current = current;
+      el.textContent = t === 1 ? text : before + current.toLocaleString("en-US", format) + after;
+      if (t < 1) frame = requestAnimationFrame(tick); else shown.current = target;
+    };
+    tick(start);
+    return () => { cancelAnimationFrame(frame); el.textContent = text; };
+  }, [text]);
+  return text === null ? <>{value}</> : <span ref={ref}>{text}</span>;
+}
+
+/** Initials in a neutral circle, for people and companies. */
+export function Avatar({ name, className = "" }: { name?: string | null; className?: string }) {
+  const initials = (name || "?").trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
+  return <span aria-hidden="true" className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface-3 text-[10px] font-semibold text-ink ${className}`}>{initials}</span>;
+}
+
 export type Tone = "neutral" | "brand" | "accent" | "success" | "warn" | "danger";
 
 const TONE_BAR: Record<Tone, string> = {
@@ -115,9 +154,9 @@ export function StatCard({
 }) {
   const body = (
     <>
-      {icon ? <span className="mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-surface-3 text-ink" aria-hidden="true">{icon}</span> : null}
+      {icon ? <span className="float-right flex h-8 w-8 items-center justify-center rounded-full bg-surface-3 text-ink" aria-hidden="true">{icon}</span> : null}
       <div className="stat-label">{label}</div>
-      <div className="stat-value">{value}</div>
+      <div className="stat-value"><CountUp value={value} /></div>
       {hint ? <div className="stat-delta">{hint}</div> : null}
     </>
   );
@@ -228,11 +267,29 @@ export function DataTable({ caption, children, className = "" }: { caption: stri
    Overlays and feedback
    ------------------------------------------------------------------------- */
 
+/** Centered popup that grows out of the card or row that opened it. */
 export function Drawer({ open, title, onClose, children, footer }: { open: boolean; title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  useIsoLayoutEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    const from = opener?.closest("article, li, tr, .action-card")?.getBoundingClientRect() ?? opener?.getBoundingClientRect();
+    const panel = panelRef.current;
+    closeRef.current?.focus({ preventScroll: true });
+    if (panel && from?.width && !prefersReducedMotion()) {
+      const to = panel.getBoundingClientRect();
+      const x = from.left + from.width / 2 - (to.left + to.width / 2);
+      const y = from.top + from.height / 2 - (to.top + to.height / 2);
+      panel.animate([{ transform: `translate(${x}px, ${y}px) scale(${from.width / to.width}, ${from.height / to.height})` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.9,.25,1)" });
+      // The stretched content stays hidden until the panel is close to full size.
+      for (const child of Array.from(panel.children)) child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.45 }, { opacity: 1 }], { duration: 460 });
+    }
+    // The opener can be gone (a moved deal card is re-mounted), so fall back to the page.
+    return () => (opener?.isConnected ? opener : document.getElementById("main-content"))?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
-    closeRef.current?.focus();
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);
     const previous = document.body.style.overflow;
@@ -242,7 +299,7 @@ export function Drawer({ open, title, onClose, children, footer }: { open: boole
   if (!open) return null;
   return (
     <div className="drawer-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside className="drawer-panel" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
+      <aside ref={panelRef} className="drawer-panel" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"}>
         <div className="drawer-header"><div className="min-w-0"><div className="eyebrow">Details</div><h2 className="mt-1 truncate text-base font-semibold text-ink">{title}</h2></div><button ref={closeRef} type="button" className="icon-button" aria-label="Close details" onClick={onClose}><Icon name="close" size={16} /></button></div>
         <div className="drawer-body">{children}</div>
         {footer ? <div className="drawer-footer">{footer}</div> : null}

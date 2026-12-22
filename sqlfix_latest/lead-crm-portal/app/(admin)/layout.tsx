@@ -55,7 +55,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2 focus:text-sm focus:shadow-lg">Skip to main content</a>
     <div className="flex min-h-screen bg-surface text-ink">
       <AdminSidebar />
-      <main id="main-content" className="operator-main min-w-0 flex-1 pt-12 md:pt-0">
+      <main id="main-content" tabIndex={-1} className="operator-main min-w-0 flex-1 pt-12 md:pt-0">
         <div className="operator-topbar topbar sticky top-0 z-30 hidden h-14 items-center justify-between gap-4 px-6 md:flex lg:px-8">
           <QuietBreadcrumbs items={[{ label: "Control plane", href: "/admin" }, ...adminCrumbs(path)]} />
           <div className="flex items-center gap-2">

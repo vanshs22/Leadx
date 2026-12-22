@@ -36,7 +36,7 @@ export default function DuplicatesPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="page">
       <PageHeader title="Duplicates" description="Records that share a domain, email, phone or near-identical name. Merging keeps the most complete record and re-points its deals, notes, tasks and activities." />
       {message && <Notice tone={message.tone} onDismiss={() => setMessage(null)}>{message.text}</Notice>}
       <div role="tablist" aria-label="Record type" className="flex gap-2">

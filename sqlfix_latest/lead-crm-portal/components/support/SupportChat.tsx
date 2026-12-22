@@ -54,6 +54,6 @@ export function SupportChat({ admin = false }: { admin?: boolean }) {
         <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-faint"><span className="kbd">Enter</span> to send <span className="kbd">Shift</span>+<span className="kbd">Enter</span> new line</div>
       </div>
     </div>
-    <button aria-label="Open LeadX Help" aria-expanded={open} type="button" onClick={()=>setOpen(v=>!v)} className="fixed bottom-4 right-4 z-[79] inline-flex h-10 items-center gap-2 rounded-full border border-brand-800 bg-brand-700 px-4 text-[0.8125rem] font-semibold text-white shadow-lift transition-colors hover:bg-brand-800 dark:border-brand-200 dark:bg-brand-300 dark:text-brand-900 dark:hover:bg-brand-200"><Icon name={open?"close":"support"} size={15} /> Help</button>
+    <button aria-label="Open LeadX Help" aria-expanded={open} type="button" onClick={()=>setOpen(v=>!v)} className="fixed bottom-4 right-4 z-[79] inline-flex h-10 items-center justify-center gap-2 rounded-full max-sm:w-10 max-sm:!px-0 border border-brand-800 bg-brand-700 px-4 text-[0.8125rem] font-semibold text-white shadow-lift transition-colors hover:bg-brand-800 dark:border-brand-200 dark:bg-brand-300 dark:text-brand-900 dark:hover:bg-brand-200"><Icon name={open?"close":"support"} size={15} /><span className="max-sm:hidden">Help</span></button>
   </>;
 }

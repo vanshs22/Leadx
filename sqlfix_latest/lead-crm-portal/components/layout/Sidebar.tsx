@@ -54,7 +54,7 @@ export function Sidebar() {
         <span className="brand-mark">LX</span>
         <span className="min-w-0"><span className="brand-wordmark block leading-tight">LeadX</span><span className="block truncate text-xs text-ink-faint">{tenantName}</span></span>
       </Link>
-      <nav aria-label="Workspace sections" className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+      <nav aria-label="Workspace sections" className="nav-slide min-h-0 flex-1 overflow-y-auto px-3 py-4">
         {GROUPS.map((group, index) => (
           <details key={group.title} className="nav-group" open={index === 0 || group.items.some(([href]) => isActive(path, href))}>
             <summary className="nav-section">{group.title}<Icon name="chevron" size={12} className="nav-chevron" /></summary>

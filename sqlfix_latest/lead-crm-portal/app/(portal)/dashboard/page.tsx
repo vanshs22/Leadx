@@ -5,13 +5,14 @@ import Link from "next/link";
 import { crm, crmIntelligence, DashboardResponse } from "@/lib/api";
 import { getTenantId, getTenantUserId } from "@/lib/tenant";
 import { FunnelChart } from "@/components/charts/FunnelChart";
+import { crmEntities, formatDate, formatMoney, type Deal } from "@/lib/crm";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { useLiveLoader } from "@/lib/live";
 import { EmptyState, ErrorState, PollingDeadlineState } from "@/components/ui/States";
-import { PageHeader, Panel, QuietBreadcrumbs, StatCard, StatGrid } from "@/components/ui/Primitives";
+import { Avatar, CountUp, PageHeader, Panel, QuietBreadcrumbs, StatCard, StatGrid } from "@/components/ui/Primitives";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import dynamic from "next/dynamic";
-const Sparkline = dynamic(() => import("@/components/charts/Sparkline").then((m) => m.Sparkline), { ssr: false, loading: () => <div className="skeleton h-12 w-full rounded-lg" /> });
+const TrendArea = dynamic(() => import("@/components/charts/TrendArea").then((m) => m.TrendArea), { ssr: false, loading: () => <div className="skeleton h-44 w-full rounded-lg" /> });
 const TierDonut = dynamic(() => import("@/components/charts/TierDonut").then((m) => m.TierDonut), { ssr: false, loading: () => <div className="skeleton h-12 w-full rounded-lg" /> });
 
 async function loadDashboard(retries = 2): Promise<DashboardResponse> {
@@ -48,6 +49,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [intel, setIntel] = useState<any>(null);
+  const [deals, setDeals] = useState<Deal[]>([]);
   const [pollingExpired, setPollingExpired] = useState(false);
   const refreshGeneration = useRef(0);
   const hasDataRef = useRef(false);
@@ -82,6 +84,7 @@ export default function DashboardPage() {
     const tid = getTenantId();
     if (tid) Promise.all([crmIntelligence.pipeline(tid).catch(() => null), crmIntelligence.tasks(tid, 20).catch(() => null)])
       .then(([pipeline, tasks]) => setIntel({ pipeline, tasks }));
+    if (tid) crmEntities.listDeals(tid, { limit: 200 }).then((page) => setDeals(page.rows)).catch(() => {});
   }, [refresh]);
   useLiveLoader(refresh, 30_000, [refresh], { runImmediately: false, onDeadline: () => setPollingExpired(true) });
 
@@ -142,7 +145,14 @@ export default function DashboardPage() {
   const available = quota_remaining ?? Math.max(Number(quota_limit || 0) - Number(used) - Number(reserved), 0);
   const limit = quota_limit ?? 0;
   const quotaPct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-  const sparkData = (trend || []).map((t: any) => ({ value: t.count }));
+  const daily = (trend || []).map((t: any) => {
+    const day = String(t.date || t.day || "").slice(0, 10);
+    return { label: day ? new Date(`${day}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "", value: Number(t.count) || 0 };
+  });
+  const delivered = daily.reduce((sum: number, point: { value: number }) => sum + point.value, 0);
+  const weighted = (deal: Deal) => (deal.value || 0) * (deal.probability ?? 0) / 100;
+  const hotDeals = deals.filter((deal) => !["won", "lost"].includes(String(deal.status)) && deal.value)
+    .sort((a, b) => weighted(b) - weighted(a) || (b.value || 0) - (a.value || 0)).slice(0, 4);
 
   const tasksDue: any[] = tasks_due || [];
   const activity: any[] = (recent_activity || []).slice(0, 8);
@@ -214,9 +224,14 @@ export default function DashboardPage() {
       </StatGrid>
 
       <div className="grid items-start gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+        {daily.length > 1 ? (
+          <Panel id="dashboard-delivered" title="Leads delivered" description={`Last ${daily.length} days`} actions={<span className="font-mono text-2xl font-bold tabular-nums text-ink"><CountUp value={delivered.toLocaleString()} /></span>}>
+            <TrendArea data={daily} name="Leads delivered" />
+          </Panel>
+        ) : null}
         <Panel
           id="dashboard-revenue"
-          className="lg:col-span-2"
           title="Revenue health"
           description="Pipeline value, weighted forecast and the deals that need attention."
           actions={<Link href="/pipeline" className="btn-ghost btn-sm">Open pipeline <Icon name="arrow" size={14} /></Link>}
@@ -261,6 +276,7 @@ export default function DashboardPage() {
             </div>
           )}
         </Panel>
+        </div>
 
         <Panel id="dashboard-next-actions" title="Next actions" description="Where evidence is strongest right now." bodyClassName="p-0">
           <ul className="divide-y divide-line">
@@ -282,6 +298,30 @@ export default function DashboardPage() {
           </ul>
         </Panel>
       </div>
+
+      {hotDeals.length ? (
+        <section aria-labelledby="hot-deals-title">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 id="hot-deals-title" className="section-title">Hot deals <span className="ml-1 text-xs font-medium text-ink-faint">by weighted value</span></h2>
+            <Link href="/deals" className="btn-ghost btn-sm">All deals <Icon name="arrow" size={14} /></Link>
+          </div>
+          <ul className="lead-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {hotDeals.map((deal) => (
+              <li key={deal.id}>
+                <Link href={`/deals?deal=${encodeURIComponent(deal.id)}`} className="action-card flex h-full flex-col">
+                  <span className="text-xs text-ink-faint">{deal.expected_close_date ? `Closes ${formatDate(deal.expected_close_date)}` : "No close date"}</span>
+                  <span className="mt-2 line-clamp-2 font-semibold text-ink">{deal.title}</span>
+                  <span className="truncate text-xs text-ink-muted">{deal.company_name || "No company"}</span>
+                  <span className="mt-auto flex items-end justify-between gap-2 pt-5">
+                    <span><span className="block font-mono text-lg font-bold tabular-nums text-ink">{formatMoney(deal.value, deal.currency)}</span><span className="text-xs text-ink-faint">{[deal.stage_name, deal.probability != null ? `${deal.probability}%` : ""].filter(Boolean).join(" · ")}</span></span>
+                    {deal.owner ? <Avatar name={deal.owner} /> : null}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel id="dashboard-funnel" className="lg:col-span-2" title="Pipeline funnel" description="Lead flow by stage, with conversion from the first stage.">

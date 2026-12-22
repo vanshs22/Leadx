@@ -286,7 +286,7 @@ export default function AdminTenantDetailPage() {
                   <button
                     type="button"
                     onClick={() => resetPw(u.auth_user_id)}
-                    className="text-xs text-brand-500 hover:underline"
+                    className="text-xs text-brand-600 dark:text-brand-300 hover:underline"
                   >
                     Reset password
                   </button>

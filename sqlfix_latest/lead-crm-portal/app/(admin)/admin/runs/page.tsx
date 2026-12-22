@@ -13,7 +13,7 @@ const STATUS_STYLE: Record<string, string> = {
   queued: "bg-surface-3 text-ink-muted",
   completed: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   failed: "bg-rust-50 text-rust-700 dark:bg-rust-900/30 dark:text-rust-300",
-  running: "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-700 dark:text-brand-300",
+  running: "bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300",
 };
 
 export default function AdminRunsPage() {
@@ -120,7 +120,7 @@ export default function AdminRunsPage() {
                       <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-ink-faint">
                         {stages.map((s, i) => (
                           <span key={s.stage} className="flex items-center gap-1.5">
-                            {i > 0 && <span className="text-line">→</span>}
+                            {i > 0 && <span className="text-ink-faint">→</span>}
                             {s.count}
                           </span>
                         ))}
@@ -134,7 +134,7 @@ export default function AdminRunsPage() {
                       <Link
                         href={`/admin/runs/${r.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-700 dark:text-brand-300"
+                        className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-300"
                       >
                         Board →
                       </Link>

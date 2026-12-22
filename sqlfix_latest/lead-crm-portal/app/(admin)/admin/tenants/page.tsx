@@ -6,7 +6,7 @@ import Link from "next/link";
 import { admin } from "@/lib/admin";
 import { ErrorState, EmptyState, LoadingRows, PollingDeadlineState } from "@/components/ui/States";
 import { FreshnessNote, UnavailableNote } from "@/components/ui/SurfaceMeta";
-import { PageHeader } from "@/components/ui/Primitives";
+import { Avatar, PageHeader } from "@/components/ui/Primitives";
 
 export default function AdminTenantsPage() {
   const [tenants, setTenants] = useState<any[]>([]);
@@ -133,7 +133,7 @@ export default function AdminTenantsPage() {
 
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 
-      {msg && <p className="text-sm text-brand-500 dark:text-brand-700 dark:text-brand-300">{msg}</p>}
+      {msg && <p className="text-sm text-brand-500 dark:text-brand-300">{msg}</p>}
 
       {credentials && (
         <div className="card-pad space-y-2 border-signal-300 bg-signal-50 dark:border-signal-800/50 dark:bg-signal-900/20">
@@ -309,7 +309,7 @@ export default function AdminTenantsPage() {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-line">
+      <div className="overflow-hidden rounded-xl border border-line bg-surface-2">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-surface-2 text-xs  text-ink-faint">
             <tr>
@@ -324,7 +324,7 @@ export default function AdminTenantsPage() {
           <tbody className="divide-y divide-line">
             {tenants.map((t) => (
               <tr key={t.id} className="hover:bg-surface-3/50">
-                <td className="px-4 py-3 font-medium text-ink">{t.name}</td>
+                <td className="px-4 py-3 font-medium text-ink"><span className="flex items-center gap-2.5"><Avatar name={t.name} />{t.name}</span></td>
                 <td className="px-4 py-3 text-ink-muted">{t.plan}</td>
                 <td className="px-4 py-3">
                   <span
@@ -342,7 +342,7 @@ export default function AdminTenantsPage() {
                 </td>
                 <td className="px-4 py-3 text-ink-faint">{t.delivery_channel || <UnavailableNote label="Delivery" />}</td>
                 <td className="px-4 py-3 text-right">
-                  <Link href={`/admin/tenants/${t.id}`} className="text-brand-500 hover:underline">
+                  <Link href={`/admin/tenants/${t.id}`} className="text-brand-600 dark:text-brand-300 hover:underline">
                     Manage
                   </Link>
                 </td>

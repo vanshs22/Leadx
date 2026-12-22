@@ -5,11 +5,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { admin } from "@/lib/admin";
 import { ErrorState, PollingDeadlineState } from "@/components/ui/States";
-import { PageHeader } from "@/components/ui/Primitives";
+import { CountUp, PageHeader } from "@/components/ui/Primitives";
 
 const RISK_STYLES: Record<string, string> = {
   churn_risk: "bg-rust-50 text-rust-700 dark:bg-rust-500/15 dark:text-rust-300",
-  never_active: "bg-brand-50 text-brand-800 dark:bg-brand-500/15 dark:text-brand-700 dark:text-brand-300",
+  never_active: "bg-brand-50 text-brand-800 dark:bg-brand-500/15 dark:text-brand-300",
   stale: "bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300",
   quality_issues: "bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300",
   ok: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
@@ -59,18 +59,18 @@ export default function AdminTenantHealthPage() {
         {[
           { label: "Total", value: s.total, tone: "text-ink" },
           { label: "Churn risk", value: s.churn_risk, tone: "text-rust-500" },
-          { label: "Never active", value: s.never_active, tone: "text-brand-600" },
-          { label: "Stale", value: s.stale, tone: "text-orange-600" },
-          { label: "Healthy", value: s.ok, tone: "text-emerald-600" },
+          { label: "Never active", value: s.never_active, tone: "text-brand-600 dark:text-brand-300" },
+          { label: "Stale", value: s.stale, tone: "text-orange-600 dark:text-orange-300" },
+          { label: "Healthy", value: s.ok, tone: "text-emerald-600 dark:text-emerald-300" },
         ].map((c) => (
           <div key={c.label} className="card-pad">
             <div className="text-xs text-ink-faint">{c.label}</div>
-            <div className={`mt-1 text-2xl font-semibold ${c.tone}`}>{c.value ?? "—"}</div>
+            <div className={`mt-1 text-2xl font-semibold ${c.tone}`}><CountUp value={c.value ?? "—"} /></div>
           </div>
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-line">
+      <div className="overflow-x-auto rounded-xl border border-line bg-surface-2">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface-2 text-xs  text-ink-faint">
             <tr>
@@ -89,7 +89,7 @@ export default function AdminTenantHealthPage() {
                 <td className="px-4 py-3">
                   <Link
                     href={`/admin/tenants/${t.tenant_id}`}
-                    className="font-medium text-brand-600 hover:underline dark:text-brand-700 dark:text-brand-300"
+                    className="font-medium text-brand-600 hover:underline dark:text-brand-300"
                   >
                     {t.name || t.tenant_id.slice(0, 8)}
                   </Link>

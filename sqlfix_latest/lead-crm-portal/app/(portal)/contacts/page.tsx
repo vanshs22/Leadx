@@ -15,7 +15,7 @@ import { useChangedIds } from "@/lib/live";
 import { BulkActionBar } from "@/components/BulkActionBar";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
 import { FreshnessNote } from "@/components/ui/SurfaceMeta";
-import { PageHeader, FilterBar, Pagination, Panel, Badge, StatusBadge, Drawer } from "@/components/ui/Primitives";
+import { Avatar, PageHeader, FilterBar, Pagination, Panel, Badge, StatusBadge, Drawer } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
 const PAGE_SIZE = 25;
@@ -265,7 +265,7 @@ export default function ContactsPage() {
                       </td>
                       <td className="max-w-[260px] !py-2.5">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate font-semibold text-ink" title={name}>{name}</span>
+                          <Avatar name={name} /><span className="truncate font-semibold text-ink" title={name}>{name}</span>
                           {c.is_primary && <Badge tone="brand" className="shrink-0">Primary</Badge>}
                           {c.is_decision_maker && <Badge tone="neutral" className="shrink-0"><span title="Decision maker">DM</span></Badge>}
                         </div>

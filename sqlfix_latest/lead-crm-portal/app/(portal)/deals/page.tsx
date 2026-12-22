@@ -16,8 +16,8 @@ import { useCrmChange } from "@/lib/crmRealtime";
 import { useChangedIds } from "@/lib/live";
 import { deleteView, listViews, saveView, type LocalView } from "@/lib/savedViews";
 import { EmptyState, ErrorState } from "@/components/ui/States";
-import { EvidenceNote, FreshnessNote } from "@/components/ui/SurfaceMeta";
-import { FilterBar, PageHeader, StatusBadge } from "@/components/ui/Primitives";
+import { FreshnessNote } from "@/components/ui/SurfaceMeta";
+import { Avatar, CountUp, Drawer, FilterBar, PageHeader, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
 /** Deals with no stage_id (or a stage the tenant deleted) land in this column. */
@@ -36,77 +36,76 @@ function columnToneClass(col: { id: string; is_won?: boolean | null; is_lost?: b
 
 function DealCard({
   deal,
-  stages,
   companyName,
   busy,
   onDragStart,
-  onMove,
+  onOpen,
   flash = false,
 }: {
   deal: Deal;
-  stages: DealStage[];
   companyName: string;
   busy: boolean;
   onDragStart: (e: React.DragEvent, deal: Deal) => void;
-  onMove: (deal: Deal, stageId: string) => void;
+  onOpen: (deal: Deal) => void;
   flash?: boolean;
 }) {
   return (
     <article
       draggable={!busy}
       onDragStart={(e) => onDragStart(e, deal)}
-      className={`cursor-grab rounded-lg border border-line bg-surface-2 p-3 shadow-card transition-colors hover:border-line-strong active:cursor-grabbing ${busy ? "opacity-70" : ""} ${flash ? "row-flash" : ""}`}
+      className={`relative cursor-grab border border-line bg-surface-2 p-4 hover:border-ink-faint active:cursor-grabbing ${busy ? "opacity-70" : ""} ${flash ? "row-flash" : ""}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="line-clamp-2 text-[0.8125rem] font-semibold leading-snug text-ink">{deal.title}</h3>
-        <span className="shrink-0 text-[0.8125rem] font-semibold tabular-nums text-ink">
-          {formatMoney(deal.value, deal.currency)}
-        </span>
-      </div>
-
-      <div className="mt-0.5 truncate text-xs text-ink-muted">
-        {companyName || <span className="text-ink-faint">Account unavailable</span>}
-      </div>
-
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 text-xs text-ink-faint">
+        <span className="tabular-nums">{deal.expected_close_date ? `Closes ${formatDate(deal.expected_close_date)}` : "No close date"}</span>
         <StatusBadge status={deal.status || "open"} />
-        <span className="text-[11px] tabular-nums text-ink-faint">
-          {deal.expected_close_date ? `Close ${formatDate(deal.expected_close_date)}` : "Close date unavailable"}
-        </span>
       </div>
-
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-faint">
-        <span className="inline-flex min-w-0 items-center gap-1">
-          <Icon name="team" size={12} />
-          <span className="truncate">{deal.owner || "Unassigned"}</span>
-        </span>
-        {typeof deal.probability === "number" ? <span className="tabular-nums">{deal.probability}% probability</span> : null}
-        <EvidenceNote count={typeof deal.probability === "number" ? 1 : undefined} label="forecast inputs" />
-      </div>
-
-      {/* Keyboard-accessible equivalent of dragging the card. */}
-      <div className="mt-2.5 border-t border-line pt-2.5">
-        <label className="sr-only" htmlFor={`stage-${deal.id}`}>
-          Move {deal.title} to stage
-        </label>
-        <select
-          id={`stage-${deal.id}`}
-          className="select h-8 min-h-0 px-2 py-1 text-xs"
-          disabled={busy}
-          value={deal.stage_id || ""}
-          onChange={(e) => {
-            if (e.target.value) onMove(deal, e.target.value);
-          }}
-        >
-          <option value="">Unstaged</option>
-          {stages.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+      {/* The button covers the card, so a click or Enter anywhere opens the deal. */}
+      <h3 className="mt-2.5 line-clamp-2 text-sm font-semibold leading-snug">
+        <button type="button" className="text-left after:absolute after:inset-0 after:rounded-2xl" onClick={(e) => { e.currentTarget.focus(); onOpen(deal); }}>{deal.title}</button>
+      </h3>
+      <div className="mt-0.5 truncate text-xs text-ink-muted">{companyName || "No company"}</div>
+      <div className="mt-5 flex items-end justify-between gap-2">
+        <div>
+          <div className="font-mono text-lg font-bold leading-tight tabular-nums text-ink">{formatMoney(deal.value, deal.currency)}</div>
+          <div className="text-xs tabular-nums text-ink-faint">{typeof deal.probability === "number" ? `${deal.probability}% probability` : "No probability"}</div>
+        </div>
+        {deal.owner ? <span title={deal.owner}><Avatar name={deal.owner} /></span> : null}
       </div>
     </article>
+  );
+}
+
+function DealDetail({ deal, stages, companyName, busy, onMove }: { deal: Deal; stages: DealStage[]; companyName: string; busy: boolean; onMove: (deal: Deal, stageId: string) => void }) {
+  const currentStage = stages.findIndex((s) => s.id === deal.stage_id);
+  const lost = Boolean(stages[currentStage]?.is_lost);
+  const weighted = deal.value != null && deal.probability != null ? (deal.value * deal.probability) / 100 : null;
+  return (
+    <div className="space-y-5">
+      <div>
+        <div className="text-sm text-ink-muted">{companyName || "No company"}</div>
+        <div className="mt-2 font-mono text-3xl font-bold tabular-nums text-ink"><CountUp value={formatMoney(deal.value, deal.currency)} /></div>
+      </div>
+      {/* Keyboard-accessible equivalent of dragging the card. */}
+      <div role="group" aria-label={`Move ${deal.title} to stage`} className="flex gap-1.5">
+        {stages.map((s, index) => (
+          <button key={s.id} type="button" disabled={busy} aria-pressed={index === currentStage} onClick={() => onMove(deal, s.id)} className="group min-w-0 flex-1 text-left">
+            <span className={`block h-1.5 rounded-full transition-colors duration-300 ${(lost ? index === currentStage : index <= currentStage) ? "bg-ink" : "bg-line-strong group-hover:bg-ink-faint"}`} />
+            <span className={`mt-2 block truncate text-xs ${index === currentStage ? "font-semibold text-ink" : "text-ink-faint group-hover:text-ink"}`} title={s.name}>{s.name}</span>
+          </button>
+        ))}
+      </div>
+      <dl className="grid grid-cols-3 gap-3 rounded-xl bg-surface-3 p-4 text-sm">
+        <div><dt className="stat-label">Expected close</dt><dd className="mt-1 font-semibold text-ink">{deal.expected_close_date ? formatDate(deal.expected_close_date) : "Not set"}</dd></div>
+        <div><dt className="stat-label">Probability</dt><dd className="mt-1 font-semibold tabular-nums text-ink">{deal.probability != null ? `${deal.probability}%` : "Not set"}</dd></div>
+        <div><dt className="stat-label">Weighted</dt><dd className="mt-1 font-semibold tabular-nums text-ink">{weighted != null ? formatMoney(weighted, deal.currency) : "Not set"}</dd></div>
+      </dl>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink">
+        <span className="inline-flex items-center gap-2"><Avatar name={deal.owner} />{deal.owner || "Unassigned"}</span>
+        {deal.contact_name ? <span className="inline-flex items-center gap-2"><Avatar name={deal.contact_name} />{deal.contact_name}</span> : null}
+        <StatusBadge status={deal.status || "open"} />
+      </div>
+      {deal.description ? <p className="whitespace-pre-line text-sm text-ink-muted">{deal.description}</p> : null}
+    </div>
   );
 }
 
@@ -137,6 +136,17 @@ export default function DealsPage() {
   const [msg, setMsg] = useState("");
   const [movingId, setMovingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ deal: Deal; stageId: string } | null>(null);
+  const closeDeal = useCallback(() => setOpenId(null), []);
+
+  // The dashboard links straight to one deal.
+  useEffect(() => { setOpenId(new URLSearchParams(window.location.search).get("deal")); }, []);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
 
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -230,17 +240,19 @@ export default function DealsPage() {
 
   /** Persist first, then replace the card with the API's authoritative row. */
   const moveDeal = useCallback(
-    async (deal: Deal, stageId: string) => {
+    async (deal: Deal, stageId: string, undoing = false) => {
       if (!tenantId || stageId === UNSTAGED || stageId === deal.stage_id) return;
       const stageName = stages.find((s) => s.id === stageId)?.name || "stage";
       setMovingId(deal.id);
       setMutationError(null);
       setMsg("");
+      setUndo(null);
 
       try {
         const authoritative = await crmEntities.changeDealStage(tenantId, deal.id, stageId);
         setDeals((prev) => prev.map((d) => (d.id === deal.id ? authoritative : d)));
-        setMsg(`Moved "${deal.title}" → ${stageName}`);
+        setMsg(`Moved "${deal.title}" to ${stageName}`);
+        if (!undoing && deal.stage_id && stages.some((s) => s.id === deal.stage_id)) setUndo({ deal: authoritative, stageId: deal.stage_id });
       } catch (e: unknown) {
         setMutationError(e);
         setMsg("");
@@ -326,6 +338,9 @@ export default function DealsPage() {
     );
   }
 
+  const openDeal = deals.find((d) => d.id === openId);
+  const openStage = stages.findIndex((s) => s.id === openDeal?.stage_id);
+  const nextStage = stages[openStage]?.is_won || stages[openStage]?.is_lost ? undefined : stages.slice(openStage + 1).find((s) => !s.is_lost);
   const openPipelineValue = visibleDeals.reduce((acc, d) => acc + ((d.status || "open") === "open" ? d.value || 0 : 0), 0);
 
   return (
@@ -492,11 +507,10 @@ export default function DealsPage() {
                       <DealCard
                         key={d.id}
                         deal={d}
-                        stages={stages}
                         companyName={companyLabel(d)}
                         busy={movingId === d.id}
                         onDragStart={onDragStart}
-                        onMove={moveDeal}
+                        onOpen={(deal) => setOpenId(deal.id)}
                         flash={changedDealIds.has(String(d.id))}
                       />
                     ))}
@@ -512,6 +526,28 @@ export default function DealsPage() {
           </div>
         </div>
       )}
+
+      <Drawer
+        open={Boolean(openDeal)}
+        title={openDeal?.title || ""}
+        onClose={closeDeal}
+        footer={openDeal && nextStage ? (
+          <div className="flex justify-end">
+            <button type="button" className="btn-primary" disabled={movingId === openDeal.id} onClick={() => void moveDeal(openDeal, nextStage.id)}>
+              {movingId === openDeal.id ? "Saving…" : `Move to ${nextStage.name}`}<Icon name="arrow" size={14} />
+            </button>
+          </div>
+        ) : undefined}
+      >
+        {openDeal ? <DealDetail deal={openDeal} stages={stages} companyName={companyLabel(openDeal)} busy={movingId === openDeal.id} onMove={moveDeal} /> : null}
+      </Drawer>
+
+      {undo ? (
+        <div className="undo-toast" role="status">
+          <span className="min-w-0 truncate">{msg}</span>
+          <button type="button" className="btn-primary btn-sm" onClick={() => void moveDeal(undo.deal, undo.stageId, true)}>Undo</button>
+        </div>
+      ) : null}
 
       {formOpen && (
         <div

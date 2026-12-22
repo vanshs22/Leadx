@@ -69,7 +69,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
       <SupportChat />
       <div className="flex min-h-screen bg-surface text-ink">
         <Sidebar />
-        <main id="main-content" className="min-w-0 flex-1 pt-12 md:pt-0">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 pt-12 md:pt-0">
           <div className="topbar sticky top-0 z-30 hidden h-14 items-center justify-between gap-4 px-6 md:flex lg:px-8">
             <QuietBreadcrumbs items={[{ label: "Workspace", href: "/dashboard" }, ...crumbs(path)]} />
             <div className="flex items-center gap-2">

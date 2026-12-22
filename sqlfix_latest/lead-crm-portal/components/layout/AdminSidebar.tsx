@@ -61,7 +61,7 @@ export function AdminSidebar() {
         <div className="min-w-0"><div className="brand-wordmark leading-tight">LeadX</div><div className="text-[11px] text-ink-faint">Control plane</div></div>
         <span className="ml-auto rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">Operator</span>
       </div>
-      <nav id="admin-navigation-list" aria-label="Control plane sections" className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+      <nav id="admin-navigation-list" aria-label="Control plane sections" className="nav-slide min-h-0 flex-1 overflow-y-auto px-3 py-4">
         {GROUPS.map((group) => (
           <div key={group.title} className="mb-5 last:mb-0">
             <div className="nav-section">{group.title}</div>

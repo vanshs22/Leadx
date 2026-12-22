@@ -16,7 +16,7 @@ import { BulkActionBar } from "@/components/BulkActionBar";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
 import { EvidenceNote, FreshnessNote } from "@/components/ui/SurfaceMeta";
 import { BuyingCommittee } from "@/components/companies/BuyingCommittee";
-import { PageHeader, FilterBar, Pagination, Panel, Badge, Drawer, type Tone } from "@/components/ui/Primitives";
+import { Avatar, PageHeader, FilterBar, Pagination, Panel, Badge, Drawer, type Tone } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
 const PAGE_SIZE = 25;
@@ -331,7 +331,7 @@ export default function CompaniesPage() {
                             onChange={() => toggleOne(c.id)}
                           />
                         </td>
-                        <td className="max-w-[260px] !py-2.5"><span className="block truncate font-semibold text-ink" title={c.name}>{c.name}</span></td>
+                        <td className="max-w-[260px] !py-2.5"><span className="flex items-center gap-2.5"><Avatar name={c.name} /><span className="truncate font-semibold text-ink" title={c.name}>{c.name}</span></span></td>
                         <td className="max-w-[200px] !py-2.5 text-ink-muted">
                           {c.domain ? (
                             <a

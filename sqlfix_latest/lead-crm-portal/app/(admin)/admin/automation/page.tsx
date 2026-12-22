@@ -322,7 +322,7 @@ export default function AdminAutomationPage() {
                       className={
                         s.active
                           ? "pill ml-2 bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300"
-                          : "pill ml-2 bg-surface-3 text-ink-faint"
+                          : "pill ml-2 bg-surface-3 text-ink-muted"
                       }
                     >
                       {s.active ? "Active" : "Paused"}

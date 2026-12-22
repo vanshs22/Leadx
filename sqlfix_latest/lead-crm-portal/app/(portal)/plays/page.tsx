@@ -47,7 +47,7 @@ export default function PlaysPage() {
   async function remove(p: any) { if (!tid || !window.confirm(`Delete the play "${p.name}"?`)) return; try { await crm.deleteAutomation(tid, p.id); await load(); } catch (err) { setNote({ tone: "danger", text: err instanceof Error ? err.message : "Could not delete the play." }); } }
 
   return (
-    <div className="space-y-4">
+    <div className="page">
       <PageHeader eyebrow="Engage" title="Plays" description="Run an action when a lead's website changes. Start a check from the lead." />
       {note && <Notice tone={note.tone} onDismiss={() => setNote(null)}>{note.text}</Notice>}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">

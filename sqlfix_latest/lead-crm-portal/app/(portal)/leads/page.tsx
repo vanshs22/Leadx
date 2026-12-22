@@ -16,7 +16,7 @@ import { useChangedIds, useLiveLoader } from "@/lib/live";
 import { VariableVirtualList } from "@/lib/VariableVirtualList";
 import { ErrorState, EmptyState, LoadingRows } from "@/components/ui/States";
 import { EvidenceNote, FreshnessNote } from "@/components/ui/SurfaceMeta";
-import { PageHeader, FilterBar, Panel, Tabs, Drawer, Notice, KeyValue } from "@/components/ui/Primitives";
+import { Avatar, PageHeader, FilterBar, Panel, Tabs, Drawer, Notice, KeyValue } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
 /** Rows come from two shapes (view vs search-run); both carry one of these. */
@@ -126,10 +126,10 @@ function LeadTile({lead, selected, toggle, onPreview}: {lead:any; selected:Set<s
         </div>
         <span className="font-mono text-lg font-semibold tabular-nums text-ink" title="Score">{typeof score === "number" ? score : "—"}</span>
       </div>
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-3"><Avatar name={name} className="!h-9 !w-9" /><div className="min-w-0">
         <Link href={`/leads/${id}`} className="block truncate text-base font-semibold text-ink" title={name}>{name}</Link>
         <div className="truncate text-xs text-ink-faint">{[lead.city, leadUpdated(lead)].filter(Boolean).join(" · ") || "Location unavailable"}</div>
-      </div>
+      </div></div>
       {typeof score === "number" ? <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" role="progressbar" aria-label="Lead score" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}><div className="h-full rounded-full bg-signal-500" style={{ width: `${Math.min(100, score)}%` }} /></div> : null}
       {why ? <p className="line-clamp-2 text-xs text-ink-muted">{why}</p> : null}
       <div className="rounded-lg bg-surface-3 px-3 py-2 text-xs text-ink-muted">

@@ -7,7 +7,7 @@ import { admin, adminExtras } from "@/lib/admin";
 import { chartColors } from "@/lib/chartColors";
 import { ErrorState } from "@/components/ui/States";
 import { Icon } from "@/components/ui/Icon";
-import { PageHeader } from "@/components/ui/Primitives";
+import { CountUp, PageHeader } from "@/components/ui/Primitives";
 import dynamic from "next/dynamic";
 const Sparkline = dynamic(() => import("@/components/charts/Sparkline").then((m) => m.Sparkline), { ssr: false, loading: () => <div className="skeleton h-12 w-full rounded-lg" /> });
 
@@ -107,7 +107,7 @@ export default function AdminOverviewPage() {
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="label">{k.label}</div>
-                <div className="kpi-value mt-2">{loading ? "…" : k.value}</div>
+                <div className="kpi-value mt-2">{loading ? "…" : <CountUp value={k.value} />}</div>
               </div>
             </div>
             <div className="mt-1 text-xs text-ink-faint">{k.hint}</div>
@@ -119,7 +119,7 @@ export default function AdminOverviewPage() {
         <div className="card-pad">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-ink">Pipeline runs — last {ops?.days ?? 14} days</h2>
-            <Link href="/admin/runs" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-700 dark:text-brand-300">
+            <Link href="/admin/runs" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-300">
               Run history
             </Link>
           </div>
@@ -198,7 +198,7 @@ export default function AdminOverviewPage() {
       <div className="card-pad">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Clients</h2>
-          <Link href="/admin/tenants" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-700 dark:text-brand-300">Manage all</Link>
+          <Link href="/admin/tenants" className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-300">Manage all</Link>
         </div>
         <ul className="mt-3 divide-y divide-line">
           {tenants.slice(0, 12).map((t) => (
