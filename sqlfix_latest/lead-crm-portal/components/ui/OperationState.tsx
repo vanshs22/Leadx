@@ -278,11 +278,11 @@ export function TaskTraceView({ trace, loading = false, error }: TaskTraceViewPr
 
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="rounded-lg border border-line bg-surface-3/40 p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Included agents/tasks</h3>
+            <h3 className="text-xs font-semibold  text-ink-muted">Included agents/tasks</h3>
             <ul className="mt-3 space-y-1.5 text-xs text-ink">{included.length ? included.map((item, index) => <li key={`${String(item)}-${index}`} className="font-mono">{String(item)}</li>) : <li className="text-ink-faint">No selected subset reported.</li>}</ul>
           </div>
           <div className="rounded-lg border border-line bg-surface-3/40 p-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Excluded by policy</h3>
+            <h3 className="text-xs font-semibold  text-ink-muted">Excluded by policy</h3>
             <ul className="mt-3 space-y-1.5 text-xs text-ink">{excluded.length ? excluded.map((item, index) => <li key={`${String(item)}-${index}`} className="font-mono">{String(item)}</li>) : <li className="text-ink-faint">No exclusions reported.</li>}</ul>
           </div>
         </div>

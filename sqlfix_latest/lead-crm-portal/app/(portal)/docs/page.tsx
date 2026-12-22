@@ -402,7 +402,7 @@ export default function DocsPage() {
         <section className="min-w-0 space-y-3" aria-label="Document">
           <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-surface-2 px-2 py-1.5 shadow-card" role="toolbar" aria-label="Formatting">
             <ToolBtn title="Bold" onClick={() => runCmd("bold")}>
-              <span className="font-bold">B</span>
+              <span className="font-semibold">B</span>
             </ToolBtn>
             <ToolBtn title="Italic" onClick={() => runCmd("italic")}>
               <span className="italic">I</span>

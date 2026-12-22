@@ -272,7 +272,7 @@ export default function AdminClientLeadsPage() {
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               {(["name","phone","email","website","address","city","state","category","owner_name","linkedin_url","instagram_handle","pitch_line"] as const).map((k) => (
                 <label key={k} className={`block text-xs ${k === "pitch_line" || k === "address" ? "sm:col-span-2" : ""}`}>
-                  <span className="text-ink-faint uppercase">{k.replace(/_/g, " ")}{k === "name" ? " *" : ""}</span>
+                  <span className="text-ink-faint ">{k.replace(/_/g, " ")}{k === "name" ? " *" : ""}</span>
                   <input
                     className="mt-1 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-ink"
                     value={(addForm as any)[k] || ""}
@@ -281,7 +281,7 @@ export default function AdminClientLeadsPage() {
                 </label>
               ))}
               <label className="block text-xs">
-                <span className="text-ink-faint uppercase">tier</span>
+                <span className="text-ink-faint ">tier</span>
                 <select
                   className="mt-1 w-full rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm text-ink"
                   value={addForm.tier}
@@ -307,7 +307,7 @@ export default function AdminClientLeadsPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[980px] text-left text-sm">
             <thead>
-              <tr className="border-b border-line bg-surface-2/90 text-[11px] uppercase tracking-wide text-ink-faint">
+              <tr className="border-b border-line bg-surface-2/90 text-[11px]  text-ink-faint">
                 <th className="px-4 py-3 font-medium">Business</th>
                 <th className="px-4 py-3 font-medium">Phone</th>
                 <th className="px-4 py-3 font-medium">Location</th>

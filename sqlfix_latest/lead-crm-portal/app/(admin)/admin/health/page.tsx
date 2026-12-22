@@ -72,7 +72,7 @@ export default function AdminTenantHealthPage() {
 
       <div className="overflow-x-auto rounded-xl border border-line">
         <table className="w-full text-left text-sm">
-          <thead className="bg-surface-2 text-xs uppercase tracking-wide text-ink-faint">
+          <thead className="bg-surface-2 text-xs  text-ink-faint">
             <tr>
               <th className="px-4 py-3">Client</th>
               <th className="px-4 py-3">Plan</th>

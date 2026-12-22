@@ -299,7 +299,7 @@ function PipelineForm() {
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[480px] text-left text-sm">
-                    <thead><tr className="border-b border-line text-xs uppercase tracking-wide text-ink-faint"><th className="py-2 pr-3 font-medium">Stage</th><th className="py-2 pr-3 font-medium">Count</th><th className="py-2 font-medium">Notes</th></tr></thead>
+                    <thead><tr className="border-b border-line text-xs  text-ink-faint"><th className="py-2 pr-3 font-medium">Stage</th><th className="py-2 pr-3 font-medium">Count</th><th className="py-2 font-medium">Notes</th></tr></thead>
                     <tbody className="text-ink">
                       {[["Discovered", "discovered", "Businesses found", operation?.discovered], ["Enriched", "enriched", "Website / contact data", operation?.enriched], ["Verified", "verified", "Contact and business checks", operation?.verified], ["Scored", "scored", "Lead quality score", operation?.scored], ["Gated (quality)", "gated_ok", "Passed quality gate", operation?.gated], ["Assigned", "assigned", "Assigned to this client", operation?.assigned], ["Delivered", "delivered", "Sent to channel / CRM", operation?.delivered]].map(([label, key, note, value], index, rows) => (
                         <tr key={key} className={index === rows.length - 1 ? "" : "border-b border-line/60"}><td className="py-2.5 pr-3">{label}</td><td className="py-2.5 pr-3 font-semibold tabular-nums">{value ?? "—"}</td><td className="py-2.5 text-xs text-ink-faint">{note}</td></tr>

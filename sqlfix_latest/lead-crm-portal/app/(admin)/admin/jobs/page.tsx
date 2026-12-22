@@ -212,7 +212,7 @@ function JobsMonitor() {
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {(["queued", "running", "done", "failed"] as const).map((k) => (
           <div key={k} className="card-pad">
-            <div className="text-xs uppercase tracking-wide text-ink-faint">{k}</div>
+            <div className="text-xs  text-ink-faint">{k}</div>
             <div className="mt-1 text-2xl font-semibold text-ink">{stats[k] ?? 0}</div>
           </div>
         ))}

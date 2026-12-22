@@ -257,7 +257,7 @@ export default function DashboardPage() {
                 aria-valuemax={100}
                 aria-valuenow={quotaPct}
               >
-                <div className={`h-full rounded-full transition-all ${quotaPct >= 90 ? "bg-amber-500" : "bg-brand-600 dark:bg-brand-300"}`} style={{ width: `${quotaPct}%` }} />
+                <div className={`h-full rounded-full ${quotaPct >= 90 ? "bg-amber-500" : "bg-brand-600 dark:bg-brand-300"}`} style={{ width: `${quotaPct}%` }} />
               </div>
             </div>
           )}

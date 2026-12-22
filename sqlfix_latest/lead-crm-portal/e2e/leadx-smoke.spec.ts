@@ -7,7 +7,7 @@ test("LeadX critical browser flow", async ({ page }) => {
   await page.goto(`${base}/signup`);
   await expect(page.getByRole("heading", { name: /create your account/i })).toBeVisible();
   await page.goto(`${base}/login`);
-  await expect(page.getByRole("heading", { name: /welcome back/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /sign in/i })).toBeVisible();
   await page.goto(`${base}/admin/login`);
   await expect(page.getByRole("heading", { name: /admin access/i })).toBeVisible();
 });

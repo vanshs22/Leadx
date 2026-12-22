@@ -168,7 +168,7 @@ export default function AdminLeadDetailPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             {EDIT_FIELDS.map((key) => (
               <label key={key} className="block text-xs">
-                <span className="text-ink-faint uppercase tracking-wide">{key.replace(/_/g, " ")}</span>
+                <span className="text-ink-faint ">{key.replace(/_/g, " ")}</span>
                 {key === "tier" ? (
                   <select
                     className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink"
@@ -211,7 +211,7 @@ export default function AdminLeadDetailPage() {
             <tbody>
               {fields.map(([label, value]) => (
                 <tr key={label} className="border-b border-line/60 last:border-0">
-                  <td className="w-40 px-4 py-2.5 text-xs font-medium uppercase tracking-wide text-ink-faint">
+                  <td className="w-40 px-4 py-2.5 text-xs font-medium  text-ink-faint">
                     {label}
                   </td>
                   <td className="px-4 py-2.5 text-ink break-words">

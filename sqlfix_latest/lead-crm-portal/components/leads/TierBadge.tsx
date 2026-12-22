@@ -45,7 +45,7 @@ export function ScoreBar({ score }: { score?: number | null }) {
         <span className="font-semibold tabular-nums text-ink">{s}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-3" role="presentation">
-        <div className={`h-full rounded-full ${tone} transition-all`} style={{ width: `${s}%` }} />
+        <div className={`h-full rounded-full ${tone}`} style={{ width: `${s}%` }} />
       </div>
     </div>
   );

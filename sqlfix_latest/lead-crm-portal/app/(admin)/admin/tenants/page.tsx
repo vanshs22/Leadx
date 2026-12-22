@@ -220,7 +220,7 @@ export default function AdminTenantsPage() {
             Allow Tier B leads
           </label>
 
-          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold uppercase tracking-wide text-ink-faint">
+          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold  text-ink-faint">
             Client login (admin-provisioned — client just signs in, no signup)
           </div>
           <input
@@ -255,7 +255,7 @@ export default function AdminTenantsPage() {
             </button>
           </div>
 
-          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold uppercase tracking-wide text-ink-faint">
+          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold  text-ink-faint">
             First ICP (optional)
           </div>
           <input
@@ -283,7 +283,7 @@ export default function AdminTenantsPage() {
             onChange={(e) => setForm({ ...form, offer_category: e.target.value })}
           />
 
-          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold uppercase tracking-wide text-ink-faint">
+          <div className="sm:col-span-2 border-t border-line pt-3 text-xs font-semibold  text-ink-faint">
             Branding (optional)
           </div>
           <input
@@ -311,7 +311,7 @@ export default function AdminTenantsPage() {
 
       <div className="overflow-hidden rounded-xl border border-line">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-surface-2 text-xs uppercase text-ink-faint">
+          <thead className="border-b border-line bg-surface-2 text-xs  text-ink-faint">
             <tr>
               <th className="px-4 py-3">Name</th>
               <th className="px-4 py-3">Plan</th>

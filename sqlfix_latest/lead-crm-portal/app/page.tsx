@@ -65,8 +65,6 @@ export default function Landing() {
 
       {/* Hero */}
       <section className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-20 pt-12 sm:px-8 md:pb-24 md:pt-16 lg:grid-cols-[minmax(0,.95fr)_minmax(0,1.05fr)] lg:gap-14 lg:px-10 lg:pt-20">
-        <div className="landing-orbit landing-orbit-one" aria-hidden="true" />
-        <div className="landing-orbit landing-orbit-two" aria-hidden="true" />
         <div className="relative z-10 max-w-2xl">
           <div className="landing-eyebrow"><span className="landing-live-dot" aria-hidden="true" /> Agency growth infrastructure</div>
           <h1 className="mt-6 font-display text-[2.625rem] font-semibold leading-[1.04] tracking-[-0.035em] text-white sm:text-[3.5rem] lg:text-[4.25rem]">

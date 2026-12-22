@@ -132,7 +132,7 @@ export default function AutonomousGrowthPage() {
             <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">Choose an ICP once. LeadX continuously finds qualified prospects, writes evidence-grounded personalized emails, sends within your daily budget, follows up, and stops when the prospect replies or opts out.</p>
           </div>
           <div className="rounded-2xl border border-signal-200 bg-signal-50/70 px-4 py-3 text-xs text-signal-800 dark:border-signal-500/20 dark:bg-signal-500/10 dark:text-signal-200">
-            <div className="font-bold">Admin-only</div><div className="mt-1 opacity-80">Client portal workflow is unchanged.</div>
+            <div className="font-semibold">Admin-only</div><div className="mt-1 opacity-80">Client portal workflow is unchanged.</div>
           </div>
         </div>
       </header>
@@ -181,7 +181,7 @@ export default function AutonomousGrowthPage() {
           <div className="mt-1 flex items-center justify-between"><h2 className="text-lg font-semibold">Drag to reorder sequence</h2><span className="text-xs text-ink-faint">AI personalizes each step · max 3 follow-ups, 3+ days apart</span></div>
           <div className="mt-4 space-y-2">
             {steps.map((s: SequenceStepInput,i: number)=><div key={i} draggable onDragStart={()=>setDragIndex(i)} onDragOver={e=>e.preventDefault()} onDrop={()=>{if(dragIndex!==null)moveStep(dragIndex,i);setDragIndex(null)}} className={`rounded-2xl border bg-surface-2 p-4 transition ${dragIndex===i?"border-brand-400 shadow-lift":"border-line"}`}>
-              <div className="flex items-start gap-3"><div className="mt-0.5 cursor-grab rounded-xl bg-surface-3 px-2.5 py-2 text-xs font-bold text-ink-muted">↕ {i+1}</div><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><input className="input h-9" value={s.subject} onChange={e=>{const x=[...steps];x[i]={...x[i],subject:e.target.value};setSteps(x)}}/><span className="ml-2 whitespace-nowrap text-[10px] font-bold uppercase tracking-wide text-ink-faint">{i===0?"Immediately":`+${s.delay_days}d`}</span></div><textarea className="input mt-2 min-h-20" value={s.body_html} onChange={e=>{const x=[...steps];x[i]={...x[i],body_html:e.target.value};setSteps(x)}}/></div></div>
+              <div className="flex items-start gap-3"><div className="mt-0.5 cursor-grab rounded-xl bg-surface-3 px-2.5 py-2 text-xs font-semibold text-ink-muted">↕ {i+1}</div><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><input className="input h-9" value={s.subject} onChange={e=>{const x=[...steps];x[i]={...x[i],subject:e.target.value};setSteps(x)}}/><span className="ml-2 whitespace-nowrap text-[10px] font-semibold  text-ink-faint">{i===0?"Immediately":`+${s.delay_days}d`}</span></div><textarea className="input mt-2 min-h-20" value={s.body_html} onChange={e=>{const x=[...steps];x[i]={...x[i],body_html:e.target.value};setSteps(x)}}/></div></div>
             </div>)}
           </div>
           <div className="mt-4 grid grid-cols-2 gap-2"><button className="btn-secondary" disabled={steps.length>=4} title="Max 3 follow-ups" onClick={()=>setSteps([...steps,{step_number:steps.length+1,delay_days:5,subject:"One last note about {{company}}",body_html:"<p>Hi {{first_name}},</p><p>Worth keeping this on your radar?</p>"}])}>+ Add step</button><button className="btn-primary" disabled={busy || !data?.operator_tenant_id} onClick={create}>{busy?"Creating…":"Create campaign"}</button></div>

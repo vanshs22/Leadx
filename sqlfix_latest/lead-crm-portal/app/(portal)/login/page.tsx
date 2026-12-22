@@ -40,7 +40,7 @@ export default function ClientLoginPage() {
         >
           <div>
             <span className="auth-logo">LX</span>
-            <h1 className="auth-title">Welcome back</h1>
+            <h1 className="auth-title">Sign in</h1>
             <p className="auth-copy">
               {isLocalAuthProfile() ? "Local validation mode: use local@example.test with the synthetic password." : "Sign in with the email and password your agency admin gave you."}
             </p>
@@ -84,7 +84,8 @@ export default function ClientLoginPage() {
               Admin login
             </a>
           </p>
-        </form><p className="mt-4 text-center text-xs text-ink-faint"><a className="underline" href="/privacy">Privacy</a> · <a className="underline" href="/terms">Terms</a> · <a className="underline" href="/contact">Contact</a></p>
+          <p className="text-center text-xs text-ink-faint"><a className="underline" href="/privacy">Privacy</a> · <a className="underline" href="/terms">Terms</a> · <a className="underline" href="/contact">Contact</a></p>
+        </form>
       </div>
     </div>
   );

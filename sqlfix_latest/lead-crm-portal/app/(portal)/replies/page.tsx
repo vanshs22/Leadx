@@ -80,7 +80,7 @@ export default function RepliesPage() {
           const sender = reply.from_email || "Sender unavailable";
           return <li key={reply.id}>
             <article className="flex gap-3 px-4 py-3.5 transition-colors hover:bg-surface-3/50 sm:px-5">
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface-3 text-xs font-semibold uppercase text-ink-muted" aria-hidden="true">{reply.from_email ? reply.from_email.slice(0, 1) : "?"}</span>
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface-3 text-xs font-semibold  text-ink-muted" aria-hidden="true">{reply.from_email ? reply.from_email.slice(0, 1) : "?"}</span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="truncate text-[0.8125rem] font-semibold text-ink">{sender}</span>

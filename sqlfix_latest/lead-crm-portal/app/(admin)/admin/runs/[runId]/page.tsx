@@ -220,7 +220,7 @@ export default function RunBoardPage() {
     }
   }
 
-  if (loading) return <div className="page"><PageHeader eyebrow="Admin operations" title="Run board" /><div className="card-pad animate-pulse">Loading board…</div></div>;
+  if (loading) return <div className="page"><PageHeader eyebrow="Admin operations" title="Run board" /><div className="card-pad">Loading board…</div></div>;
 
   return (
     <div className="page">

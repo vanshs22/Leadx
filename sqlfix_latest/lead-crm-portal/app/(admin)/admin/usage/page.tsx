@@ -91,7 +91,7 @@ export default function AdminUsagePage() {
 
       <div className="card overflow-hidden">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-surface-3/60 text-xs uppercase tracking-wide text-ink-faint">
+          <thead className="border-b border-line bg-surface-3/60 text-xs  text-ink-faint">
             <tr>
               <th className="px-4 py-3 font-medium">Tenant</th>
               <th className="px-4 py-3 font-medium">Plan</th>
