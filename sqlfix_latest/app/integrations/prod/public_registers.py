@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import world_registers
 from app.integrations.prod.city_records import NAICS, _pick, _quote, _title, person
 
 logger = logging.getLogger("lead_engine.public_registers")
@@ -120,7 +121,7 @@ def _sources(country: str, region: Optional[str]) -> list:
     if country == "NO":
         return [_norway] if not region else []
     if country != "US":
-        return []
+        return world_registers.sources(country, region)
     by_state = {"WA": [_washington_contractors, _seattle], "PA": [_pennsylvania_childcare], "NY": [_new_york_childcare]}
     return by_state.get(region.upper(), []) if region else [f for fs in by_state.values() for f in fs]
 
@@ -136,4 +137,14 @@ async def register_places(industry: str, country: str, region: Optional[str] = N
     for f, got in zip(sources, results):
         if isinstance(got, BaseException):
             logger.warning("register %s failed: %s", f.__name__.lstrip("_"), type(got).__name__)
-    return [row for got in results if isinstance(got, list) for row in got if row["name"] and not re.match(r"^\W*$", row["name"])][:limit]
+    return _unique([row for got in results if isinstance(got, list) for row in got if row["name"] and not re.match(r"^\W*$", row["name"])])[:limit]
+
+
+def _unique(rows: list[dict]) -> list[dict]:
+    """One row per business: same name, street and phone. Without a house number or phone there is too little to tell two apart."""
+    seen: dict[Any, dict] = {}
+    for row in rows:
+        name, street, phone = (re.sub(r"\W", "", str(row.get(k) or "").lower()) for k in ("name", "street", "phone"))
+        key = (name, street, phone) if phone or re.search(r"\d", street) else (row["source"], row["id"])
+        seen.setdefault(key, row)
+    return list(seen.values())
