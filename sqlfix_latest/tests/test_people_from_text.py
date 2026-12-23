@@ -33,11 +33,11 @@ def test_every_text_hit_is_marked_as_text_sourced():
     assert all(p["source"] == "text" for p in people_from_text("Founded by Dr. Sarah Lee."))
 
 
-def test_pick_owner_prefers_title_then_json_ld_then_text():
+def test_pick_owner_needs_an_owner_title():
     people = [{"name": "Text Person", "title": None, "source": "text"}, {"name": "Ld Person", "title": None, "source": "jsonld"},
               {"name": "Titled Owner", "title": "Owner", "source": "text"}]
     assert _pick_owner(people) == "Titled Owner"
-    assert _pick_owner(people[:2]) == "Ld Person"
+    assert _pick_owner(people[:2]) is None  # a page author without a title was being delivered as the owner
     assert _pick_owner([]) is None
 
 

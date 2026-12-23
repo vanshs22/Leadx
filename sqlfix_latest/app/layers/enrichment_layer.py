@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
 
-from app.integrations.prod.enricher import enrich_batch
+from app.integrations.prod.enricher import _email_belongs, enrich_batch
 from app.integrations.prod.enrichment_mesh import (
     _provider_endpoint,
     configured_enrichment_providers,
@@ -17,6 +17,7 @@ from app.integrations.prod.enrichment_mesh import (
 )
 from app.integrations.prod.paid_policy import paid_enrich_fields, paid_stage_allowed
 from app.integrations.prod.provider_execution import ProviderCancelled, ProviderExecutionContext
+from app.integrations.prod.utils import extract_domain
 from app.integrations.prod.waterfall import enrichment_value_reason, validate_enrichment_value
 
 logger = logging.getLogger("lead_engine.enrichment_layer")
@@ -365,7 +366,8 @@ async def enrich(leads: list[dict], *, max_concurrent: int = 5,
                 delta = {k: v for k, v in candidate.items() if k not in row or row.get(k) != v}
                 deep_audit = {"deep_crawl": {"status": "ok"}}
                 site_email = candidate.get("email")
-                if candidate.get("enrichment_ok") and _valid_field_value("email", site_email) and site_email != row.get("email") and not _was_enriched(lead):
+                belongs = "@" in str(site_email or "") and _email_belongs(str(site_email), str(candidate.get("website_domain") or extract_domain(row.get("website") or "") or ""), str(row.get("name") or ""))
+                if candidate.get("enrichment_ok") and belongs and _valid_field_value("email", site_email) and site_email != row.get("email") and not _was_enriched(lead):
                     # The company's own website beats the address its map listing gave; the listing's stays in email_contacts.
                     row["email"], row["email_valid"] = site_email, candidate.get("email_valid")
                 _merge_validated_patch(row, delta, deep_audit)

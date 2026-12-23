@@ -60,14 +60,17 @@ CONTACT_PATHS = (
     "/appointments", "/get-started", "/schedule", "/request-an-appointment",
 )
 SECONDARY_MAX = 6  # homepage links considered per site before the sitemap merge; the old crawl fetched ~30 (mostly 404s)
-CRAWL_RANK = tuple(re.compile(p, re.I) for p in ("contact", "about", "team|staff|owner|founder|manager", "service", "location|book|appointment", "career"))
+CRAWL_RANK = tuple(re.compile(p, re.I) for p in ("contact|impressum|imprint", "about|our-story", "team|staff|owner|founder|manager|people|attorney|lawyer|doctor|dentist|provider|leadership", "service", "location|book|appointment", "career"))
 _OUR_UA = "leadx"  # robots.txt group we honor before falling back to "*"
 
 
 def _crawl_max_pages() -> int:
     return max(1, int(os.getenv("LEADX_CRAWL_MAX_PAGES", "12")))
 CONTACT_FIRST = re.compile(r"(contact|about|team|staff)", re.I)
-SECONDARY_HINTS = re.compile(r"(contact|about|team|staff|owner|founder|manager|service|location|book|appointment|career)", re.I)
+PROFILE_MAX = 12  # staff profile pages followed per site
+_MAX_PAGE_CHARS = 1_500_000  # protects memory and time from a runaway page; real pages are far smaller
+_ANCHOR = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[^>]*>(.*?)</a>", re.I | re.S)
+SECONDARY_HINTS = re.compile(r"(contact|about|team|staff|owner|founder|manager|service|location|book|appointment|career|impressum|imprint|our-story|people|attorney|lawyer|doctor|dentist|provider|leadership)", re.I)
 
 
 def _detect_booking(html: str) -> tuple[bool, Optional[str]]:
@@ -422,17 +425,22 @@ def _extract_structured_contacts(content: str) -> tuple[list[str], list[str]]:
     return emails[:20], phones[:5]
 
 
-def _pick_owner(people: list[dict]) -> Optional[str]:
-    """The most credible decision maker: an explicit owner/founder title first, then any other leadership title, then a named
-    clinician or a person the page names without a title (text pattern), so a page that only says "Sarah Lee, DDS" still yields a name."""
+def _pick_owner(people: list[dict], company: str = "") -> Optional[str]:
+    """The most credible owner: an explicit owner/founder title first, then a partner, director or doctor. A person without such a
+    title stays in ``people``: a blog author or office manager is not the owner, and a wrong name in an email is worse than none.
+    ``company`` (name or domain): someone whose surname the business carries, "Craig Ewing" at Ewing Law, owns it."""
+    label = re.sub(r"[^a-z]", "", company.lower())
     def rank(p: dict) -> int:
-        title = str(p.get("title") or "")
-        if re.search(r"owner|founder|ceo|president|principal", title, re.I):
+        surname = re.sub(r"[^a-z]", "", str(p["name"]).split()[-1].lower())
+        if p.get("title") and len(surname) >= 4 and surname in label:
             return 0
-        if re.search(r"dr\.|dentist|doctor|director|manager|partner", title, re.I):
+        title = re.sub(r"(?i)\b(vice|assistant|associate|deputy|regional|marketing|medical)[\s-]+(to\s+)?(the\s+)?(president|principal|director|partner|owner|ceo|dentist)", "", str(p.get("title") or ""))
+        if re.search(r"\b(owner|(co-?)?founder|founding|ceo|president|principal|proprietor)\b", title, re.I):
+            return 0
+        if re.search(r"\bmanaging (partner|director|member)\b", title, re.I):
             return 1
-        return 2 if p.get("source") == "jsonld" else 3
-    ranked = sorted((p for p in people if p.get("name")), key=rank)
+        return 2 if re.search(r"\bdr\b|dentist|doctor|physician|\bdirector\b|\bpartner\b", title, re.I) else 9
+    ranked = sorted((p for p in people if p.get("name") and rank(p) < 9), key=rank)
     return ranked[0]["name"] if ranked else None
 
 
@@ -453,7 +461,10 @@ def _parse_content(content: str, page_url: str = "") -> dict:
     for k, v in legacy_social.items():  # legacy handle keys only fill platforms the typed pass did not classify
         social.setdefault(k, v)
     biz = found["business"]
-    owner = _pick_owner(found["people"])
+    if page_url:
+        for item in (*found["emails"], *found["phones"], *found["people"]):
+            item["page"] = page_url
+    owner = _pick_owner(found["people"], urlparse(page_url).netloc)
     return {
         "emails": emails,
         "email": emails[0] if emails else None,
@@ -564,6 +575,31 @@ async def _sitemap_plan(base_url: str) -> tuple[list[str], list[str]]:
     return disallow, [u for u in dict.fromkeys(pages) if _same_domain(u, base_url) and SECONDARY_HINTS.search(urlparse(u).path)]
 
 
+def _link_text_ranks(base_url: str, html: str) -> dict[str, int]:
+    """Same-site pages whose link says contact, about or team, whatever their address looks like (/p/77 "Contact us")."""
+    out: dict[str, int] = {}
+    for href, inner in _ANCHOR.findall(html or ""):
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner)).strip()
+        rank = next((i for i, rx in enumerate(CRAWL_RANK[:3]) if rx.search(text)), None) if 0 < len(text) <= 40 else None
+        url = urljoin(base_url, href.strip()).split("#", 1)[0]
+        if rank is not None and url.startswith("http") and _same_domain(url, base_url) and url.rstrip("/") != base_url.rstrip("/"):
+            out[url] = min(rank, out.get(url, rank))
+    return out
+
+
+def _profile_urls(base_url: str, html: str) -> list[str]:
+    """Links to one person's page: the link text is a name and that name is in the address (/bill-brittan/ "Bill Brittan")."""
+    from app.integrations.prod.field_extract import _clean_person
+    out: list[str] = []
+    for href, inner in _ANCHOR.findall(html or ""):
+        text = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", inner))).strip()
+        name = _clean_person(re.sub(r",.*$", "", text)) if 0 < len(text) <= 60 else None
+        url = urljoin(base_url, href.strip()).split("#", 1)[0]
+        if name and url.startswith("http") and _same_domain(url, base_url) and name.split()[-1].lower() in urlparse(url).path.lower():
+            out.append(url)
+    return list(dict.fromkeys(out))
+
+
 def _secondary_urls(base_url: str, html: str, guess: bool = True, limit: int = SECONDARY_MAX) -> list[str]:
     """Contact/about-style pages: links the homepage actually has first, guessed paths only after them."""
     found: list[str] = []
@@ -592,12 +628,16 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
                                  tried: Optional[set] = None, guessed: bool = False, stats: Optional[dict] = None) -> tuple[str, list[str]]:
     """First pass: homepage links merged with sitemap.xml URLs (robots.txt honored), contact/about/team/service/location first, up to
     LEADX_CRAWL_MAX_PAGES (12), same domain, within LEADX_CRAWL_BUDGET_S (25). Falls back to 4 guessed paths if nothing is linked or listed.
-    guessed=True: the other guessed paths. ``stats`` receives sitemap_urls (used from the sitemap) and the planned page count."""
+    Staff profiles linked from those pages are followed too (PROFILE_MAX). guessed=True: the other guessed paths.
+    ``stats`` receives sitemap_urls (used from the sitemap), parsed [(url, facts of that page)], failed [url] and skipped (pages known but not read)."""
+    stats = stats if stats is not None else {}
+    stats.setdefault("parsed", []); stats.setdefault("failed", [])
     tried = tried if tried is not None else set()
     budget = float(os.getenv("LEADX_CRAWL_BUDGET_S", "25"))
     t0 = time.monotonic()
     disallow: list[str] = []
     mapped: list[str] = []
+    named: list[str] = []
     if not guessed:
         try:
             disallow, mapped = await asyncio.wait_for(_sitemap_plan(base_url), timeout=min(12, budget))
@@ -612,15 +652,19 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
             logger.debug("robots fetch failed: %s", type(exc).__name__)
         urls = [u for u in _secondary_urls(base_url, '', guess=True) if u not in tried and allowed(u)][:SECONDARY_MAX]
     else:
+        by_text = _link_text_ranks(base_url, html)
         linked = _secondary_urls(base_url, html, guess=False, limit=10_000)
+        named = [u for u in sorted(by_text, key=by_text.get) if u not in linked and allowed(u)][:4]
         merged = [u for u in dict.fromkeys(linked + [u for u in mapped if u.rstrip('/') != base_url.rstrip('/')]) if allowed(u)]
-        urls = _crawl_order(merged)[:_crawl_max_pages()] or [u for u in _secondary_urls(base_url, '', guess=True)[:4] if allowed(u)]
-        if stats is not None:
-            stats["sitemap_urls"] = [u for u in urls if u in mapped and u not in linked]
+        urls = (named + _crawl_order(merged))[:_crawl_max_pages()] or [u for u in _secondary_urls(base_url, '', guess=True)[:4] if allowed(u)]
+        stats["sitemap_urls"] = [u for u in urls if u in mapped and u not in linked]
+        stats["skipped"] = len(named) + len(merged) - len([u for u in urls if u in merged or u in named])
     tried.update(urls)
     if not urls:
         return '', []
     sem = asyncio.Semaphore(SECONDARY_MAX)
+    asked: set[str] = set()
+    profiles: list[str] = []
     async def one(url: str):
         async with sem:
             page = await fetch_scrapling(url, timeout=12, light=True)
@@ -636,32 +680,38 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
                     content = '\n'.join(x for x in (fc.get('html'), fc.get('markdown')) if x)
                 except Exception:
                     content = ''
-            return url, content
+            content = content[:_MAX_PAGE_CHARS]
+            return url, content, await asyncio.to_thread(_parse_content, content, url) if content else None
     # People and contact pages (and one careers page) first; service and location pages only if a contact is still missing.
-    core = [u for u in urls if _crawl_rank(u) <= 2][:6] + [u for u in urls if CRAWL_RANK[-1].search(urlparse(u).path)][:1]
+    core = [u for u in urls if u in named or _crawl_rank(u) <= 2][:6] + [u for u in urls if CRAWL_RANK[-1].search(urlparse(u).path)][:1]
     core = list(dict.fromkeys(core))
     tasks = []
-    for wave in (core, [u for u in urls if u not in core]):
+    done_rows = lambda: [t.result() for t in tasks if t.done() and not t.cancelled() and not t.exception()]
+    for wave in (core, None, [u for u in urls if u not in core]):
+        if wave is None:  # profiles linked from the pages just read
+            found = [p for url, content, _ in [(base_url, html, None), *done_rows()] for p in _profile_urls(url, content)]
+            wave = [u for u in dict.fromkeys(found) if u not in tried and allowed(u) and u.rstrip("/") != base_url.rstrip("/")][:0 if guessed else PROFILE_MAX]
+            tried.update(wave)
+            profiles = wave
         left = budget - (time.monotonic() - t0)
         if not wave or (tasks and left <= 1):
             continue
-        if wave is not core and tasks:
-            known = _parse_content("\n".join([html or ""] + [t.result()[1][:12000] for t in tasks if t.done() and not t.cancelled() and not t.exception()]), base_url)
-            if known.get("email") and known.get("phone_from_web"):
+        if wave is not core and wave is not profiles and tasks:
+            known = [await asyncio.to_thread(_parse_content, html or "", base_url), *(facts for _, _, facts in done_rows() if facts)]
+            if any(k.get("email") for k in known) and any(k.get("phone_from_web") for k in known):
                 break
+        asked.update(wave)
         batch = [asyncio.ensure_future(one(u)) for u in wave]
         tasks += batch
         _, pending = await asyncio.wait(batch, timeout=max(left, 1))
         for t in pending:  # per-site time budget: keep what finished, drop the stragglers
             t.cancel()
-    rows = [t.result() if t.done() and not t.cancelled() and not t.exception() else Exception("skipped") for t in tasks]
     chunks, used = [], []
-    for row in rows:
-        if isinstance(row, Exception):
-            continue
-        url, content = row
+    for url, content, facts in done_rows():
         if content:
-            chunks.append(content[:12000]); used.append(url)
+            chunks.append(content); used.append(url)
+            stats["parsed"].append((url, facts))
+    stats["failed"] += [u for u in tried if u not in used and u in asked]
     return '\n'.join(chunks), used
 
 
@@ -672,7 +722,8 @@ def _email_belongs(email: str, site_domain: Optional[str], name: str) -> bool:
     """Search snippets are full of other businesses' addresses (directories, parent companies). Keep an address only if it is
     on the lead's own domain, or a free-mail address whose local part carries a word of the business name."""
     local, dom = email.lower().rsplit("@", 1)
-    if local in {"flast", "firstlast", "first.last", "firstname.lastname", "name", "yourname", "youremail", "email", "user", "username", "jdoe", "johndoe", "john.doe", "janedoe", "jane.doe"}:
+    from app.integrations.prod.field_extract import _TEMPLATE_LOCAL, _TEMPLATE_UNLESS_OWN
+    if _TEMPLATE_LOCAL.match(local) or local in _TEMPLATE_UNLESS_OWN:
         return False  # template text from a "how to find emails" snippet
     site = (site_domain or "").lower().removeprefix("www.")
     if site and (dom == site or dom.endswith("." + site) or site.endswith("." + dom)):
@@ -737,10 +788,13 @@ async def _serper_contact_fallback(name: str, city: Optional[str], domain: Optio
 async def _try_contact_pages(base_url: str, already_emails: list, tried: Optional[set] = None) -> dict:
     if already_emails:
         return {}
-    combined, used = await _fetch_secondary_pages(base_url, '', tried=tried, guessed=True)
+    stats: dict = {}
+    combined, used = await _fetch_secondary_pages(base_url, '', tried=tried, guessed=True, stats=stats)
     if not combined:
         return {}
-    parsed = _parse_content(combined, base_url)
+    parsed: dict = {}
+    for _, facts in stats["parsed"]:
+        parsed = _merge_parsed(parsed, facts)
     parsed['secondary_pages'] = used
     return parsed
 
@@ -759,8 +813,41 @@ def _merge_parsed(base: dict, extra: dict) -> dict:
     base["booking_platform"] = base.get("booking_platform") or extra.get("booking_platform")
     base["social_links"] = {**(base.get("social_links") or {}), **(extra.get("social_links") or {})}
     base["services"] = list(dict.fromkeys((base.get("services") or []) + (extra.get("services") or [])))
-    base["owner_name"] = base.get("owner_name") or extra.get("owner_name")
+    key_of = lambda p: re.sub(r"^dr\.?\s+|,.*$", "", str(p.get("name") or "").lower())
+    people = {key_of(p): dict(p) for p in base.get("people") or []}
+    for p in extra.get("people") or []:
+        have = people.setdefault(key_of(p), dict(p))
+        have.update({k: v for k, v in p.items() if v and not have.get(k)})
+    base["people"] = list(people.values())[:60]
+    base["owner_name"] = _pick_owner(base["people"], " ".join({urlparse(str(p.get("page") or "")).netloc for p in base["people"]})) or base.get("owner_name") or extra.get("owner_name")
+    for key in ("social_urls", "business_jsonld"):  # first page wins, later pages fill what it lacks
+        base[key] = {**(extra.get(key) or {}), **(base.get(key) or {})}
+    base["address_parsed"] = base.get("address_parsed") or extra.get("address_parsed")
+    base["link_hubs"] = list(dict.fromkeys((base.get("link_hubs") or []) + (extra.get("link_hubs") or [])))[:5]
+    mine, theirs, joined = base.get("field_evidence") or {}, extra.get("field_evidence") or {}, {}
+    for key in ("emails", "phones", "rejected"):
+        by_value: dict = {}
+        for item in (mine.get(key) or []) + (theirs.get(key) or []):
+            old = by_value.get(item["value"])
+            if not old or item.get("confidence", 0) > old.get("confidence", 0):
+                by_value[item["value"]] = item
+        joined[key] = list(by_value.values())[:40]
+    base["field_evidence"] = joined
     return base
+
+
+def _gap_reasons(parsed: dict, site_ok: bool, category: Optional[str], failed: list[str]) -> dict:
+    """Why each empty contact field is empty, so a blank is never unexplained."""
+    evidence = parsed.get("field_evidence") or {}
+    wrong = {r.get("field") for r in evidence.get("rejected") or [] if r.get("reason") not in ("image_filename", "not_a_profile_url")}
+    values = {"email": parsed.get("email"), "phone": parsed.get("phone_from_web"), "owner_name": parsed.get("owner_name"), "address": parsed.get("address_parsed"),
+              "hours": (parsed.get("business_jsonld") or {}).get("hours")}
+    def why(field: str) -> str:
+        if not site_ok:
+            from app.integrations.prod.fetch_classify import NETWORK_CATEGORIES
+            return "site_refused" if category and category not in NETWORK_CATEGORIES else "site_unreachable"
+        return "rejected_as_wrong" if field in wrong else "page_failed" if failed else "not_on_site"
+    return {f: why(f) for f, v in values.items() if not v}
 
 
 _JS_SHELL = re.compile(r"(enable javascript|<noscript[^>]*>.{0,200}javascript|id=[\"']root[\"']\s*></div>|id=[\"']__next[\"']\s*></div>|window\.__NUXT__|you need to enable)", re.I | re.S)
@@ -862,8 +949,8 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
             ) if site_ok else ("", [])
         )
         if secondary_html:
-            secondary = _parse_content(secondary_html, website)
-            parsed = _merge_parsed(parsed, secondary)
+            for _, facts in crawl.get("parsed") or [(website, _parse_content(secondary_html, website))]:
+                parsed = _merge_parsed(parsed, facts)
             parsed['secondary_pages'] = secondary_urls
     except Exception as e:
         logger.debug('secondary enrichment crawl failed: %s', e)
@@ -872,9 +959,7 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     if site_ok and not parsed.get("emails"):
         extra = await _within_budget(_try_contact_pages(website, parsed.get("emails") or [], tried), need=4.0, default={}) or {}
         if extra.get("emails"):
-            keep_phones = parsed.get("phones") or []
-            parsed.update({k: v for k, v in extra.items() if v})
-            parsed["phones"] = list(dict.fromkeys(keep_phones + (extra.get("phones") or [])))[:10]
+            parsed = _merge_parsed(parsed, extra)
             method_parts.append("contact-pages")
             secondary_urls = secondary_urls + [u for u in (extra.get("secondary_pages") or []) if u not in secondary_urls]
 
@@ -1024,7 +1109,9 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     hiring = hiring_from_html(content + "\n" + (secondary_html or ""))
     if hiring:
         parsed["hiring"] = hiring
-    parsed["crawl"] = {"pages_crawled": pages_crawled, "pages": secondary_urls, "from_sitemap": crawl.get("sitemap_urls", [])}
+    parsed["crawl"] = {"pages_crawled": pages_crawled, "pages": secondary_urls, "from_sitemap": crawl.get("sitemap_urls", []),
+                       "failed": crawl.get("failed", []), "skipped": max(0, crawl.get("skipped", 0))}
+    parsed["gaps"] = _gap_reasons(parsed, site_ok, scrap.get("category"), crawl.get("failed", []))
     for m in {f["method"] for f in found.values() if f.get("method")}:
         fetch_telemetry.count("index_recovery_" + m)
     fetch_telemetry.count("pages_crawled", pages_crawled); fetch_telemetry.count("sites_crawled")  # per-site value is in raw_extraction.crawl (fetch_outcomes has no column for it)

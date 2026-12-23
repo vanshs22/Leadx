@@ -40,6 +40,9 @@ _BAD_EMAIL_DOMAINS = {"sentry.io", "sentry-next.wixpress.com", "wixpress.com", "
                       "gravatar.com", "cloudfront.net", "amazonaws.com", "mailchimp.com", "sendgrid.net", "hubspot.com", "intercom.io"} | set(_ALL_SOCIAL_HOSTS)
 _FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "proton.me", "protonmail.com", "live.com", "msn.com", "me.com", "gmx.com", "yahoo.co.uk", "hotmail.co.uk"}
 _NOREPLY = re.compile(r"^(no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|bounce|unsubscribe|abuse|postmaster|webmaster|wordpress|root|admin@wix)", re.I)
+# form placeholders ("youremail@gmail.com"). The second set can be a real mailbox, but only on the company's own domain.
+_TEMPLATE_LOCAL = re.compile(r"^(your[-_.]?(e?mail|name|address)|(first|f)[-_.]?(name)?[-_.]?last(name)?|j[-_.]?doe|(john|jane)[-_.]?doe|someone|example)$", re.I)
+_TEMPLATE_UNLESS_OWN = {"name", "email", "user", "username", "test", "me", "you"}
 _ROLE = re.compile(r"^(info|contact|hello|hi|office|admin|sales|support|team|help|enquiries|inquiries|appointments|booking|bookings|reception|frontdesk|service|mail|care|general|orders|billing|accounts|marketing|press|hr|jobs|careers)$", re.I)
 _EMAIL_IN_TEXT = re.compile(r"(?<![\w.+%/@-])([A-Za-z0-9._%+\-]{1,64})@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,24})(?![\w@-])")
 _FILE_EXT = {"png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "css", "js", "woff", "woff2", "ttf", "map", "pdf", "mp4", "avif"}
@@ -192,6 +195,8 @@ def _email_ok(addr: str, site_domain: str) -> tuple[bool, str, float]:
     if len(local) > 40 or re.fullmatch(r"[0-9a-f]{24,}", local):
         return False, "machine_generated_local_part", 0
     same = bool(site_domain) and (domain == site_domain or domain.endswith("." + site_domain) or site_domain.endswith("." + domain))
+    if _TEMPLATE_LOCAL.match(local) or (local in _TEMPLATE_UNLESS_OWN and not same):
+        return False, "placeholder_address", 0
     if same:
         return True, "business_domain", 1.0
     if domain in _FREE_MAIL:
@@ -233,7 +238,8 @@ def _jsonld_business(blocks: list[str]) -> dict:
         for node in _walk_ld(data):
             types = " ".join(str(t) for t in _as_list(node.get("@type")))
             if re.search(r"Person", types) and node.get("name") and is_plausible_person(str(node["name"])):
-                people.append({"name": str(node["name"]).strip(), "title": str(node.get("jobTitle") or "").strip() or None, "source": "jsonld"})
+                people.append({"name": str(node["name"]).strip(), "title": str(node.get("jobTitle") or "").strip() or None, "source": "jsonld",
+                               **({"email": str(node["email"]).removeprefix("mailto:").strip().lower()} if is_valid_email(str(node.get("email") or "").removeprefix("mailto:")) else {})})
             if not _BIZ_TYPES.search(types):
                 continue
             out.setdefault("type", types.split()[0])
@@ -268,7 +274,7 @@ def _jsonld_business(blocks: list[str]) -> dict:
                 out["same_as"] += [x for x in same if x not in out["same_as"]]
             for key in ("founder", "employee", "member"):
                 for p in _as_list(node.get(key)):
-                    if isinstance(p, dict) and p.get("name"):
+                    if isinstance(p, dict) and p.get("name") and is_plausible_person(str(p["name"])):
                         people.append({"name": str(p["name"]).strip(), "title": str(p.get("jobTitle") or ("Founder" if key == "founder" else "")).strip() or None, "source": "jsonld"})
     if people:
         out["people"] = [dict(t) for t in {tuple(sorted(p.items())) for p in people}][:12]
@@ -276,7 +282,7 @@ def _jsonld_business(blocks: list[str]) -> dict:
 
 
 _US_ADDR = re.compile(r"\b(\d{1,6}\s+[A-Za-z0-9.\- ]{3,40}?\s(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pkwy|Parkway|Hwy|Highway|Pl|Place|Sq|Suite|Ste)\b\.?(?:\s*(?:#|Suite|Ste\.?|Unit)\s*[\w\-]+)?)[,\s]+([A-Za-z.\- ]{2,30}),?\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b")
-_TITLE = r"(Owner|Founder|Co-?Founder|CEO|President|Principal|Managing (?:Partner|Director)|Practice Manager|Office Manager|General Manager|Director|Dentist|Doctor|Physician|Dr\.)"
+_TITLE = r"(Owner|Founder|Co-?Founder|CEO|President|Principal|Managing (?:Partner|Director)|Practice Manager|Office Manager|General Manager|Director|Dentist|Doctor|Physician)\b"
 _PERSON = re.compile(rf"\b((?:Dr\.?\s+)?[A-Z][a-z]+(?:\s+[A-Z]\.)?\s+[A-Z][a-z]+(?:-[A-Z][a-z]+)?)(?:,\s*(?:DDS|DMD|MD|DO|DC|DPT|PhD|Esq|CPA))?\s*[,\-–—|:]\s*{_TITLE}", re.U)
 
 
@@ -294,8 +300,9 @@ _GTLDS = {"com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "io", 
 # "Meet Dr. James Ortiz" and "Sarah Lee, DDS - Owner" name the decision maker in prose; only JSON-LD was read before, so owner_name
 # came back empty for nearly every lead. Patterns are deliberately narrow and names strictly validated: a wrong owner name in a
 # personalised email is worse than none.
-_NAME_WORD = r"[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?"
-_NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD})?"
+_UP, _LOW = "A-ZÀ-ÖØ-ÞŁŚŻŽŠČ", "a-zß-öø-ÿāăąćčďđēęěğīįıłńňőœřśşšťūůűųźżž"
+_NAME_WORD = rf"(?:Mc|Mac|De|Di|O['’]|D['’])?[{_UP}][{_LOW}]+(?:[-'’][{_UP}][{_LOW}]+)?"
+_NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD})?(?![\w'’])"
 _NOT_NAME = {
     "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
     "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",
@@ -304,14 +311,24 @@ _NOT_NAME = {
     "trusts", "trust", "why", "choose", "best", "top", "quality", "expert", "experts", "professional", "certified", "licensed", "local",
     "free", "call", "get", "book", "schedule", "request", "view", "read", "learn", "more", "now", "today", "commercial", "residential",
     "arbor", "tree", "lawn", "garden", "pest", "pool", "electric", "electrical", "mechanical", "contractors", "contractor", "builders",
+    "co", "county", "city", "las", "los", "san", "santa", "saint", "st", "fort", "new", "lake", "mount", "vegas", "angeles", "beach", "springs", "valley",
+    "finance", "financial", "review", "transactions", "institutions", "retailers", "counsel", "contract",
+    "united", "healthcare", "special", "needs", "forms", "who", "what", "we", "are", "see", "by", "other", "open", "creative", "experienced", "experience", "membership",
+    "plans", "living", "will", "positions", "questions", "dentist", "dentists", "doctor", "doctors", "partner", "dr", "hill", "country", "smile", "smiles", "credit", "retail",
+    "personal", "injury", "injuries", "accident", "accidents", "criminal", "defense", "divorce", "estate", "planning", "wrongful", "death", "malpractice", "medical",
+    "truck", "car", "auto", "law", "legal", "practice", "practices", "areas", "implants", "veneers", "whitening", "cosmetic", "emergency", "general", "service", "case",
+    "results", "reviews", "gallery", "blog", "news", "careers", "financing", "insurance", "privacy", "policy", "terms", "patient", "patients", "client", "clients",
+    "heights", "firm", "attorneys", "attorney", "lawyers", "lawyer", "office", "studio", "salon", "restaurant", "agency", "management", "insurance", "realty",
     "memphis", "knoxville", "raleigh", "durham", "charlotte", "greensboro", "chattanooga", "houston", "dallas", "atlanta", "florida",
 }
 _OWNER_PATTERNS = (
-    (re.compile(rf"\b(?:founded|started|established|opened|created)\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Founder"),
-    (re.compile(rf"\b(?:owned|operated|run|led|managed)(?:\s+and\s+(?:owned|operated|run|managed))?\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Owner"),
+    (re.compile(rf"\b(?i:founded|started|established|opened|created)\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Founder"),
+    (re.compile(rf"\b(?i:owned|operated|run|led|headed|managed)(?:\s+and\s+(?:owned|operated|run|managed))?\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Owner"),
+    (re.compile(rf"\bMeet\s+Dr\.?\s+({_NAME})"), "Doctor"),
     (re.compile(rf"\bMeet\s+(?:Dr\.?\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?({_NAME})"), None),
     # Credential suffix only after a comma ("Sarah Lee, DDS"): a bare "Name MD" is usually the business name ("Memphis Trusts Arbor MD").
-    (re.compile(rf"\b({_NAME}),\s+(?:DDS|DMD|MD|DO|DVM|PE|CPA|Esq\.?)\b"), None),
+    (re.compile(rf"\b({_NAME}),\s+(?:DDS|DMD|DVM|M\.D\.|MD|DO)\b"), "medical"),
+    (re.compile(rf"\b({_NAME}),\s+(?:PE|CPA|Esq\.?)\b"), None),
     (re.compile(rf"\b({_NAME})\s*[,\-–—|:]\s*(Owner|Founder|Co-Founder|President|Principal|CEO|General Manager)\b"), "title"),
     (re.compile(rf"\b(Owner|Founder|President|Principal|CEO)\s*[:\-–—|]\s*({_NAME})\b"), "title_first"),
 )
@@ -348,7 +365,17 @@ def is_plausible_person(name: str) -> bool:
     return not re.search(r"\d|@|https?:|\.com\b", name or "")
 
 
-def people_from_text(text: str) -> list[dict]:
+def _other_company(after: str, site: str) -> bool:
+    """"Founder of MixAula" under a customer quote is the founder of another company. "CEO of Acme" on acme.com is ours."""
+    m = re.match(r"\s*(?:of|at)\b\s*(?:the\s+)?(.{0,60})", after or "")
+    if not m:
+        return False
+    org = re.match(rf"(?:[{_UP}][\w'’&.-]*\s*)+", m.group(1))
+    label = re.sub(r"[^a-z0-9]", "", (site or "").rsplit(".", 1)[0])
+    return bool(org or not m.group(1).strip()) and not any(w in label for w in re.findall(r"[a-z0-9]{4,}", (org.group(0) if org else "").lower()))
+
+
+def people_from_text(text: str, site: str = "") -> list[dict]:
     """Decision makers named in prose. Conservative by design; every hit carries source='text' so it can be ranked below JSON-LD."""
     found: list[dict] = []
     seen: set[str] = set()
@@ -356,6 +383,15 @@ def people_from_text(text: str) -> list[dict]:
         for m in rx.finditer(text or ""):
             groups = [g for g in m.groups() if g]
             role = title
+            if title == "medical":
+                # "Glen Burnie, MD" is a town in Maryland: MD counts only for someone the page also calls Dr.
+                if re.search(r",\s+(MD|DO)$", m.group(0)) and not re.search(rf"\bDr\.?\s+(?:[\w.]+\s+){{0,2}}{re.escape(groups[0].split()[-1])}\b", text):
+                    continue
+                role = "Doctor"
+            if title == "Owner" and not re.match(r"(?i)owned|operated", m.group(0)):
+                role = "Director"  # "our Seattle office is led by ..." names a leader, not the owner
+            if title == "title" and _other_company(text[m.end():m.end() + 80], site):
+                continue
             if title == "title":
                 name_raw, role = groups[0], groups[1]
                 groups = [name_raw]
@@ -369,9 +405,47 @@ def people_from_text(text: str) -> list[dict]:
     return found[:8]
 
 
+_CARD_JOB = (r"(owner|founder|co-?founder|ceo|coo|cfo|cto|president|principal|partner|shareholder|attorney|lawyer|manager|director|dentist|orthodontist|doctor|"
+                         r"physician|surgeon|chiropractor|veterinarian|optometrist|broker|realtor|architect|engineer|estimator|superintendent|chef|stylist|therapist)")
+# A job title starts with the job, or with at most three describing words, and nothing but punctuation or of/at/and follows it.
+# "Doctor Referrals", "Your Food Truck's Tech Partner" and "Meet your dentist" are menu entries and slogans.
+_CARD_TITLE = re.compile(rf"^(?!(?:your|our|my|meet|the|find|become|see|ask)\b)(?:[\w&'’-]+[\s,]+){{0,3}}?{_CARD_JOB}s?(?=\s*$|\s*[,&•·|/()–—-]|\s+(?:of|at|and|for)\b)", re.I)
+_VENDOR_PARTNER = re.compile(r"\b(tech|technology|payment|care|insurance|trusted|preferred|media|delivery|business|channel|referral)\s+partner", re.I)
+
+
+def people_from_cards(blocks: list[str], site: str = "") -> list[dict]:
+    """Team cards: a block that is only a name, with a short job title in the next block (or the one before)."""
+    parts = [re.sub(r"\s+", " ", b).strip() for b in blocks if b.strip()]
+    found: list[dict] = []
+    for i, part in enumerate(parts):
+        name = _clean_person(re.sub(r",\s*(DDS|DMD|MD|DO|DC|DPT|DVM|PhD|Esq|CPA|PE)\.?$", "", part)) if len(part) <= 60 else None
+        if not name or _CARD_TITLE.search(part):  # "Founding Partner" is a title, not a person
+            continue
+        title = next((t for t in (parts[i + 1] if i + 1 < len(parts) else "", parts[i - 1] if i else "") if len(t.split()) <= 8 and _CARD_TITLE.search(t) and not _VENDOR_PARTNER.search(t)), None)
+        job = _CARD_TITLE.search(title) if title else None
+        if job and not (re.search(r"(?i)owner|founder|ceo|president", title) and (_other_company(title[job.end():] + " ", site) or re.search(r"(?i)\b(of|at)\s*$", title))):
+            found.append({"name": name, "title": title[:80], "source": "text"})
+    return found
+
+
+def _email_is_persons(email: str, name: str) -> bool:
+    """bbrittan@, bill.brittan@, brittan@ and bill@ all belong to Bill Brittan."""
+    words = [w for w in re.findall(r"[a-z]+", name.lower().replace("'", "")) if w not in {"dr", "mr", "mrs", "ms"}]
+    if len(words) < 2:
+        return False
+    first, last = words[0], words[-1]
+    return re.sub(r"[^a-z]", "", email.split("@", 1)[0].lower()) in {first, last, first + last, last + first, first[0] + last, first + last[0], last + first[0]}
+
+
+_HIDDEN = re.compile(r"(?is)<!--.*?(?:-->|$)|<style\b.*?(?:</style\s*>|$)")
+_SCRIPT = re.compile(r"(?is)<script\b(?![^>]*ld\+json)[^>]*>(.*?)(?:</script\s*>|$)")
+
+
 def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict[str, Any]:
     """Parse one page. Returns typed candidates with evidence plus the values that were rejected and why."""
-    raw = content or ""
+    raw = _HIDDEN.sub(" ", content or "")  # styling code and comments name font designers and theme authors, never the business
+    scripts = " ".join(_SCRIPT.findall(raw))
+    raw = _SCRIPT.sub(" ", raw)
     p = _Page()
     try:
         p.feed(raw)
@@ -402,7 +476,7 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
     if ld.get("email"):
         add_email(ld["email"].removeprefix("mailto:"), "jsonld", 0.95)
     md_links = re.findall(r"\[[^\]]*\]\(\s*<?([^)\s>]+)", raw)  # crawl4ai returns markdown: [text](url)
-    bare_urls = re.findall(r"https?://[^\s)\]>\"']+", raw)
+    bare_urls = re.findall(r"https?://[^\s)\]>\"']+", raw + " " + scripts)
     all_hrefs = [h for h, _, _ in p.anchors] + md_links + bare_urls
     for m in re.finditer(r'itemprop=["\']email["\'][^>]*?(?:content=["\']([^"\']+)["\']|>([^<]+)<)', raw, re.I):
         add_email((m.group(1) or m.group(2) or "").replace("mailto:", ""), "microdata", 0.9)
@@ -422,6 +496,10 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
     # raw-source fallback for pages whose email sits in an attribute or inline JS but outside visible text
     for m in _EMAIL_IN_TEXT.finditer(re.sub(r"https?://[^\s\"'<>]+", " ", _html.unescape(raw))):
         if m.group(0).lower() not in emails:
+            add_email(m.group(0), "page_source", 0.55)
+    # Scripts carry other companies' addresses (fonts, plugins, agencies), so only the business's own domain counts there.
+    for m in _EMAIL_IN_TEXT.finditer(re.sub(r"https?://[^\s\"'<>]+", " ", _html.unescape(scripts)) if site else ""):
+        if m.group(0).lower() not in emails and _email_ok(m.group(0), site)[1] == "business_domain":
             add_email(m.group(0), "page_source", 0.55)
 
     phones: dict[str, dict] = {}
@@ -464,16 +542,27 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
         if m:
             address = {"streetAddress": m.group(1).strip(), "addressLocality": m.group(2).strip(), "addressRegion": m.group(3), "postalCode": m.group(4), "source": "text"}
     people = list(ld.get("people") or [])
-    have = {str(x.get("name") or "").lower() for x in people}
-    people += [x for x in people_from_text(text) if x["name"].lower() not in have]
+    for x in people_from_text(text, site) + people_from_cards(p.text, site):
+        same = next((q for q in people if q["name"].lower() == x["name"].lower()), None)
+        if not same:
+            people.append(x)
+        elif x["title"] and not same.get("title"):
+            same["title"] = x["title"]
     for m in _PERSON.finditer(text):
         name = re.sub(r"^Dr\.?\s+", "Dr. ", m.group(1)).strip()
-        if name.lower().split()[0] not in {"our", "the", "meet", "contact", "about"} and not (set(re.findall(r"[a-z]+", name.lower())) & _NOT_A_NAME) and not any(q["name"] == name for q in people):
+        if _other_company(text[m.end():m.end() + 80], site):
+            continue
+        if name.lower().split()[0] not in {"our", "the", "meet", "contact", "about"} and not (set(re.findall(r"[a-z]+", name.lower())) & _NOT_A_NAME) and is_plausible_person(name) and not any(q["name"].lower() == name.lower().removeprefix("dr. ") for q in people):
             people.append({"name": name, "title": m.group(2), "source": "text"})
+    for q in people:
+        mine = [e for e in emails.values() if not e["role"] and _email_is_persons(e["value"], q["name"])]
+        if len(mine) == 1:
+            q.setdefault("email", mine[0]["value"])
+            mine[0]["person"] = q["name"]
     return {
         "emails": sorted(emails.values(), key=lambda e: (-e["confidence"], e["role"])),
         "phones": sorted(phones.values(), key=lambda e: -e["confidence"]),
-        "social": social, "link_hubs": link_hubs[:5], "business": ld, "address": address, "people": people[:12],
+        "social": social, "link_hubs": link_hubs[:5], "business": ld, "address": address, "people": people[:40],
         "title": p.title[:200], "meta_description": (p.meta.get("og:description") or p.meta.get("description") or "")[:300],
         "rejected": [dict(t) for t in {tuple(sorted(r.items())) for r in rejected}][:40],
     }

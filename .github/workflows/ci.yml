@@ -17,7 +17,7 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements-dev.txt
       - run: ruff check app services tests
-      - run: pip install pip-audit==2.7.3 uv==0.10.0
+      - run: pip install uv==0.10.0
       - name: Generate authoritative hashed dependency lock
         run: uv pip compile requirements.txt -o requirements.lock --generate-hashes --no-annotate
       - run: pip install -r requirements.lock
@@ -27,10 +27,18 @@ jobs:
       - run: python scripts/verify_runtime_schema.py
       - run: python scripts/check_plan_contract.py
       - run: python scripts/release_audit.py
-      - run: pip-audit -r requirements.lock --strict
       - name: Verify backend test collection
         run: python scripts/ci_collection.py --runner pytest --path tests
       - run: pytest -q
+  dependency-audit:  # separate job: a new advisory fails here without hiding the test results
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install pip-audit==2.7.3 uv==0.10.0
+      - run: uv pip compile requirements.txt -o requirements.lock --generate-hashes --no-annotate
+      - run: pip-audit -r requirements.lock --strict
   frontend:
     runs-on: ubuntu-latest
     defaults: {run: {working-directory: sqlfix_latest/lead-crm-portal}}
