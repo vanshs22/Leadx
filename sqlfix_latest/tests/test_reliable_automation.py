@@ -270,3 +270,23 @@ async def test_linkedin_cookie_scraping_is_off_by_default(monkeypatch):
     monkeypatch.setenv("LINKEDIN_LI_AT_COOKIE", "x" * 60)
     with pytest.raises(key_pool.KeyPoolExhausted):
         await key_pool.get_linkedin_cookie()
+
+
+async def test_a_wait_step_pauses_then_skips_when_the_lead_replied(fake_supabase):
+    steps = [{"type": "score_reply"}, {"type": "wait", "params": {"days": 3}}, {"type": "create_task", "unless_replied": True, "params": {"title": "call"}}]
+    for replied, tasks in ((False, 1), (True, 0)):
+        _seed(fake_supabase, workflows=[{"id": "w1", "graph": {"actions": steps}}], events=[_event(payload={"assignment_id": "a1"}, created_at=OLD)])
+        fake_supabase.store.update({"workflow_runs": [], "automation_executions": [], "tasks": [], "email_replies": []})
+        await engine.process_events()
+        event = fake_supabase.rows("automation_events")[0]
+        assert event["status"] == "queued" and event["available_at"] > datetime.now(timezone.utc).isoformat()
+        event["available_at"] = OLD
+        await engine.process_events()  # woken early: still waiting
+        assert event["status"] == "queued" and not fake_supabase.rows("tasks")
+        if replied:
+            fake_supabase.store["email_replies"] = [{"tenant_id": "t1", "assignment_id": "a1", "category": "interested", "created_at": "2020-06-01T00:00:00+00:00"}]
+        run = fake_supabase.rows("workflow_runs")[0]
+        run["current_node"] = run["current_node"].split("@")[0] + "@" + OLD
+        event["available_at"] = OLD
+        await engine.process_events()
+        assert event["status"] == "done" and len(fake_supabase.rows("tasks")) == tasks

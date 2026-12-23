@@ -15,6 +15,9 @@ const TEMPLATES = [
   { name: "Hot reply → owner + deal", trigger: "email.reply_received", graph: { trigger: { event: "email.reply_received", conditions: [{ field: "reply_score", op: "gte", value: 75 }] }, actions: [{ type: "escalate_owner", params: { title: "Hot reply — owner action required" } }, { type: "notify_owner", params: { message: "A high-intent reply needs owner attention." } }] } },
   { name: "Opt-out → stop outreach", trigger: "email.reply_received", graph: { trigger: { event: "email.reply_received", conditions: [{ field: "category", op: "eq", value: "opt_out" }] }, actions: [{ type: "stop_sequence" }] } },
   { name: "Positive reply → owner follow-up", trigger: "email.reply_received", graph: { trigger: { event: "email.reply_received", conditions: [{ field: "reply_score", op: "gte", value: 45 }] }, actions: [{ type: "create_task", params: { title: "Follow up on interested reply", priority: "high" } }, { type: "notify_owner", params: { message: "A prospect replied with buying/interested intent." } }] } },
+  { name: "Website signal → task, check again in 3 days", trigger: "lead.signal_detected", graph: { trigger: { event: "lead.signal_detected", conditions: [] }, actions: [{ type: "create_task", params: { title: "Reach out while the signal is fresh" } }, { type: "wait", params: { days: 3 } }, { type: "create_task", unless_replied: true, params: { title: "No reply yet: try a phone call" } }] } },
+  { name: "Question reply → answer, nudge after 2 days", trigger: "email.reply_received", graph: { trigger: { event: "email.reply_received", conditions: [{ field: "category", op: "eq", value: "question" }] }, actions: [{ type: "create_task", params: { title: "Answer their question", priority: "high" } }, { type: "wait", params: { days: 2 } }, { type: "create_task", unless_replied: true, params: { title: "Send a short follow-up" } }] } },
+  { name: "Not interested → stop, review in 90 days", trigger: "email.reply_received", graph: { trigger: { event: "email.reply_received", conditions: [{ field: "category", op: "eq", value: "negative" }] }, actions: [{ type: "stop_sequence" }, { type: "wait", params: { days: 90 } }, { type: "create_task", unless_replied: true, params: { title: "Review: worth contacting again?" } }] } },
 ];
 
 const OP_LABEL: Record<string, string> = { gte: "≥", lte: "≤", gt: ">", lt: "<", eq: "=", neq: "≠" };
@@ -28,7 +31,7 @@ function GraphTimeline({ graph, trigger }: { graph: any; trigger: string | null 
   const steps: Array<{ kind: string; text: string; tone: string }> = [
     { kind: "When", text: triggerLabel(graph?.trigger?.event || trigger), tone: "border-brand-300 bg-brand-50 dark:border-brand-500/50 dark:bg-brand-500/20" },
     ...conditions.map((c) => ({ kind: "If", text: `${humanize(c.field)} ${OP_LABEL[c.op] || c.op} ${humanize(c.value)}`, tone: "border-line-strong bg-surface-3" })),
-    ...actions.map((a) => ({ kind: "Then", text: humanize(a.type), tone: "border-emerald-300 bg-emerald-50 dark:border-emerald-400/40 dark:bg-emerald-400/15" })),
+    ...actions.map((a) => ({ kind: "Then", text: a.type === "wait" ? `wait ${a.params?.days ? `${a.params.days} days` : `${a.params?.hours || 72} hours`}` : `${humanize(a.type)}${a.unless_replied ? " (if no reply)" : ""}`, tone: "border-emerald-300 bg-emerald-50 dark:border-emerald-400/40 dark:bg-emerald-400/15" })),
   ];
   return (
     <ol className="mt-3 space-y-0">

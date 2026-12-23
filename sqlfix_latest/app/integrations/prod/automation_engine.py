@@ -16,7 +16,7 @@ logger = logging.getLogger("lead_engine.automation")
 WORKER = f"automation:{socket.gethostname()}:{os.getpid()}"
 STUCK_AFTER = timedelta(minutes=15)
 MAX_ATTEMPTS = 5
-ALLOWED_ACTIONS = {"send_email","enroll_sequence","stop_sequence","create_task","notify_owner","create_deal","advance_deal_stage","close_deal","update_lead","escalate_owner","score_reply"}
+ALLOWED_ACTIONS = {"send_email","enroll_sequence","stop_sequence","create_task","notify_owner","create_deal","advance_deal_stage","close_deal","update_lead","escalate_owner","score_reply","wait"}
 
 def _sb(): return get_supabase()
 
@@ -177,6 +177,26 @@ async def _positive_reply_deal(event: dict) -> None:
     await _action(tenant_id, {"type": "create_task", "params": {**params, "priority": "high", "title": "Follow up on positive reply"}}, event)
 
 
+def _wait_for(action: dict) -> timedelta:
+    """Length of a wait step: one hour to 90 days, three days when unset."""
+    params = action.get("params") or {}
+    try:
+        hours = float(params.get("hours") or 0) + 24 * float(params.get("days") or 0)
+    except (TypeError, ValueError):
+        hours = 0
+    return timedelta(hours=max(1.0, min(hours or 72.0, 2160.0)))
+
+
+async def _has_replied(event: dict) -> bool:
+    """A person (not an auto-reply) answered for this lead after the event that started the run."""
+    assignment = (event.get("payload") or {}).get("assignment_id")
+    if not assignment:
+        return False
+    rows = (await aexec(_sb().table("email_replies").select("category,created_at").eq("tenant_id", event["tenant_id"])
+            .eq("assignment_id", assignment).gt("created_at", event.get("created_at")).limit(20))).data or []
+    return any(r.get("category") != "auto_reply" for r in rows)
+
+
 async def _wait_until(wf: dict, run_id: str | None) -> tuple[datetime, str] | None:
     """When this run must wait for capacity or cooldown, the time to try again and the reason."""
     now = datetime.now(timezone.utc)
@@ -250,7 +270,12 @@ async def process_events(limit: int = 100, event_id: str | None = None) -> dict:
                     else: await aexec(_sb().table("workflow_runs").insert({"workflow_id":wf["id"],"tenant_id":event["tenant_id"],"event_id":event["id"],"idempotency_key":idem,"status":"queued","context":event.get("payload") or {},"current_node":wait[1]}))
                     continue
                 node = str(existing[0].get("current_node") or "") if existing else ""
+                node, _, not_before = node.partition("@")  # "action:2@<time>": paused at a wait step
                 done_actions = int(node[7:]) if node.startswith("action:") else 0
+                if not_before and datetime.fromisoformat(not_before) > datetime.now(timezone.utc):
+                    resume = datetime.fromisoformat(not_before)  # another workflow woke this event early
+                    retry_later = min(retry_later or resume, resume)
+                    continue
                 if existing:
                     run_id=existing[0]["id"]
                     await aexec(_sb().table("workflow_runs").update({"status":"running","event_id":event["id"],"context":event.get("payload") or {},"error":None}).eq("id",run_id))
@@ -258,11 +283,21 @@ async def process_events(limit: int = 100, event_id: str | None = None) -> dict:
                     run=(await aexec(_sb().table("workflow_runs").insert({"workflow_id":wf["id"],"tenant_id":event["tenant_id"],"event_id":event["id"],"idempotency_key":idem,"status":"running","context":event.get("payload") or {},"current_node":"start"}))).data or []
                     if not run: continue
                     run_id=run[0]["id"]
+                paused = False
                 for index, action in enumerate((graph.get("actions") or [])[:25]):
                     if index < done_actions: continue  # finished before a retry
-                    res=await _action(event["tenant_id"],action,event)
-                    if not res.get("ok") and action.get("required",True): raise RuntimeError(res.get("error") or "automation_action_failed")
+                    if action.get("type") == "wait":
+                        resume = datetime.now(timezone.utc) + _wait_for(action)
+                        await aexec(_sb().table("workflow_runs").update({"status":"queued","current_node":f"action:{index+1}@{resume.isoformat()}"}).eq("id",run_id))
+                        retry_later = min(retry_later or resume, resume)
+                        paused = True
+                        break
+                    if not (action.get("unless_replied") and await _has_replied(event)):
+                        res=await _action(event["tenant_id"],action,event)
+                        if not res.get("ok") and action.get("required",True): raise RuntimeError(res.get("error") or "automation_action_failed")
                     await aexec(_sb().table("workflow_runs").update({"current_node":f"action:{index+1}"}).eq("id",run_id))
+                if paused:
+                    continue
                 await aexec(_sb().table("workflow_runs").update({"status":"completed","current_node":"done","completed_at":datetime.now(timezone.utc).isoformat()}).eq("id",run_id))
                 if execution_id:
                     await update_execution(execution_id, status="completed")
