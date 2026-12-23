@@ -1063,6 +1063,13 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
         except Exception as exc:
             logger.debug("alt recovery failed: %s", exc)
 
+    from app.integrations.prod import quote_reader
+    if site_ok and not parsed.get("owner_name") and quote_reader.enabled():
+        read = await _within_budget(quote_reader.find_owner(f"{content or ''} {secondary_html or ''}", company_name or ""), need=6.0, default=None)
+        if read:
+            parsed["owner_name"] = read["owner_name"]
+            method_parts.append("ai-quote")
+
     # Firecrawl (paid) is the last resort: only after the free crawl, browser/Crawl4AI and index/alternative recovery all left no email or phone,
     # and only for a JS shell or an unrecovered challenge (fetch_engine.firecrawl_last_resort holds every gate, cap and cache).
     contact_missing = not parsed.get("email") and not parsed.get("phone_from_web")
