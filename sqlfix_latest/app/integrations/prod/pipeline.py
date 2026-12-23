@@ -1219,6 +1219,8 @@ async def run_pipeline_parallel_target(
         per_loc = max(40, want // max(1, len(geo)))
         chunk = max(queue_size, slots_cap * candidate_multiplier)
         emitted = 0
+        from app.integrations.prod.crm_known import delivered_keys
+        delivered = await asyncio.to_thread(delivered_keys, str(tenant_id))
 
         async def _on_rows(rows: list[dict]) -> None:
             # Each source's rows go straight to enrichment as that source finishes; slow ones keep streaming behind this.
@@ -1233,7 +1235,7 @@ async def run_pipeline_parallel_target(
             stats: dict[str, Any] = {}
             free_source_stats.append(stats)
             try:
-                await discover_free(vertical, loc, limit=per_loc, on_rows=_on_rows, stats=stats)
+                await discover_free(vertical, loc, limit=per_loc, on_rows=_on_rows, stats=stats, skip=delivered)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

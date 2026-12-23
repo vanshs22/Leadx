@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.integrations.prod.utils import extract_domain, normalize_phone
@@ -41,6 +42,31 @@ def known_keys(tenant_id: str, leads: list[dict]) -> dict[str, set[str]]:
         for r in sb.table("contacts").select("email").eq("tenant_id", str(tenant_id)).in_("email", chunk).neq("status", "archived").execute().data or []:
             found["email"].add(_email(r.get("email")))
     return found
+
+
+def keys_of(leads: list[dict]) -> set[str]:
+    """Identity keys (phone, name+city, social page) used to recognise the same business again."""
+    from app.integrations.prod.entity_resolution import entity_keys
+    return {k for lead in leads for k in entity_keys(lead) if not k.startswith("fp:")}
+
+
+def delivered_keys(tenant_id: str, days: int = 90) -> set[str]:
+    """Businesses delivered to this tenant recently. A lookup failure returns nothing, so no lead is dropped by accident."""
+    from app.memory.supabase_client import get_supabase
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    rows: list[dict] = []
+    try:
+        sb = get_supabase()
+        for start in range(0, 10_000, 1000):
+            page = (sb.table("lead_assignments").select("leads_global(name,city,state,address,phone_e164,phone_normalized,website)")
+                    .eq("tenant_id", str(tenant_id)).gte("delivered_at", cutoff).order("delivered_at").range(start, start + 999).execute().data or [])
+            rows += [{**r["leads_global"], "phone": r["leads_global"].get("phone_e164") or r["leads_global"].get("phone_normalized")} for r in page if r.get("leads_global")]
+            if len(page) < 1000:
+                break
+    except Exception as exc:
+        logger.warning("delivered-lead lookup unavailable (%s); keeping all businesses", type(exc).__name__)
+        return set()
+    return keys_of(rows)
 
 
 def filter_known(tenant_id: str, leads: list[dict]) -> tuple[list[dict], int]:

@@ -18,6 +18,7 @@ import time
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urlparse
 
+from app.integrations.prod.crm_known import keys_of
 from app.integrations.prod.entity_resolution import entity_keys, resolve_entities
 from app.integrations.prod import exhaustive_discovery
 from app.integrations.prod.exhaustive_discovery import _normalize
@@ -196,7 +197,7 @@ def source_health(per_location: list[dict[str, Any]]) -> dict[str, dict[str, Any
 
 async def discover_free(industry: str, location: str, *, stats: Optional[dict[str, Any]] = None, budget_seconds: Optional[float] = None,
                         limit: Optional[int] = None, only: Optional[tuple] = None,
-                        on_rows: Optional[Callable[[list[dict]], Awaitable[None]]] = None) -> list[dict]:
+                        on_rows: Optional[Callable[[list[dict]], Awaitable[None]]] = None, skip: Optional[set[str]] = None) -> list[dict]:
     """All free sources for one (industry, location), merged. ``stats`` receives per-source counts/errors.
 
     Sources run concurrently under a time budget (LEADX_FREE_DISCOVERY_SECONDS, default 90). Fast sources (open data,
@@ -235,7 +236,7 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
             keys = entity_keys(r) or [f"n:{str(r.get('name') or '').lower()}"]
             if not seen_keys.isdisjoint(keys):  # any shared key is the same entity, even if later evidence added keys
                 continue
-            if not keep_row(r):
+            if not keep_row(r) or (skip and keys_of([r]) & skip):
                 continue
             seen_keys.update(keys)
             r["source"] = "osm"
@@ -289,7 +290,8 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
     if stats is not None:
         for name in enabled:
             stats[name] = {"error": errors[name]} if name in errors else {"rows": len(made_by[name]), **({"timed_out": True} if name in timed_out else {})}
-    merged = [r for r in resolve_entities(rows) if keep_row(r)]
+    # already-delivered businesses leave before the cap, so a repeat run reaches the next ones in line
+    merged = [r for r in resolve_entities(rows) if keep_row(r) and not (skip and keys_of([r]) & skip)]
     merged.sort(key=lambda r: (len(r.get("sources_hit") or []) >= 3, bool(r.get("email")) or _just_opened(r), bool(r.get("website")), bool(r.get("phone")),
                                int(r.get("discovery_quality") or 0)), reverse=True)
     merged = (await drop_dead_domains(merged[:2 * cap], stats))[:cap]  # sort first so only the kept head is DNS-checked
