@@ -101,6 +101,9 @@ def save_connection(
             raise ValueError(problem)
         connection_name = config["from_email"]  # one connection per address
         auth_mode = "byok"
+    from app.integrations.prod.net_safety import unsafe_config_url
+    if problem := unsafe_config_url(config):
+        raise ValueError(problem)
     auth_mode = auth_mode or ("byok" if any(k in config for k in ("api_key", "access_token", "client_secret")) else "platform")
     if auth_mode not in {"platform", "byok"}:
         raise ValueError("invalid auth mode")

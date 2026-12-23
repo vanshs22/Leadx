@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from html import escape
 from typing import Any, Optional
 
 from app.integrations.prod import llm_copy
@@ -241,7 +242,7 @@ Subject: {subject}
         "ok": True,
         "subject": new_subject,
         "body": new_body,
-        "body_html": "".join(f"<p>{p.strip()}</p>" for p in re.split(r"\n\s*\n", new_body) if p.strip()),
+        "body_html": "".join(f"<p>{escape(p.strip(), quote=False)}</p>" for p in re.split(r"\n\s*\n", new_body) if p.strip()),
         "provider": res.get("provider"),
         "subject_check": check_subject(new_subject),
     }

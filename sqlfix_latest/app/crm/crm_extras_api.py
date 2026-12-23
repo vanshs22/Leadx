@@ -470,7 +470,7 @@ class ErasureRequest(BaseModel):
 
 @router.post("/{tenant_id}/data/erase-contact")
 async def data_erase_contact(
-    tenant_id: UUID, req: ErasureRequest, ctx: TenantContext = Depends(require_tenant)
+    tenant_id: UUID, req: ErasureRequest, ctx: TenantContext = Depends(require_admin)  # irreversible, and opts out for every customer
 ):
     """Right-to-erasure: anonymise the person across the CRM and add them to
     the global opt-out. Irreversible — hence the audit row."""

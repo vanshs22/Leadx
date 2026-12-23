@@ -508,6 +508,15 @@ async def _resolve_membership(
     return ctx
 
 
+# Personal state and checks that change no shared data stay open to viewers.
+_VIEWER_WRITES = ("/notifications/read", "/copy/track", "/email/lint", "/leads/nl-search")
+
+
+def _refuse_viewer_write(request: Request, ctx: TenantContext) -> None:
+    if ctx.role == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(_VIEWER_WRITES):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role is read-only")
+
+
 async def require_tenant(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
@@ -574,6 +583,9 @@ async def require_tenant(
     if path_tenant and str(path_tenant) != ctx.tenant_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied to this tenant")
 
+    # Here and not per router: routers that forgot the role check let viewers change data.
+    _refuse_viewer_write(request, ctx)
+
     # Attach for downstream logging
     request.state.tenant = ctx
     return ctx
@@ -614,14 +626,9 @@ async def require_admin(ctx: TenantContext = Depends(require_tenant)) -> TenantC
     return ctx
 
 
-# Personal state and checks that change no shared data stay open to viewers.
-_VIEWER_WRITES = ("/notifications/read", "/copy/track", "/email/lint")
-
-
 async def require_crm_access(request: Request, ctx: TenantContext = Depends(require_tenant)) -> TenantContext:
     """Every member may read the CRM; read-only viewers may not change it."""
-    if ctx.role == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(_VIEWER_WRITES):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role is read-only")
+    _refuse_viewer_write(request, ctx)
     return ctx
 
 

@@ -30,7 +30,7 @@ function textToHtml(text: string) {
   return text
     .split(/\n\s*\n/)
     .filter((p) => p.trim())
-    .map((p) => `<p>${p.trim().replace(/\n/g, "<br/>")}</p>`)
+    .map((p) => `<p>${p.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br/>")}</p>`)
     .join("");
 }
 

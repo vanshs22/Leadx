@@ -1591,7 +1591,8 @@ async def crm_unsubscribe_preview(token: str):
     if not parsed:
         return HTMLResponse(UNSUBSCRIBE_INVALID_HTML, status_code=400)
     _tenant_id, email = parsed
-    safe = (email.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('\"', "&quot;"))
+    from html import escape
+    safe, token = escape(email), escape(token)
     html = (
         '<!doctype html><html><body style="font-family:sans-serif;max-width:480px;margin:80px auto;text-align:center;color:#333">'
         '<h2>Confirm unsubscribe</h2><p>Stop future email to ' + safe + '?</p>'
@@ -1629,7 +1630,8 @@ async def crm_unsubscribe(request: Request, token: Optional[str] = None):
         return HTMLResponse(UNSUBSCRIBE_INVALID_HTML, status_code=400)
     tenant_id, email = parsed
     await process_unsubscribe(tenant_id, email)
-    return HTMLResponse(UNSUBSCRIBE_CONFIRM_HTML.format(email=email))
+    from html import escape
+    return HTMLResponse(UNSUBSCRIBE_CONFIRM_HTML.format(email=escape(email)))
 
 
 @crm_public_router.post("/webhooks/ses-inbound")

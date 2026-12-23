@@ -121,6 +121,16 @@ _DNS_CACHE: dict = {}
 _DNS_TTL_S = 300.0
 
 
+def unsafe_config_url(config) -> Optional[str]:
+    """Why an address a customer typed into a connector must not be called, or None."""
+    for key in ("instance_url", "base_url"):
+        if config.get(key):
+            ok, why = is_public_url(str(config[key]))
+            if not ok and why != "dns_failure":  # an unknown name cannot be connected to; it is checked again at send time
+                return f"{key}: {why}"
+    return None
+
+
 async def assert_public_url(url: str) -> Optional[str]:
     """Async wrapper (DNS runs in a thread). Returns None when safe, else the reason."""
     import asyncio

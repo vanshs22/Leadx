@@ -247,6 +247,8 @@ ALLOWED_WF_FIELDS = {"email", "phone", "owner_name", "linkedin_url", "website"}
 @router.post("/{tenant_id}/leads/{lead_id}/waterfall")
 async def run_waterfall(tenant_id: UUID, lead_id: UUID, req: WaterfallRequest, ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)
+    from app.middleware.rate_limit import check_rate_limit_async
+    await check_rate_limit_async(str(tenant_id), "waterfall", 30, 60)  # providers can cost the platform money
     bad = [f for f in req.fields if f not in ALLOWED_WF_FIELDS]
     if bad:
         raise HTTPException(400, f"unsupported fields: {bad}")

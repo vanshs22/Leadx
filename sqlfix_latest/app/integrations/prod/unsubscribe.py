@@ -63,7 +63,7 @@ def verify_token(token: str) -> Optional[tuple[str, str]]:
     """Returns (tenant_id, email) if valid, else None."""
     try:
         b64_payload, sig = token.rsplit(".", 1)
-        payload = base64.urlsafe_b64decode(b64_payload.encode()).decode()
+        payload = base64.b64decode(b64_payload.encode(), altchars=b"-_", validate=True).decode()  # strict: no junk after the padding
         if not hmac.compare_digest(_sign(payload), sig):
             return None
         tenant_id, email = payload.split(":", 1)

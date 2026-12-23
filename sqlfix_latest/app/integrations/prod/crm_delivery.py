@@ -381,6 +381,9 @@ async def execute_crm_delivery(
     try:
         if client is not None:
             return await adapter.send(request, config, client)
+        from app.integrations.prod.net_safety import unsafe_config_url
+        if await asyncio.to_thread(unsafe_config_url, config):
+            return DeliveryResult(False, provider, provider_operation_id=request.provider_operation_id, safe_error_code="connector_unsafe_address", safe_error_detail="CRM connector address is not allowed")
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as http_client:
             return await adapter.send(request, config, http_client)
     except Exception as exc:
