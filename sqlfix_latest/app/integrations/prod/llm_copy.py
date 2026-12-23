@@ -37,7 +37,7 @@ def _models() -> dict[str, str]:
     }
 
 
-async def _openai_compatible(base: str, key: str, model: str, user: str, usage: Optional[dict] = None) -> str:
+async def _openai_compatible(base: str, key: str, model: str, user: str, usage: Optional[dict] = None, system: Optional[str] = None) -> str:
     async with httpx.AsyncClient(timeout=60.0) as client:
         r = await client.post(
             f"{base.rstrip('/')}/chat/completions",
@@ -46,7 +46,7 @@ async def _openai_compatible(base: str, key: str, model: str, user: str, usage: 
                 "model": model,
                 "temperature": 0.7,
                 "messages": [
-                    {"role": "system", "content": SYSTEM},
+                    {"role": "system", "content": system or SYSTEM},
                     {"role": "user", "content": user},
                 ],
             },
@@ -58,7 +58,7 @@ async def _openai_compatible(base: str, key: str, model: str, user: str, usage: 
         return (data["choices"][0]["message"]["content"] or "").strip()
 
 
-async def _anthropic(key: str, model: str, user: str) -> str:
+async def _anthropic(key: str, model: str, user: str, system: Optional[str] = None) -> str:
     async with httpx.AsyncClient(timeout=60.0) as client:
         r = await client.post(
             "https://api.anthropic.com/v1/messages",
@@ -70,7 +70,7 @@ async def _anthropic(key: str, model: str, user: str) -> str:
             json={
                 "model": model,
                 "max_tokens": 4096,  # current models think first, and thinking counts towards this limit
-                "system": SYSTEM,
+                "system": system or SYSTEM,
                 "messages": [{"role": "user", "content": user}],
             },
         )
@@ -81,11 +81,12 @@ async def _anthropic(key: str, model: str, user: str) -> str:
         return text.strip()
 
 
-async def complete(user_prompt: str) -> dict[str, Any]:
+async def complete(user_prompt: str, system: Optional[str] = None) -> dict[str, Any]:
     """Try providers in order; return {ok, text, provider} or {ok:false, error}."""
     models = _models()
     errors: list[str] = []
     usage: dict[str, Any] = {}
+    extra = {"system": system} if system else {}  # the default is the email-copy instruction
 
     or_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
     if or_key:
@@ -96,6 +97,7 @@ async def complete(user_prompt: str) -> dict[str, Any]:
                 models["openrouter"],
                 user_prompt,
                 usage,
+                **extra,
             )
             if text:
                 return {"ok": True, "text": text, "provider": "openrouter", "usage": usage}
@@ -105,7 +107,7 @@ async def complete(user_prompt: str) -> dict[str, Any]:
     oai = (os.getenv("OPENAI_API_KEY") or "").strip()
     if oai:
         try:
-            text = await _openai_compatible("https://api.openai.com/v1", oai, models["openai"], user_prompt, usage)
+            text = await _openai_compatible("https://api.openai.com/v1", oai, models["openai"], user_prompt, usage, **extra)
             if text:
                 return {"ok": True, "text": text, "provider": "openai", "usage": usage}
         except Exception as e:
@@ -115,7 +117,7 @@ async def complete(user_prompt: str) -> dict[str, Any]:
     if groq:
         try:
             text = await _openai_compatible(
-                "https://api.groq.com/openai/v1", groq, models["groq"], user_prompt, usage
+                "https://api.groq.com/openai/v1", groq, models["groq"], user_prompt, usage, **extra
             )
             if text:
                 return {"ok": True, "text": text, "provider": "groq", "usage": usage}
@@ -125,7 +127,7 @@ async def complete(user_prompt: str) -> dict[str, Any]:
     ant = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
     if ant:
         try:
-            text = await _anthropic(ant, models["anthropic"], user_prompt)
+            text = await _anthropic(ant, models["anthropic"], user_prompt, **extra)
             if text:
                 return {"ok": True, "text": text, "provider": "anthropic"}
         except Exception as e:

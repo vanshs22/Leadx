@@ -3,12 +3,14 @@ CRM duplicate detection/merge, website change detection. Every route is tenant-s
 from __future__ import annotations
 
 import logging
+import os
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.prod.engine_api import require_writer
 from app.middleware.auth import TenantContext, assert_tenant_match, require_admin, require_tenant
 from app.services.aio import aexec, offload
 
@@ -339,3 +341,30 @@ async def outreach_draft(tenant_id: UUID, assignment_id: UUID, body: DraftIn | N
                         .order("observed_at", desc=True).limit(20))).data or []
     drafts = build_drafts(cards[0], sigs, offer=(body.offer if body else "more qualified local enquiries"))
     return {"ok": True, "sent": False, "note": "Drafts only. Review, personalise and send through an approved sequence; nothing was sent.", "drafts": drafts}
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=5, max_length=300)
+
+
+@router.post("/{tenant_id}/leads/{assignment_id}/ask")
+async def ask_about_lead(tenant_id: UUID, assignment_id: UUID, body: AskIn, ctx: TenantContext = Depends(require_writer)):
+    """Answer a question from the lead's own website, with the sentence that supports it. Uses the AI key, so it is capped."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod import research_question
+    from app.integrations.prod.paid_policy import local_mode_denies_paid
+    from app.middleware.rate_limit import check_rate_limit
+    if local_mode_denies_paid() or not any(os.getenv(k) for k in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY")):
+        raise HTTPException(503, "AI research is not set up on this server")
+    cards = (await aexec(_sb().table("crm_lead_cards").select("website").eq("tenant_id", str(tenant_id)).eq("assignment_id", str(assignment_id)).limit(1))).data or []
+    if not cards:
+        raise HTTPException(404, "lead not found")
+    site = (cards[0].get("website") or "").strip()
+    if not site:
+        raise HTTPException(422, "lead has no website to read")
+    check_rate_limit(str(tenant_id), "lead_research", int(os.getenv("LEADX_RESEARCH_PER_DAY", "50")), 86400)
+    try:
+        return await research_question.ask(site if site.startswith(("http://", "https://")) else "https://" + site, body.question)
+    except RuntimeError:
+        logger.warning("lead research failed", exc_info=True)
+        raise HTTPException(502, "The AI provider did not answer. Try again.")

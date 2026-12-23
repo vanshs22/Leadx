@@ -18,6 +18,8 @@ export function LeadIntel({ assignmentId }: { assignmentId: string }) {
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof crmTools.askLead>> | null>(null);
 
   async function run<T>(key: string, fn: () => Promise<T>, set: (v: T) => void) {
     if (!tid) return;
@@ -32,6 +34,16 @@ export function LeadIntel({ assignmentId }: { assignmentId: string }) {
         <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run("d", () => crmTools.outreachDraft(tid!, assignmentId), setDrafts)}>{busy === "d" ? "Drafting…" : "Draft outreach"}</button>
         <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run("c", () => crmTools.refreshCheck(tid!, assignmentId), setCheck)}>{busy === "c" ? "Checking site…" : "Check website for changes"}</button>
       </div>
+      <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setAnswer(null); run("a", () => crmTools.askLead(tid!, assignmentId, question.trim()), setAnswer); }}>
+        <input className="input h-9 min-w-0 flex-1" value={question} onChange={(e) => setQuestion(e.target.value)} minLength={5} maxLength={300} required aria-label="Question about this business" placeholder="Ask their website, e.g. do they offer emergency service?" />
+        <button type="submit" className="btn-secondary" disabled={busy !== null}>{busy === "a" ? "Reading site…" : "Ask"}</button>
+      </form>
+      {answer && (
+        <div className="rounded-lg border border-line p-3 text-[0.8125rem]" aria-live="polite">
+          <p className="font-medium text-ink">{answer.answer}</p>
+          {answer.quote && <p className="mt-1 text-ink-muted">“{answer.quote}” {answer.page && <a className="link" href={answer.page} target="_blank" rel="noreferrer">source</a>}</p>}
+        </div>
+      )}
       {error && <p role="alert" className="text-[0.8125rem] text-rust-600 dark:text-rust-300">{error}</p>}
 
       {quality && (

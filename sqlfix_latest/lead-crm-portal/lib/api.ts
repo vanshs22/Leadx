@@ -1253,6 +1253,8 @@ export const crmTools = {
     api<{ coverage_score: number; members: { name: string; title?: string; role: string; reachable: boolean }[]; gaps: { role: string; look_for: string }[] }>(`/crm/${tenantId}/companies/${companyId}/buying-committee`),
   outreachDraft: (tenantId: string, assignmentId: string, offer?: string) =>
     api<{ note: string; drafts: { angle: string; subject: string; body_text: string; words: number; evidence: string[] }[] }>(`/crm/${tenantId}/leads/${assignmentId}/outreach-draft`, { method: "POST", body: JSON.stringify(offer ? { offer } : {}) }),
+  askLead: (tenantId: string, assignmentId: string, question: string) =>
+    api<{ answered: boolean; answer: string; quote: string | null; page: string | null }>(`/crm/${tenantId}/leads/${assignmentId}/ask`, { method: "POST", body: JSON.stringify({ question }) }),
   refreshCheck: (tenantId: string, assignmentId: string, allowPaid = false) =>
     api<{ lane: string; free: boolean; baseline: boolean; changed: boolean; changes: { type: string; detail: unknown }[] }>(
       `/crm/${tenantId}/leads/${assignmentId}/refresh-check`, { method: "POST", body: JSON.stringify({ allow_paid: allowPaid }) }),
