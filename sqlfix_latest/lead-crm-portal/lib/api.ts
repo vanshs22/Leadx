@@ -38,10 +38,9 @@ export function abortTenantRequests(tenantId?: string) {
   abortRequests(tenantId);
 }
 
-/** Invalidate reads and stop requests that could project stale CRM state. */
-export function invalidateApiCache(prefix = "", tenantId?: string) {
+/** Drop cached reads. Running reads continue (their page still needs them), but the epoch keeps them out of the cache. */
+export function invalidateApiCache(prefix = "", _tenantId?: string) {
   GET_CACHE_EPOCH += 1;
-  abortRequests(tenantId);
   const matches = (key: string) => !prefix || key.includes(prefix);
   for (const key of GET_INFLIGHT.keys()) if (matches(key)) GET_INFLIGHT.delete(key);
   for (const key of GET_CACHE.keys()) if (matches(key)) GET_CACHE.delete(key);
@@ -162,7 +161,7 @@ function userSafeApiError(status: number, detail: unknown, kind = classifyApiRes
   if (kind === "unauthorized") return "Your session has expired. Please sign in again.";
   if (kind === "forbidden") return "You do not have permission to perform this action.";
   if (kind === "not_found") return "That workspace resource is not available.";
-  if (kind === "conflict") return "This change conflicts with a newer workspace update. Please try again.";
+  if (kind === "conflict") return "Someone else changed this first. The latest version is on screen now.";
   if (kind === "rate_limited") return "LeadX is busy right now. Please retry in a moment.";
   if (kind === "dependency_unavailable") return "LeadX is temporarily unavailable. Please retry shortly.";
   if (/service.?key|api.?key|secret|token|password|sql|postgres|supabase|stack|trace|exception|internal|relation|\.py|\/app\//i.test(text)) {
@@ -743,10 +742,10 @@ export const crm = {
 
   pipeline: (tenantId: string) => api<PipelineBoard>(`/crm/${tenantId}/pipeline`),
 
-  changeStage: (tenantId: string, assignmentId: string, stageId: string, note?: string) =>
+  changeStage: (tenantId: string, assignmentId: string, stageId: string, fromStageId?: string | null) =>
     api(`/crm/${tenantId}/leads/${assignmentId}/stage`, {
       method: "POST",
-      body: JSON.stringify({ stage_id: stageId, note }),
+      body: JSON.stringify({ stage_id: stageId, from_stage_id: fromStageId || undefined }),
     }),
 
   stages: (tenantId: string) => api<Stage[]>(`/crm/${tenantId}/stages`),

@@ -607,6 +607,17 @@ async def require_admin(ctx: TenantContext = Depends(require_tenant)) -> TenantC
     return ctx
 
 
+# Personal state and checks that change no shared data stay open to viewers.
+_VIEWER_WRITES = ("/notifications/read", "/copy/track", "/email/lint")
+
+
+async def require_crm_access(request: Request, ctx: TenantContext = Depends(require_tenant)) -> TenantContext:
+    """Every member may read the CRM; read-only viewers may not change it."""
+    if ctx.role == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(_VIEWER_WRITES):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role is read-only")
+    return ctx
+
+
 def assert_tenant_match(ctx: TenantContext, tenant_id: str | UUID) -> None:
     """Call inside handlers that still accept tenant_id in path for URL design."""
     if str(tenant_id) != ctx.tenant_id:

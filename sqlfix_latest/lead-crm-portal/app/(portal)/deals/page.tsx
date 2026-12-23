@@ -249,18 +249,19 @@ export default function DealsPage() {
       setUndo(null);
 
       try {
-        const authoritative = await crmEntities.changeDealStage(tenantId, deal.id, stageId);
+        const authoritative = await crmEntities.changeDealStage(tenantId, deal.id, stageId, deal.stage_id);
         setDeals((prev) => prev.map((d) => (d.id === deal.id ? authoritative : d)));
         setMsg(`Moved "${deal.title}" to ${stageName}`);
         if (!undoing && deal.stage_id && stages.some((s) => s.id === deal.stage_id)) setUndo({ deal: authoritative, stageId: deal.stage_id });
       } catch (e: unknown) {
         setMutationError(e);
         setMsg("");
+        load();
       } finally {
         setMovingId(null);
       }
     },
-    [tenantId, stages]
+    [tenantId, stages, load]
   );
 
   function onDragStart(e: React.DragEvent, deal: Deal) {

@@ -10,7 +10,12 @@ import { invalidateApiCache } from "./api";
 export type CrmRealtimeState = "connecting" | "connected" | "reconnecting" | "offline";
 export const CRM_REALTIME_EVENT = "leadx:crm-change";
 export const PROVIDER_ISOLATED_MODE_LABEL = "provider-isolated (not live)";
-export type CrmChangeDetail = { table?: string; event?: string; tenantId?: string; revision?: number };
+export type CrmChangeDetail = { table?: string; tables?: string[]; event?: string; tenantId?: string; revision?: number };
+
+// A screen reloads this long after the first change. Keep it above the server's snapshot cache (1 s), or it reloads old data.
+const REFRESH_SETTLE_MS = 1200;
+// During a long run changes never stop: refresh at most this often, but keep refreshing.
+const REFRESH_EVERY_MS = 2500;
 
 const emittedRevisions = new Map<string, number>();
 
@@ -40,6 +45,8 @@ type Manager = {
   lastRevision: number;
   pendingRevision: number;
   pendingDetail?: CrmChangeDetail;
+  pendingTables: Set<string>;
+  lastRefresh: number;
 };
 const managers = new Map<string, Manager>();
 
@@ -58,15 +65,21 @@ function scheduleRefresh(manager: Manager, detail?: CrmChangeDetail) {
       manager.pendingRevision = revision;
       manager.pendingDetail = detail;
     }
-  } else if (!manager.pendingDetail) {
+  } else if (!manager.pendingDetail || detail?.event === "reconcile") {
     manager.pendingDetail = detail;
   }
-  if (manager.refreshTimer) window.clearTimeout(manager.refreshTimer);
+  // One refresh covers every table that changed meanwhile, so no screen misses its own.
+  if (detail?.table) manager.pendingTables.add(detail.table);
+  // Never restart a running timer: a steady stream of changes would postpone the refresh forever.
+  if (manager.refreshTimer) return;
+  const wait = detail?.event === "reconcile" ? 100 : Math.max(REFRESH_SETTLE_MS, manager.lastRefresh + REFRESH_EVERY_MS - Date.now());
   manager.refreshTimer = window.setTimeout(() => {
     manager.refreshTimer = undefined;
     if (manager.disposed) return;
-    const refreshDetail = manager.pendingDetail;
+    const refreshDetail = { ...manager.pendingDetail, tables: [...manager.pendingTables] };
     manager.pendingDetail = undefined;
+    manager.pendingTables.clear();
+    manager.lastRefresh = Date.now();
     if (manager.pendingRevision > manager.lastRevision) {
       manager.lastRevision = manager.pendingRevision;
       manager.pendingRevision = 0;
@@ -79,7 +92,7 @@ function scheduleRefresh(manager: Manager, detail?: CrmChangeDetail) {
     invalidateApiCache(`/crm/${encodeURIComponent(manager.tenantId)}/`, manager.tenantId);
     emitCrmChange(refreshDetail, manager.tenantId);
     manager.listeners.forEach((listener) => listener());
-  }, 100);
+  }, wait);
 }
 
 async function removeChannel(manager: Manager) {
@@ -150,7 +163,7 @@ async function connect(manager: Manager) {
 function acquireManager(tenantId: string, onChange?: () => void, onState?: (state: CrmRealtimeState) => void) {
   let manager = managers.get(tenantId);
   if (!manager) {
-    manager = { tenantId, channel: null, state: "connecting", retry: 0, disposed: false, listeners: new Set(), stateListeners: new Set(), connecting: false, lastRevision: 0, pendingRevision: 0 };
+    manager = { tenantId, channel: null, state: "connecting", retry: 0, disposed: false, listeners: new Set(), stateListeners: new Set(), connecting: false, lastRevision: 0, pendingRevision: 0, pendingTables: new Set(), lastRefresh: 0 };
     managers.set(tenantId, manager);
     void connect(manager);
   }
@@ -233,8 +246,8 @@ export function useCrmChange(onChange: (detail?: CrmChangeDetail) => void, optio
         cb.current(detail);
         return;
       }
-      if (allowed?.length && detail?.table && !allowed.includes(detail.table)) return;
-      if (allowed?.length && !detail?.table) return;
+      const changed = detail?.tables?.length ? detail.tables : detail?.table ? [detail.table] : [];
+      if (allowed?.length && !changed.some((table) => allowed.includes(table))) return;
       cb.current(detail);
     };
     window.addEventListener(CRM_REALTIME_EVENT, handler);

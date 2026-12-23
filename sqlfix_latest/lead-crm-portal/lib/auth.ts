@@ -157,6 +157,40 @@ export function primeSession(session: any) {
   ensureAuthListener();
 }
 
+let liveTokenRead: Promise<string | null> | null = null;
+let liveToken: { token: string; expiresAt: number } | null = null;
+
+/** Token for the live-update socket. After a page reload only cookies remain, so it comes from the server. */
+export function getLiveToken(): Promise<string | null> {
+  if (liveToken && liveToken.expiresAt - Date.now() > 60_000) return Promise.resolve(liveToken.token);
+  // One request at a time: a second renewal would send a refresh token that the first one has already used.
+  liveTokenRead ||= readLiveToken().finally(() => { liveTokenRead = null; });
+  return liveTokenRead;
+}
+
+async function readLiveToken(): Promise<string | null> {
+  const read = () => fetch(`${getApiBase()}/auth/session/live-token`, { credentials: "include", cache: "no-store" });
+  try {
+    let response = await read();
+    const body = response.ok ? await response.json() : null;
+    // Also renew a token that is about to expire: the socket must not outlive it.
+    if (response.status === 401 || (body && body.expires_at * 1000 - Date.now() < 60_000)) {
+      const renewed = await fetch(`${getApiBase()}/auth/session/refresh`, { method: "POST", credentials: "include", headers: { "X-CSRF-Token": readCsrf() } });
+      if (!renewed.ok) return body?.token || null;
+      response = await read();
+      if (!response.ok) return null;
+      const next = await response.json();
+      liveToken = { token: next.token, expiresAt: next.expires_at * 1000 };
+      return liveToken.token;
+    }
+    if (!body?.token) return null;
+    liveToken = { token: body.token, expiresAt: body.expires_at * 1000 };
+    return liveToken.token;
+  } catch {
+    return null;
+  }
+}
+
 export async function getAccessToken(): Promise<string | null> {
   const now = Date.now();
   if (cachedAccessToken && now - cachedTokenAt < TOKEN_CACHE_MS) return cachedAccessToken;
@@ -220,6 +254,7 @@ export async function signInWithMagicLink(email: string) {
 
 export async function signOut() {
   clearTenant();
+  liveToken = null;
   cachedAccessToken = null;
   cachedTokenAt = 0;
   cachedSession = null;

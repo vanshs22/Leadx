@@ -21,9 +21,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.middleware.auth import assert_tenant_match, require_tenant, TenantContext
+from app.middleware.auth import require_crm_access, assert_tenant_match, require_tenant, TenantContext
 
-router = APIRouter(prefix="/crm", tags=["crm-entities"], dependencies=[Depends(require_tenant)])
+router = APIRouter(prefix="/crm", tags=["crm-entities"], dependencies=[Depends(require_tenant), Depends(require_crm_access)])
 
 _MIGRATION_HINT = "CRM tables not migrated — run sql/016_crm_full.sql"
 
@@ -92,6 +92,8 @@ def _record_event(action: str, table: str, resource_id: str | None, ctx: TenantC
     explicit event keeps the API contract observable on older migrations and in
     local fakes without ever turning a successful CRM write into a false error.
     """
+    from app.crm.crm_api import _invalidate_crm_caches
+    _invalidate_crm_caches(ctx.tenant_id)
     try:
         _sb().table("leadx_event_log").insert({
             "tenant_id": ctx.tenant_id,
@@ -131,7 +133,7 @@ def _get_one(table: str, row_id: str, tid: str, label: str) -> dict:
     return rows[0]
 
 
-def _patch(table: str, row_id: str, tid: str, body: BaseModel, label: str, ctx: TenantContext | None = None) -> dict:
+def _patch(table: str, row_id: str, tid: str, body: BaseModel, label: str, ctx: TenantContext) -> dict:
     payload = body.model_dump(exclude_unset=True, mode="json")
     payload.pop("tenant_id", None)
     if not payload:
@@ -146,16 +148,14 @@ def _patch(table: str, row_id: str, tid: str, body: BaseModel, label: str, ctx: 
         or []
     )
     after = rows[0] if rows else _get_one(table, row_id, tid, label)
-    if ctx:
-        _record_event("updated", table, row_id, ctx, before=before, after=after)
+    _record_event("updated", table, row_id, ctx, before=before, after=after)
     return after
 
 
-def _delete(table: str, row_id: str, tid: str, label: str, ctx: TenantContext | None = None) -> dict:
+def _delete(table: str, row_id: str, tid: str, label: str, ctx: TenantContext) -> dict:
     before = _get_one(table, row_id, tid, label)
     _exec(_sb().table(table).delete().eq("id", row_id).eq("tenant_id", tid))
-    if ctx:
-        _record_event("deleted", table, row_id, ctx, before=before)
+    _record_event("deleted", table, row_id, ctx, before=before)
     return {"ok": True, "deleted": row_id}
 
 
@@ -370,6 +370,7 @@ class NoteUpdate(BaseModel):
 
 class DealStageMove(BaseModel):
     stage_id: UUID
+    from_stage_id: Optional[UUID] = None  # the stage the user saw; a different current stage means someone else moved it
     note: Optional[str] = None
 
 
@@ -433,12 +434,12 @@ def update_company(
     tenant_id: UUID, company_id: UUID, body: CompanyUpdate,
     ctx: TenantContext = Depends(require_tenant),
 ):
-    return {"company": _patch("companies", str(company_id), ctx.tenant_id, body, "Company")}
+    return {"company": _patch("companies", str(company_id), ctx.tenant_id, body, "Company", ctx)}
 
 
 @router.delete("/{tenant_id}/companies/{company_id}")
 def delete_company(tenant_id: UUID, company_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    return _delete("companies", str(company_id), ctx.tenant_id, "Company")
+    return _delete("companies", str(company_id), ctx.tenant_id, "Company", ctx)
 
 
 # ─── contacts ───────────────────────────────────────────────────────────────
@@ -501,12 +502,12 @@ def update_contact(
 ):
     if body.company_id:
         _get_one("companies", str(body.company_id), ctx.tenant_id, "Company")
-    return {"contact": _patch("contacts", str(contact_id), ctx.tenant_id, body, "Contact")}
+    return {"contact": _patch("contacts", str(contact_id), ctx.tenant_id, body, "Contact", ctx)}
 
 
 @router.delete("/{tenant_id}/contacts/{contact_id}")
 def delete_contact(tenant_id: UUID, contact_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    return _delete("contacts", str(contact_id), ctx.tenant_id, "Contact")
+    return _delete("contacts", str(contact_id), ctx.tenant_id, "Contact", ctx)
 
 
 # ─── deal stages ────────────────────────────────────────────────────────────
@@ -677,6 +678,9 @@ def move_deal_stage(
     tid, did = ctx.tenant_id, str(deal_id)
     deal = _get_one("deals", did, tid, "Deal")
     stage = _get_one("deal_stages", str(body.stage_id), tid, "Deal stage")
+    allowed = [str(body.from_stage_id), str(body.stage_id)] if body.from_stage_id else None
+    if allowed and str(deal.get("stage_id") or "") not in allowed:
+        raise HTTPException(409, "Someone else already moved this deal")
 
     update: dict[str, Any] = {
         "stage_id": stage["id"],
@@ -693,7 +697,8 @@ def move_deal_stage(
         update["status"] = "open"
         update["actual_close_date"] = None
 
-    updated_rows = _exec(_sb().table("deals").update(update).eq("id", did).eq("tenant_id", tid)).data or []
+    write = _sb().table("deals").update(update).eq("id", did).eq("tenant_id", tid)
+    updated_rows = _exec(write.in_("stage_id", allowed) if allowed else write).data or []
     if not updated_rows:
         raise HTTPException(409, "Deal changed before stage move completed")
     _record_event("stage_changed", "deals", did, ctx, before=deal, after=updated_rows[0])
@@ -880,12 +885,12 @@ def update_activity(
     tenant_id: UUID, activity_id: UUID, body: ActivityUpdate,
     ctx: TenantContext = Depends(require_tenant),
 ):
-    return {"activity": _patch("activities", str(activity_id), ctx.tenant_id, body, "Activity")}
+    return {"activity": _patch("activities", str(activity_id), ctx.tenant_id, body, "Activity", ctx)}
 
 
 @router.delete("/{tenant_id}/activities/{activity_id}")
 def delete_activity(tenant_id: UUID, activity_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    return _delete("activities", str(activity_id), ctx.tenant_id, "Activity")
+    return _delete("activities", str(activity_id), ctx.tenant_id, "Activity", ctx)
 
 
 # ─── tasks (CRM grain — distinct from lead_tasks) ───────────────────────────
@@ -947,12 +952,12 @@ def update_crm_task(
     fields = body.model_fields_set
     if body.status == "done" and "completed_at" not in fields:
         body = CrmTaskUpdate(**{**body.model_dump(exclude_unset=True), "completed_at": _now()})
-    return {"task": _patch("tasks", str(task_id), ctx.tenant_id, body, "Task")}
+    return {"task": _patch("tasks", str(task_id), ctx.tenant_id, body, "Task", ctx)}
 
 
 @router.delete("/{tenant_id}/tasks/{task_id}")
 def delete_crm_task(tenant_id: UUID, task_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    return _delete("tasks", str(task_id), ctx.tenant_id, "Task")
+    return _delete("tasks", str(task_id), ctx.tenant_id, "Task", ctx)
 
 
 # ─── notes ──────────────────────────────────────────────────────────────────
@@ -1001,12 +1006,12 @@ def update_note(
     tenant_id: UUID, note_id: UUID, body: NoteUpdate,
     ctx: TenantContext = Depends(require_tenant),
 ):
-    return {"note": _patch("notes", str(note_id), ctx.tenant_id, body, "Note")}
+    return {"note": _patch("notes", str(note_id), ctx.tenant_id, body, "Note", ctx)}
 
 
 @router.delete("/{tenant_id}/notes/{note_id}")
 def delete_note(tenant_id: UUID, note_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    return _delete("notes", str(note_id), ctx.tenant_id, "Note")
+    return _delete("notes", str(note_id), ctx.tenant_id, "Note", ctx)
 
 
 # ─── company timeline ───────────────────────────────────────────────────────

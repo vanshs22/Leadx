@@ -46,6 +46,8 @@ export function getSupabase(): SupabaseClient {
 
   _client = createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: true },
+    // The socket asks for its token on connect and on every heartbeat, so it survives page reloads and token renewal.
+    realtime: { accessToken: async () => (await import("./auth")).getLiveToken() },
   });
   return _client;
 }

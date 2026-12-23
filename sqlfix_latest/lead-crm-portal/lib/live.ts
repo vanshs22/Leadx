@@ -12,6 +12,12 @@
 import { useEffect, useRef, useState } from "react";
 import { getPortalPollingDeadlineMs } from "./config";
 
+// Polling stops only for a tab nobody uses: each click or key press starts a new window.
+let lastActivity = 0;
+if (typeof window !== "undefined") {
+  for (const name of ["pointerdown", "keydown", "focus"]) window.addEventListener(name, () => { lastActivity = Date.now(); }, { passive: true, capture: true });
+}
+
 /** Drop-in for setInterval/clearInterval that skips ticks while the tab is hidden. */
 export function setVisibleInterval(fn: () => void, ms: number): number {
   const tick = () => {
@@ -56,13 +62,15 @@ export function useLiveLoader(
     const startedAt = Date.now();
     let expired = false;
     const run = () => {
-      if (!alive || expired) return;
-      if (deadlineMs > 0 && Date.now() - startedAt >= deadlineMs) {
+      if (!alive) return;
+      if (deadlineMs > 0 && Date.now() - Math.max(startedAt, lastActivity) >= deadlineMs) {
+        if (expired) return;
         expired = true;
         setDeadlineReached(true);
         deadlineRef.current?.();
         return;
       }
+      if (expired) { expired = false; setDeadlineReached(false); }
       void Promise.resolve(ref.current()).catch(() => {});
     };
     setDeadlineReached(false);

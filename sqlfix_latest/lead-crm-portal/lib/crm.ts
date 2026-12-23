@@ -299,10 +299,10 @@ export const crmEntities = {
     requestApi<void>(`/crm/${tenantId}/deals/${id}`, { method: "DELETE" }),
 
   /** Move a deal to another stage. */
-  changeDealStage: async (tenantId: string, id: string, stageId: string): Promise<Deal> =>
+  changeDealStage: async (tenantId: string, id: string, stageId: string, fromStageId?: string | null): Promise<Deal> =>
     (await requestApi<{ deal: Deal }>(`/crm/${tenantId}/deals/${id}/stage`, {
       method: "POST",
-      body: JSON.stringify({ stage_id: stageId }),
+      body: JSON.stringify({ stage_id: stageId, from_stage_id: fromStageId || undefined }),
     })).deal,
 
   /* ── deal stages ── */

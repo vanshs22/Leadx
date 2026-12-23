@@ -11,6 +11,11 @@ function authCookie(req: NextRequest) {
   return cookies.sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true})).map(c => decodeURIComponent(c.value)).join("");
 }
 
+// Asking the auth server on every page change made navigation slow. A verified session stays verified for a minute;
+// the API still checks every request, so this only decides whether to show the page frame.
+const VERIFIED_MS = 60_000;
+const verified = new Map<string, number>();
+
 async function sessionStatus(req: NextRequest) {
   if (isLocalAuthProfile()) {
     try {
@@ -28,10 +33,15 @@ async function sessionStatus(req: NextRequest) {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, "");
   const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
   if (!url || !anon) return { ok: false, access: "" };
+  if (token && (verified.get(token) || 0) > Date.now()) return { ok: true, access: token };
   if (token) {
     try {
       const r = await fetch(`${url}/auth/v1/user`, { headers: { Authorization: `Bearer ${token}`, apikey: anon }, cache: "no-store" });
-      if (r.ok) return { ok: true, access: token };
+      if (r.ok) {
+        if (verified.size > 5000) verified.clear();
+        verified.set(token, Date.now() + VERIFIED_MS);
+        return { ok: true, access: token };
+      }
     } catch {}
   }
   const refresh = req.cookies.get("leadx_refresh")?.value || "";

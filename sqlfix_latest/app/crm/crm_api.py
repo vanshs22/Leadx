@@ -28,12 +28,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.core.runtime_config import MAX_LEADS_PER_RUN
-from app.middleware.auth import require_tenant, require_admin, require_auth_only, TenantContext, AuthedUser, assert_tenant_match
+from app.middleware.auth import require_crm_access, require_tenant, require_admin, require_auth_only, TenantContext, AuthedUser, assert_tenant_match
 from app.services.shared_cache import get_json as cache_get, set_json as cache_set, delete_prefix as cache_delete_prefix
 
 logger = logging.getLogger("lead_engine.crm_api")
 
-router = APIRouter(prefix="/crm", tags=["crm-portal"], dependencies=[Depends(require_tenant)])
+router = APIRouter(prefix="/crm", tags=["crm-portal"], dependencies=[Depends(require_tenant), Depends(require_crm_access)])
 crm_public_router = APIRouter(prefix="/crm", tags=["crm-portal-public"])
 
 # Bulk sends up to this size run inline (fast enough that waiting for the
@@ -44,10 +44,12 @@ BULK_INLINE_MAX = 25
 # It reduces duplicate Supabase reads from tabs/realtime refreshes without
 # making operational data meaningfully stale.
 _DASHBOARD_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_DASHBOARD_CACHE_SECONDS = 5.0
+# Must stay below REFRESH_SETTLE_MS in lib/crmRealtime.ts: a screen that reloads after a change made by another process
+# must not receive a snapshot from before that change.
+_DASHBOARD_CACHE_SECONDS = 1.0
 _LEADS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _PIPELINE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_CRM_LIST_CACHE_SECONDS = 5.0
+_CRM_LIST_CACHE_SECONDS = 1.0
 
 
 def _invalidate_crm_caches(tid: str) -> None:
@@ -71,6 +73,7 @@ def _invalidate_crm_caches(tid: str) -> None:
 
 class StageChangeRequest(BaseModel):
     stage_id: str
+    from_stage_id: Optional[str] = None  # the stage the user saw; a different current stage means someone else moved it
     note: Optional[str] = None
 
 
@@ -858,7 +861,7 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
 
 
 @router.patch("/{tenant_id}/leads/{assignment_id}")
-async def update_lead(tenant_id: UUID, assignment_id: UUID, body: LeadUpdate):
+async def update_lead(tenant_id: UUID, assignment_id: UUID, body: LeadUpdate, ctx: TenantContext = Depends(require_tenant)):
     sb = _sb()
     tid, aid = str(tenant_id), str(assignment_id)
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -880,14 +883,14 @@ async def update_lead(tenant_id: UUID, assignment_id: UUID, body: LeadUpdate):
     (await aexec(sb.table("lead_assignments").update(payload).eq("id", aid).eq("tenant_id", tid)))
     await _log_activity(
         tid, aid, row[0]["lead_id"], "system",
-        title="Lead updated", meta=payload,
+        title="Lead updated", meta=payload, actor_id=ctx.user_id,
     )
     _invalidate_crm_caches(tid)
     return {"ok": True, "updated": list(payload.keys())}
 
 
 @router.post("/{tenant_id}/leads/{assignment_id}/stage")
-async def change_stage(tenant_id: UUID, assignment_id: UUID, body: StageChangeRequest):
+async def change_stage(tenant_id: UUID, assignment_id: UUID, body: StageChangeRequest, ctx: TenantContext = Depends(require_tenant)):
     """Move a lead to a tenant-owned pipeline stage and make the write visible immediately."""
     sb = _sb()
     tid, aid = str(tenant_id), str(assignment_id)
@@ -915,12 +918,15 @@ async def change_stage(tenant_id: UUID, assignment_id: UUID, body: StageChangeRe
         raise HTTPException(400, "Invalid stage")
 
     stage = stage[0]
+    seen = body.from_stage_id
+    if seen and str(current[0].get("stage_id") or "") not in (seen, body.stage_id):
+        raise HTTPException(409, "Someone else already moved this lead")
     new_status = "won" if stage.get("is_won") else ("rejected" if stage.get("is_lost") else "new")
     if stage.get("slug") in ("contacted", "qualified", "proposal", "negotiation"):
         new_status = "contacted"
 
-    updated = (
-        (await aexec(sb.table("lead_assignments")
+    write = (
+        sb.table("lead_assignments")
         .update({
             "stage_id": body.stage_id,
             "stage_slug": stage.get("slug"),
@@ -928,15 +934,18 @@ async def change_stage(tenant_id: UUID, assignment_id: UUID, body: StageChangeRe
             "last_contacted_at": _now() if stage.get("slug") != "new" else None,
         })
         .eq("id", aid)
-        .eq("tenant_id", tid)))
+        .eq("tenant_id", tid)
     )
+    if seen:  # closes the gap between the check above and this write
+        write = write.in_("stage_id", [seen, body.stage_id])
+    updated = await aexec(write)
     if not getattr(updated, "data", None):
         raise HTTPException(409, "Lead stage update was not persisted")
 
     await _log_activity(
         tid, aid, current[0]["lead_id"], "stage_change",
         title=f"Moved to {stage['name']}", body=body.note,
-        meta={"from_stage_id": current[0].get("stage_id"), "to_stage_id": body.stage_id, "to_slug": stage["slug"]},
+        meta={"from_stage_id": current[0].get("stage_id"), "to_stage_id": body.stage_id, "to_slug": stage["slug"]}, actor_id=ctx.user_id,
     )
     _invalidate_crm_caches(tid)
     return {"ok": True, "stage": stage, "assignment_id": aid}

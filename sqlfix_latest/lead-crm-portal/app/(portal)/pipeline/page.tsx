@@ -103,7 +103,8 @@ export default function PipelinePage() {
     crm
       .pipeline(tid)
       .then((next) => { setBoard(next); setError(null); })
-      .catch((e) => setError(e.message))
+      // A failed background refresh keeps the board that is already on screen.
+      .catch((e) => { if (!silent) setError(e.message); })
       .finally(() => { if (!silent) setLoading(false); });
   }, []);
 
@@ -163,7 +164,8 @@ export default function PipelinePage() {
     setMsg("Saving…");
 
     try {
-      await crm.changeStage(tid, assignmentId, stageId);
+      const fromStage = prevBoard.stages.find((s) => s.leads.some((l) => l.assignment_id === assignmentId));
+      await crm.changeStage(tid, assignmentId, stageId, fromStage?.id);
       // The card is already updated optimistically. Confirm in the background
       // without putting the whole board into a loading state.
       void load(true);
@@ -171,6 +173,7 @@ export default function PipelinePage() {
     } catch (e: any) {
       setMsg(e?.message || "Move failed — reverting");
       setBoard(prevBoard);
+      load(true);
     } finally {
       setSaving(false);
       setDragOverStage(null);

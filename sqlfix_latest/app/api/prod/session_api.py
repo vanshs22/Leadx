@@ -163,6 +163,25 @@ async def current_session(request: Request):
                                   "email_confirmed_at": payload.get("email_confirmed_at")}}
 
 
+@router.get("/live-token")
+async def live_token(request: Request, response: Response):
+    """The signed-in user's own short-lived token, for the live-update socket only.
+
+    After a page reload the browser holds only HttpOnly cookies, and the socket cannot send those. The page keeps this
+    token in memory; database rules still limit it to the user's own workspaces."""
+    token = request.cookies.get(ACCESS_COOKIE)
+    if not token or local_validation_mode():
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No active session")
+    try:
+        payload = await _verify_supabase_jwt(token)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
+    response.headers["Cache-Control"] = "no-store"
+    return {"token": token, "expires_at": payload.get("exp")}
+
+
 @router.post("/refresh")
 async def refresh_session(request: Request, response: Response):
     if local_validation_mode():

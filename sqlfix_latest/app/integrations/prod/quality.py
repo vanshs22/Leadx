@@ -7,7 +7,7 @@ from app.services.aio import aexec, to_async
 import logging
 import os
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from app.memory.supabase_client import get_supabase
 from app.core.runtime_config import MAX_LEADS_PER_RUN
@@ -417,6 +417,27 @@ async def _tenant_exclusivity_entitled(tenant_id: str) -> bool:
         return False
 
 
+async def _save_to_crm(sb: Any, tenant_id: str, assignment_id: str, lead_id: str) -> dict:
+    """Create the CRM company and contact for an assignment and store the outcome on it. Safe to repeat."""
+    try:
+        from app.integrations.prod.crm_projection import project_assignment_to_crm
+        out = await project_assignment_to_crm(str(tenant_id), str(assignment_id), str(lead_id))
+    except Exception as exc:
+        logger.warning("CRM projection boundary failed tenant=%s assignment=%s: %s", tenant_id, assignment_id, type(exc).__name__)
+        out = {"crm_saved": False, "crm_status": "retryable", "crm_error": "crm_projection_unavailable", "retryable": True}
+    # Persist the CRM outcome on the assignment before any delivery worker
+    # can treat this row as ready. Retries update the same assignment.
+    try:
+        await aexec(sb.table("lead_assignments").update({
+            "crm_status": "saved" if out.get("crm_saved") else str(out.get("crm_status") or "retryable"),
+            "crm_company_id": out.get("company_id"),
+            "crm_contact_id": out.get("contact_id"),
+        }).eq("id", str(assignment_id)).eq("tenant_id", str(tenant_id)))
+    except Exception as exc:
+        logger.debug("CRM assignment status projection skipped: %s", type(exc).__name__)
+    return out
+
+
 async def assign_lead(
     lead_id: str,
     tenant_id: str,
@@ -442,11 +463,9 @@ async def assign_lead(
     # The unique (lead_id, tenant_id) assignment is the durable idempotency
     # boundary. Check it before reserving quota so a retry cannot bill twice.
     try:
-        # Keep the admission read compatible with deployments before the
-        # additive CRM-status migration. The lead/tenant uniqueness and legacy
-        # delivery fields are the durable idempotency boundary.
+        # "*" also works on deployments without the additive CRM-status column.
         existing = (await aexec(
-            sb.table("lead_assignments").select("id,status,delivered_at,delivery_status")
+            sb.table("lead_assignments").select("*")
             .eq("lead_id", str(lead_id)).eq("tenant_id", str(tenant_id)).limit(1)
         )).data or []
         if existing:
@@ -458,8 +477,14 @@ async def assign_lead(
                 # Historical delivery is eligible again after 90 days. Reuse the
                 # unique tenant/lead row instead of creating a duplicate row.
                 existing_assignment_id = str(row.get("id") or "") or None
-            elif str(row.get("status") or "new") not in {"rejected", "expired"}:
+            elif row.get("crm_status") in {"pending", "retryable", "failed"} and row.get("status") == "rejected":
+                existing_assignment_id = str(row["id"])  # our CRM save failed and the slot was released: assign it again
+            elif str(row.get("status") or "new") in {"rejected", "expired"}:
+                return {"assigned": False, "reason": "rejected_by_client", "assignment_id": row.get("id")}
+            else:
                 crm_saved = row.get("crm_status") in (None, "saved", "not_configured")
+                if not crm_saved:  # the worker stopped after it reserved the slot and before the CRM save
+                    crm_saved = bool((await _save_to_crm(sb, tenant_id, row["id"], lead_id)).get("crm_saved"))
                 return {"assigned": bool(crm_saved), "reason": "idempotent_replay" if crm_saved else "crm_pending", "assignment_id": row.get("id"), "crm_saved": crm_saved, "idempotent": True}
     except Exception as exc:
         logger.error("assignment idempotency check unavailable; refusing assignment: %s", exc, exc_info=True)
@@ -675,6 +700,7 @@ async def assign_lead(
             "delivered_at": None,
             "delivery_channel": delivery_channel,
             "delivery_status": "pending",
+            "crm_status": "pending",
             "status": "new",
             "stage_id": new_stage_id,
             "discovery_request_id": discovery_request_id,
@@ -779,22 +805,7 @@ async def assign_lead(
             return {"assigned": False, "reason": "assignment_stage_unavailable", "retryable": True}
     crm_projection = {"crm_saved": True, "crm_status": "not_configured"}
     if assignment_id:
-        try:
-            from app.integrations.prod.crm_projection import project_assignment_to_crm
-            crm_projection = await project_assignment_to_crm(str(tenant_id), str(assignment_id), str(lead_id))
-        except Exception as exc:
-            logger.warning("CRM projection boundary failed tenant=%s assignment=%s: %s", tenant_id, assignment_id, type(exc).__name__)
-            crm_projection = {"crm_saved": False, "crm_status": "retryable", "crm_error": "crm_projection_unavailable", "retryable": True}
-        # Persist the CRM outcome on the assignment before any delivery worker
-        # can treat this row as ready. Retries update the same assignment.
-        try:
-            await aexec(sb.table("lead_assignments").update({
-                "crm_status": "saved" if crm_projection.get("crm_saved") else str(crm_projection.get("crm_status") or "retryable"),
-                "crm_company_id": crm_projection.get("company_id"),
-                "crm_contact_id": crm_projection.get("contact_id"),
-            }).eq("id", str(assignment_id)).eq("tenant_id", str(tenant_id)))
-        except Exception as exc:
-            logger.debug("CRM assignment status projection skipped: %s", type(exc).__name__)
+        crm_projection = await _save_to_crm(sb, tenant_id, str(assignment_id), lead_id)
         if not crm_projection.get("crm_saved"):
             # A CRM-pending assignment is not deliverable and must not consume
             # the run target or tenant quota. Keep the rejected row for audit,

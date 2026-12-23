@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app.middleware.auth import TenantContext, assert_tenant_match, require_admin, require_tenant
+from app.middleware.auth import require_crm_access, TenantContext, assert_tenant_match, require_admin, require_tenant
 
 logger = logging.getLogger("lead_engine.crm_extras")
 
@@ -36,7 +36,7 @@ logger = logging.getLogger("lead_engine.crm_extras")
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
-router = APIRouter(prefix="/crm", tags=["crm-extras"], dependencies=[Depends(require_tenant)])
+router = APIRouter(prefix="/crm", tags=["crm-extras"], dependencies=[Depends(require_tenant), Depends(require_crm_access)])
 public_router = APIRouter(prefix="/crm", tags=["crm-extras-public"])
 
 

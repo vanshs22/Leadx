@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { crmFetching, type FetchVerification, type FetchingMetrics } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
+import { useCrmChange } from "@/lib/crmRealtime";
 import { Badge, DataTable, FilterBar, PageHeader, StatCard } from "@/components/ui/Primitives";
 import { DataState, EmptyState, LoadingRows } from "@/components/ui/States";
 
@@ -13,18 +14,19 @@ export default function FetchingPage() {
   const tenantId = getTenantId();
   const [m, setM] = useState<FetchingMetrics | null>(null), [queue, setQueue] = useState<FetchVerification[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState<unknown>(null);
   const [from, setFrom] = useState(""), [to, setTo] = useState(""), [provider, setProvider] = useState(""), [category, setCategory] = useState(""), [source, setSource] = useState("");
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!tenantId) return;
-    setLoading(true); setError(null);
+    if (!silent) { setLoading(true); setError(null); }
     try {
       const [metrics, ver] = await Promise.all([
         crmFetching.metrics(tenantId, { date_from: from ? new Date(from).toISOString() : undefined, date_to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined, provider, category, source }),
         crmFetching.verification(tenantId),
       ]);
       setM(metrics); setQueue(ver.items);
-    } catch (caught) { setError(caught); } finally { setLoading(false); }
+    } catch (caught) { if (!silent) setError(caught); } finally { setLoading(false); }
   }, [tenantId, from, to, provider, category, source]);
   useEffect(() => { void load(); }, [load]);
+  useCrmChange(() => { void load(true); }, { tables: ["pipeline_runs", "jobs", "lead_verification_observations"] });
   const act = async (id: string, action: "resolved" | "dismissed" | "retry") => { if (tenantId) { await crmFetching.resolve(tenantId, id, action); void load(); } };
 
   return (
