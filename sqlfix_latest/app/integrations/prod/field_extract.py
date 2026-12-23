@@ -339,7 +339,7 @@ _OWNER_PATTERNS = (
 )
 
 
-def _clean_person(name: str) -> str | None:
+def _clean_person(name: str, page: str = "") -> str | None:
     name = re.sub(r"^(?:Dr|Mr|Mrs|Ms)\.?\s+", "", (name or "").strip())
     name = re.sub(r"\s+", " ", name).strip(" ,.-")
     parts = name.split(" ")
@@ -349,6 +349,16 @@ def _clean_person(name: str) -> str | None:
             parts.pop()
         while len(parts) > 2 and parts[0].lower().strip(".,") in _NOT_NAME:
             parts.pop(0)
+    # A "surname" the same page also writes in lower case is usually a word that ran into the name: "Patel Tour", "Us Melissa Perschke".
+    # A degree after the full name proves a real one ("Jane White, DDS" on a page about white teeth).
+    if page and not re.search(rf"{re.escape(name)},\s*(?:DDS|DMD|DVM|MD|DO|DC|DPT|PhD|Esq|CPA|PE)\b", page):
+        prose = lambda w: re.search(rf"(?<![\w@./-]){re.escape(w.lower())}(?![\w@/-]|\.\w)", page) is not None
+        while len(parts) > 2 and prose(parts[0]):
+            parts.pop(0)
+        while len(parts) > 2 and prose(parts[-1]):
+            parts.pop()
+        if prose(parts[0]) or prose(parts[-1]):
+            return None
     name = " ".join(parts)
     if not 2 <= len([x for x in parts if not re.fullmatch(r"[A-Z]\.", x)]) <= 3:
         # "Dr. Ortiz" alone is a surname without a first name: not enough to personalise on.
@@ -410,7 +420,7 @@ def people_from_text(text: str, site: str = "") -> list[dict]:
             elif title == "title_first":
                 role, groups = groups[0], [groups[1]]
             for raw in groups:
-                nm = _clean_person(raw)
+                nm = _clean_person(raw, text)
                 if nm and nm.lower() not in seen:
                     seen.add(nm.lower())
                     found.append({"name": nm, "title": role, "source": "text"})
@@ -429,8 +439,9 @@ def people_from_cards(blocks: list[str], site: str = "") -> list[dict]:
     """Team cards: a block that is only a name, with a short job title in the next block (or the one before)."""
     parts = [re.sub(r"\s+", " ", b).strip() for b in blocks if b.strip()]
     found: list[dict] = []
+    page = " ".join(parts)
     for i, part in enumerate(parts):
-        name = _clean_person(re.sub(r",\s*(DDS|DMD|MD|DO|DC|DPT|DVM|PhD|Esq|CPA|PE)\.?$", "", part)) if len(part) <= 60 else None
+        name = _clean_person(re.sub(r",\s*(DDS|DMD|MD|DO|DC|DPT|DVM|PhD|Esq|CPA|PE)\.?$", "", part), page) if len(part) <= 60 else None
         if not name or _CARD_TITLE.search(part):  # "Founding Partner" is a title, not a person
             continue
         title = next((t for t in (parts[i + 1] if i + 1 < len(parts) else "", parts[i - 1] if i else "") if len(t.split()) <= 8 and _CARD_TITLE.search(t) and not _VENDOR_PARTNER.search(t)), None)

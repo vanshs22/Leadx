@@ -41,3 +41,13 @@ def test_contact_page_content_is_parsed_when_homepage_is_sparse():
     parsed = _parse_content(html)
     assert parsed["email"] == "hello@brightdental.org"
     assert parsed["phone_from_web"] is not None
+
+
+def test_a_word_that_ran_into_a_name_is_not_part_of_it():
+    from app.integrations.prod.field_extract import people_from_text
+    names = lambda text: [p["name"] for p in people_from_text(text)]
+    assert names("Owned by Us Melissa Perschke. Contact us today.") == ["Melissa Perschke"]
+    assert names("Meet Dr. Patel Tour our office. Take a tour.") == []
+    assert names("Founded by Lansden Working with you. We love working here.") == []
+    assert names("Meet Dr. Jane White. We whiten teeth so they are white. Jane White, DDS") == ["Jane White"]
+    assert names("Founded by Sarah Lee, who loves Austin.") == ["Sarah Lee"]
