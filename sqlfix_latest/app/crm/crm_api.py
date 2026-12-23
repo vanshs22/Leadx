@@ -1541,6 +1541,19 @@ async def crm_team_invite(tenant_id: UUID, body: CrmInviteBody, ctx: TenantConte
         raise HTTPException(400, str(e))
 
 
+@router.post("/{tenant_id}/team/share-leads")
+async def crm_share_leads(tenant_id: UUID, ctx: TenantContext = Depends(require_admin)):
+    """Give every unassigned lead to a teammate who can work leads, in equal shares."""
+    from app.integrations.prod.team_invites import list_members
+    members = sorted({str(m["email"]).lower() for m in await list_members(str(tenant_id))
+                      if m.get("email") and str(m.get("role")) != "viewer" and str(m.get("status") or "active") == "active"})
+    if not members:
+        raise HTTPException(400, "There is no teammate who can work leads yet.")
+    shared = (await aexec(_sb().rpc("leadx_share_leads", {"p_tenant_id": str(tenant_id), "p_members": members}))).data or 0
+    _invalidate_crm_caches(str(tenant_id))
+    return {"ok": True, "shared": shared, "members": len(members)}
+
+
 class CrmAcceptInviteBody(BaseModel):
     token: str
     full_name: Optional[str] = None

@@ -14,6 +14,7 @@ export default function TeamPage() {
   const load = useCallback(async () => { setLoading(true); setError(null); try { const r = await crm.teamMembers(getTenantId()); setMembers(r.members || []); setInvites(r.invites || []); } catch (caught) { setError(caught); } finally { setLoading(false); } }, []);
   useEffect(() => { void load(); }, [load]);
   useCrmChange(() => { void load(); }, { tables: ["tenant_members", "tenant_invites"] });
+  async function share() { setBusy(true); setMsg(""); try { const r = await crm.shareLeads(getTenantId()); setMsg(r.shared ? `${r.shared} leads shared among ${r.members} people.` : "Every lead already has an owner."); } catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not share the leads."); } finally { setBusy(false); } }
   async function invite() { if (!email.trim()) return; setBusy(true); setMsg(""); setLastLink(""); try { const r: any = await crm.teamInvite(getTenantId(), { email: email.trim(), role, send_email: true }); if (r?.error) setMsg(String(r.error)); else { setLastLink(r.invite_url || ""); setMsg(r.email_sent ? `Invite email sent to ${email} (role: ${role}).` : r.email_hint || r.email_error || "Email not sent. Copy the invite link and share it."); setEmail(""); await load(); } } catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not send invite."); } finally { setBusy(false); } }
   async function copyLink() { try { await navigator.clipboard.writeText(lastLink); setMsg("Invite link copied."); } catch { setMsg("Copy failed. Select the link and copy it manually."); } }
   const roleTone = (r: unknown) => (String(r).toLowerCase() === "owner" || String(r).toLowerCase() === "admin" ? "brand" : "neutral") as "brand" | "neutral";
@@ -30,7 +31,7 @@ export default function TeamPage() {
       <DataState loading={loading} error={error} onRetry={() => void load()} skeleton={<div className="grid gap-4 lg:grid-cols-3"><div className="card lg:col-span-2"><LoadingRows rows={5} cols={3} /></div><div className="card"><LoadingRows rows={3} cols={1} /></div></div>}>
         <div className="grid items-start gap-4 lg:grid-cols-3 [&>*]:min-w-0">
           <div className="space-y-4 lg:col-span-2">
-            <Panel title="Members" description="People with access to this workspace." bodyClassName="p-0">
+            <Panel title="Members" description="People with access to this workspace." bodyClassName="p-0" actions={<button className="btn-secondary btn-sm" disabled={busy || !members.length} onClick={() => void share()}>Share unassigned leads</button>}>
               {members.length ? (
                 <div className="overflow-x-auto">
                   <table className="data-table !min-w-[480px]">

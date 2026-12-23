@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from typing import Any
+import asyncio
 import httpx
 from app.integrations.prod.crypto_config import encrypt_config, decrypt_config
 from app.memory.supabase_client import get_supabase
@@ -17,6 +18,7 @@ from app.memory.supabase_client import get_supabase
 # Native connectors + broad catalog. Provider adapters are deliberately explicit;
 # generic_http/webhook cover tools without a native adapter.
 PROVIDERS = {
+    "smtp": {"name": "Mailbox (SMTP)", "purpose": "Send from your own mailbox; add imap_host to read replies", "auth": "byok", "category": "email"},
     "gmail": {"name": "Gmail", "purpose": "Email / replies / activity", "auth": "oauth_or_byok", "category": "email"},
     "google_calendar": {"name": "Google Calendar", "purpose": "Calendar / scheduling", "auth": "oauth_or_byok", "category": "productivity"},
     "google_drive": {"name": "Google Drive", "purpose": "Files / documents", "auth": "oauth_or_byok", "category": "productivity"},
@@ -87,6 +89,13 @@ def save_connection(
         raise ValueError("Unsupported connector")
     if not isinstance(config, dict):
         raise ValueError("connector config must be an object")
+    if provider == "smtp":
+        from app.integrations.prod import mailboxes
+        problem = mailboxes.check(config)
+        if problem:
+            raise ValueError(problem)
+        connection_name = config["from_email"]  # one connection per address
+        auth_mode = "byok"
     auth_mode = auth_mode or ("byok" if any(k in config for k in ("api_key", "access_token", "client_secret")) else "platform")
     if auth_mode not in {"platform", "byok"}:
         raise ValueError("invalid auth mode")
@@ -156,6 +165,16 @@ async def test_connection(row: dict) -> dict:
     provider = row.get("provider")
     try:
         cfg = _config(row)
+        if provider == "smtp":
+            import smtplib
+            def login() -> None:
+                port = int(cfg.get("port") or 587)
+                with (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)(cfg["host"], port, timeout=15) as s:
+                    if port != 465:
+                        s.starttls()
+                    s.login(cfg["user"], cfg["password"])
+            await asyncio.to_thread(login)
+            return {"ok": True, "message": "Signed in to the mailbox"}
         auth = cfg.get("access_token") or cfg.get("api_key")
         async with httpx.AsyncClient(timeout=12, follow_redirects=False) as c:
             if provider == "google_calendar":

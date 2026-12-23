@@ -11,6 +11,7 @@ import { Badge, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/P
 import { Icon } from "@/components/ui/Icon";
 
 const BYOK_FIELDS: Record<string, Record<string, string>> = {
+  smtp: { from_email: "", host: "", port: "587", user: "", password: "", daily_limit: "30", imap_host: "" },
   gmail: { access_token: "" }, google_calendar: { access_token: "" }, google_drive: { access_token: "" }, google_sheets: { access_token: "" },
   outlook: { access_token: "" }, microsoft_calendar: { access_token: "" }, microsoft_teams: { access_token: "" }, slack: { access_token: "" },
   hubspot: { access_token: "" }, salesforce: { access_token: "", instance_url: "https://your-domain.my.salesforce.com" },
@@ -57,7 +58,7 @@ export default function IntegrationsPage() {
 
   function select(p: any) {
     setProvider(p.provider);
-    setMode("platform");
+    setMode(p.auth === "byok" && p.provider === "smtp" ? "byok" : "platform");
     setConfig(BYOK_FIELDS[p.provider] || {});
     setName("");
     setMsg("");
@@ -147,7 +148,7 @@ export default function IntegrationsPage() {
             </div>
           </div>
           {mode === "byok" && <div><label htmlFor="integration-connection-name" className="field-label">Connection name</label><input id="integration-connection-name" className="input" placeholder="e.g. Sales Gmail" value={name} onChange={(e) => setName(e.target.value)} /><p className="field-hint">Optional label to tell multiple accounts apart.</p></div>}
-          {mode === "byok" && Object.entries(config).map(([k, v]) => <div key={k}><label htmlFor={`integration-field-${k}`} className="field-label capitalize">{k.replace(/_/g, " ")}</label><input id={`integration-field-${k}`} className={`input ${k.includes("token") || k.includes("key") || k.includes("secret") ? "font-mono" : ""}`} type={k.includes("token") || k.includes("key") || k.includes("secret") ? "password" : "text"} value={v} onChange={(e) => setConfig({ ...config, [k]: e.target.value })} /></div>)}
+          {mode === "byok" && Object.entries(config).map(([k, v]) => <div key={k}><label htmlFor={`integration-field-${k}`} className="field-label capitalize">{k.replace(/_/g, " ")}</label><input id={`integration-field-${k}`} className={`input ${k.includes("token") || k.includes("key") || k.includes("secret") ? "font-mono" : ""}`} type={/token|key|secret|password/.test(k) ? "password" : "text"} value={v} onChange={(e) => setConfig({ ...config, [k]: e.target.value })} /></div>)}
           {mode === "platform" ? <p className="text-[0.8125rem] leading-6 text-ink-muted">LeadX manages the OAuth app. You approve access on the provider&apos;s consent screen.</p> : null}
         </div>
       </Panel>

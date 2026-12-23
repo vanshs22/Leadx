@@ -256,13 +256,18 @@ def send_via_smtp_sync(
 
     unsubscribe_url_value: Optional[str] = None,
     extra_headers: Optional[dict] = None,
+    box: Optional[dict] = None,
 ) -> dict:
-    host = os.getenv("SMTP_HOST")
-    port = int(os.getenv("SMTP_PORT", "587"))
-    user = os.getenv("SMTP_USER")
-    password = os.getenv("SMTP_PASSWORD")
-    from_addr = from_addr or os.getenv("SMTP_FROM") or os.getenv("EMAIL_FROM") or user
-    use_tls = os.getenv("SMTP_TLS", "1") not in ("0", "false", "no")
+    """``box`` is a customer's mailbox settings; without it the platform mailbox from the environment sends."""
+    if box:
+        host, port, user, password = box["host"], int(box.get("port") or 587), box["user"], box["password"]
+        from_addr = box["from_email"]
+        use_tls = port != 465
+    else:
+        host, port = os.getenv("SMTP_HOST"), int(os.getenv("SMTP_PORT", "587"))
+        user, password = os.getenv("SMTP_USER"), os.getenv("SMTP_PASSWORD")
+        from_addr = from_addr or os.getenv("SMTP_FROM") or os.getenv("EMAIL_FROM") or user
+        use_tls = os.getenv("SMTP_TLS", "1") not in ("0", "false", "no")
     if not (host and from_addr):
         return {"ok": False, "error": "smtp_not_configured", "provider": "smtp"}
     msg = MIMEMultipart("alternative")
@@ -893,7 +898,7 @@ async def send_for_tenant(
     provider_operation_id: str | None = None,
     extra_headers: dict | None = None,
 ) -> dict:
-    """Prefer tenant SES (verified domain on our account), else platform cascade."""
+    """The customer's SES domain if they set one up, else their own mailboxes, else the platform mailbox."""
     try:
         sb = _sb()
         r = (await aexec(sb.table("tenant_email_settings").select("*").eq("tenant_id", tenant_id).limit(1)))
@@ -929,6 +934,16 @@ async def send_for_tenant(
         except Exception as e:
             logger.warning("tenant SES send failed: %s", e)
             return {"ok": False, "error": str(e)[:400], "provider": "ses"}
+    from app.integrations.prod import mailboxes
+    has_boxes, chosen = await offload(lambda: mailboxes.pick(tenant_id, _sb()))
+    if has_boxes:  # never fall back to another sender once the customer set up their own
+        if not chosen:
+            return {"ok": False, "error": "smtp:daily_limit", "provider": "smtp"}
+        row, box = chosen
+        res = await asyncio.to_thread(send_via_smtp_sync, to, subject, html, text, None, reply_to, unsubscribe_url_value, extra_headers, box)
+        if res.get("ok") or res.get("uncertain"):
+            await offload(_bump_daily_sent, f"smtp:{row['id']}", 1)
+        return {**res, "provider_operation_id": provider_operation_id} if provider_operation_id else res
     result = await send_with_cascade(
         to, subject, html, text, reply_to=reply_to,
         unsubscribe_url_value=unsubscribe_url_value,

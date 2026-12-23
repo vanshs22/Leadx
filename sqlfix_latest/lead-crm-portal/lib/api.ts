@@ -817,6 +817,7 @@ export const crm = {
   docsSend: (tenantId: string, body: Record<string, unknown>) =>
     api(`/crm/${tenantId}/docs/send`, { method: "POST", body: JSON.stringify(body) }),
 
+  shareLeads: (tenantId: string) => api<{ shared: number; members: number }>(`/crm/${tenantId}/team/share-leads`, { method: "POST" }),
   teamMembers: (tenantId: string) => api<{ members: any[]; invites: any[] }>(`/crm/${tenantId}/team/members`),
 
   teamInvite: (

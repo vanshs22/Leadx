@@ -16,7 +16,7 @@ import re
 from email.utils import parseaddr
 
 from app.memory.supabase_client import get_supabase
-from app.services.aio import aexec
+from app.services.aio import aexec, offload
 
 logger = logging.getLogger("lead_engine.imap_inbound")
 
@@ -28,11 +28,16 @@ def configured() -> bool:
     return all(os.getenv(k) for k in ("IMAP_HOST", "IMAP_USER", "IMAP_PASSWORD"))
 
 
-def _fetch_unseen(limit: int, client=None) -> list[tuple[bytes, bytes]]:
-    imap = client or imaplib.IMAP4_SSL(os.environ["IMAP_HOST"], int(os.getenv("IMAP_PORT", "993")))
+def _open(box: dict | None):
+    host, port = (box["imap_host"], box.get("imap_port")) if box else (os.environ["IMAP_HOST"], os.getenv("IMAP_PORT"))
+    imap = imaplib.IMAP4_SSL(host, int(port or 993), timeout=30)
+    imap.login(box["user"] if box else os.environ["IMAP_USER"], box["password"] if box else os.environ["IMAP_PASSWORD"])
+    return imap
+
+
+def _fetch_unseen(limit: int, client=None, box: dict | None = None) -> list[tuple[bytes, bytes]]:
+    imap = client or _open(box)
     try:
-        if client is None:
-            imap.login(os.environ["IMAP_USER"], os.environ["IMAP_PASSWORD"])
         imap.select(os.getenv("IMAP_FOLDER", "INBOX"))
         _, data = imap.search(None, "UNSEEN")
         out = []
@@ -49,13 +54,11 @@ def _fetch_unseen(limit: int, client=None) -> list[tuple[bytes, bytes]]:
                 logger.debug("imap logout failed: %s", exc)
 
 
-def _mark_seen(nums: list[bytes], client=None) -> None:
+def _mark_seen(nums: list[bytes], client=None, box: dict | None = None) -> None:
     if not nums:
         return
-    imap = client or imaplib.IMAP4_SSL(os.environ["IMAP_HOST"], int(os.getenv("IMAP_PORT", "993")))
+    imap = client or _open(box)
     try:
-        if client is None:
-            imap.login(os.environ["IMAP_USER"], os.environ["IMAP_PASSWORD"])
         imap.select(os.getenv("IMAP_FOLDER", "INBOX"))
         for n in nums:
             imap.store(n, "+FLAGS", "\\Seen")
@@ -126,12 +129,34 @@ async def _hold_for_admin(raw: str, msg: email.message.Message, from_email: str,
 
 
 async def poll(limit: int = 50, client=None) -> dict:
-    if client is None and not configured():
+    """Read replies from the platform mailbox and from every customer mailbox that has ``imap_host``."""
+    if client is not None:
+        return await _poll_one(limit, client)
+    from app.integrations.prod import mailboxes
+    boxes = [(r["tenant_id"], c) for r, c in await offload(mailboxes.saved) if c.get("imap_host")]
+    if configured():
+        boxes.insert(0, (None, None))
+    if not boxes:
         return {"ok": True, "skipped": "imap_not_configured"}
+    total: dict = {"ok": True, "mailboxes": len(boxes), "failed_mailboxes": 0}
+    for tenant, box in boxes:  # shortcut: one after another; run in parallel above a few hundred mailboxes
+        try:
+            got = await _poll_one(limit, None, box, tenant)
+        except Exception as exc:  # one wrong password must not stop the others
+            logger.warning("imap mailbox failed: %s", type(exc).__name__)
+            total["failed_mailboxes"] += 1
+            continue
+        for key, value in got.items():
+            if key != "ok":
+                total[key] = total.get(key, 0) + value
+    return total
+
+
+async def _poll_one(limit: int, client=None, box: dict | None = None, owner: str | None = None) -> dict:
     from app.integrations.prod.inbound_email import handle_reply
     from app.integrations.prod.unsubscribe import process_unsubscribe
 
-    fetched = await asyncio.to_thread(_fetch_unseen, max(1, min(int(limit), 200)), client)
+    fetched = await asyncio.to_thread(_fetch_unseen, max(1, min(int(limit), 200)), client, box)
     done: list[bytes] = []
     stats = {"fetched": len(fetched), "replies": 0, "bounces": 0, "ignored": 0, "unmatched": 0, "held": 0, "errors": 0}
     for num, raw in fetched:
@@ -155,10 +180,14 @@ async def poll(limit: int = 50, client=None) -> dict:
             elif _is_auto(msg):
                 stats["ignored"] += 1
                 tenants = await _tenants_for(msg, from_email)
+                if owner:  # a customer's own mailbox never feeds another customer
+                    tenants = [owner]
                 if len(tenants) == 1:  # kept on record, and an out-of-office date holds the next follow-up
                     ok = bool((await handle_reply(raw.decode("utf-8", "replace"), tenant_id=tenants[0])).get("ok"))
             else:
                 tenants = await _tenants_for(msg, from_email)
+                if owner:  # a customer's own mailbox never feeds another customer
+                    tenants = [owner]
                 if not tenants:
                     stats["unmatched"] += 1
                 elif len(tenants) > 1:
@@ -173,5 +202,5 @@ async def poll(limit: int = 50, client=None) -> dict:
         except Exception:
             logger.warning("imap message failed", exc_info=True)
             stats["errors"] += 1
-    await asyncio.to_thread(_mark_seen, done, client)
+    await asyncio.to_thread(_mark_seen, done, client, box)
     return {"ok": True, **stats}
