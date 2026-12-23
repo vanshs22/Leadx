@@ -20,6 +20,18 @@ TEAM: dict[str, tuple[str, str, tuple[str, ...]]] = {
 }
 
 
+# What the Run button does: (tool, works on leads, input). Ten newest leads at most, never a paid provider.
+# Finder has no button here: finding is an order, which has its own screen and allowance.
+MAX_LEADS = 10
+RUN: dict[str, tuple[str, bool, dict]] = {
+    "researcher": ("research", True, {"allow_paid": False}),
+    "checker": ("qualification", True, {}),
+    "writer": ("outreach", True, {"delivery_channel": "email", "ai_copy": False}),  # drafts wait for approval
+    "follow_up": ("crm", False, {}),
+    "analyst": ("revenue", False, {}),
+}
+
+
 def overview(runs: list[dict]) -> list[dict]:
     """``runs`` newest first, as ``agent_runtime.list_runs`` returns them."""
     latest: dict[str, dict] = {}
@@ -31,5 +43,6 @@ def overview(runs: list[dict]) -> list[dict]:
         out.append({"id": key, "name": name, "goal": goal, "tools": list(tools),
                     "limits": {"max_cost": sum(c["max_cost"] for c in contracts), "max_duration_seconds": sum(c["max_duration_seconds"] for c in contracts)},
                     "needs_approval": any(c.get("needs_approval") for c in contracts),
+                    "can_run": key in RUN, "max_leads": MAX_LEADS if key in RUN and RUN[key][1] else 0,
                     "proof": [{"tool": t, **{k: latest[t].get(k) for k in ("id", "status", "finished_at", "error")}} for t in tools if t in latest]})
     return out

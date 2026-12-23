@@ -181,6 +181,7 @@ export const admin = {
 
   // Keys
   sources: (): Promise<{ sources: { name: string; covers: string; trades: string; gives: string[]; score: number }[] }> => adminApi("/leads/v2/admin/sources"),
+  customerHealth: (): Promise<{ customers: Array<{ tenant_id: string; name: string; plan: string; month_limit: number; month_delivered: number; week_good: number; week_bad: number; week_failed_jobs: number }>; week_good_leads: number; cost_per_lead_usd: number | null; month_provider_spend_usd: number }> => adminApi("/leads/v2/admin/customer-health"),
   keys: () => adminApi("/leads/v2/admin/keys"),
   addKey: (body: Record<string, unknown>) =>
     adminApi("/leads/v2/keys/add", { method: "POST", body: JSON.stringify(body) }),

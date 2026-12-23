@@ -674,7 +674,14 @@ export interface DiscoveryRequestStatus {
   job_id?: string | null;
 }
 
+export type TeamMember = { id: string; name: string; goal: string; can_run: boolean; max_leads: number; needs_approval: boolean; proof: Array<{ tool: string; status: string; finished_at: string | null; error: string | null }> };
+
 export const crm = {
+  team: (tenantId: string) => api<{ team: TeamMember[] }>(`/crm/${tenantId}/agents/team`),
+  runMember: (tenantId: string, member: string) => api<{ ok: boolean }>(`/crm/${tenantId}/agents/team/${member}/run`, { method: "POST" }),
+  apiKeys: (tenantId: string) => api<{ keys: Array<{ id: string; label: string; created_at: string; last_used_at: string | null; revoked_at: string | null }> }>(`/crm/${tenantId}/api-keys`),
+  createApiKey: (tenantId: string, label: string) => api<{ key: string }>(`/crm/${tenantId}/api-keys`, { method: "POST", body: JSON.stringify({ label }) }),
+  revokeApiKey: (tenantId: string, id: string) => api<{ ok: boolean }>(`/crm/${tenantId}/api-keys/${id}`, { method: "DELETE" }),
   deliverability: (tenantId: string) => api<any>(`/crm/${tenantId}/deliverability`),
   dashboard: (tenantId: string) => api<DashboardResponse>(`/crm/${tenantId}/dashboard`),
 

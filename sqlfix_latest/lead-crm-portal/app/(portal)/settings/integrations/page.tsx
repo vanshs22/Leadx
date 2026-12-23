@@ -9,6 +9,7 @@ import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
 import { FreshnessNote, UnavailableNote } from "@/components/ui/SurfaceMeta";
 import { Badge, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
+import { ApiKeys } from "@/components/settings/ApiKeys";
 
 const BYOK_FIELDS: Record<string, Record<string, string>> = {
   smtp: { from_email: "", host: "", port: "587", user: "", password: "", daily_limit: "30", imap_host: "" },
@@ -164,5 +165,6 @@ export default function IntegrationsPage() {
         </div>
       ) : <EmptyState title="No connected accounts" hint="Choose a provider above to connect LeadX to your revenue stack." action={<UnavailableNote label="Connection health" /> } />}
     </Panel>
+    <ApiKeys />
   </div>;
 }

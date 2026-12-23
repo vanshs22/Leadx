@@ -7,6 +7,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.LEADX_E2E_URL || process.env.PLAYWRIGHT_BASE_URL || "http://localhost:3000",
     headless: true,
+    launchOptions: process.env.LEADX_E2E_CHROMIUM ? { executablePath: process.env.LEADX_E2E_CHROMIUM } : {},
     trace: "retain-on-failure",
     storageState: process.env.LEADX_E2E_STORAGE_STATE || undefined,
   },

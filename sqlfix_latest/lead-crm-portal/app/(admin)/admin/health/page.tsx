@@ -6,6 +6,7 @@ import Link from "next/link";
 import { admin } from "@/lib/admin";
 import { ErrorState, PollingDeadlineState } from "@/components/ui/States";
 import { CountUp, PageHeader } from "@/components/ui/Primitives";
+import { CustomerHealth } from "@/components/admin/CustomerHealth";
 
 const RISK_STYLES: Record<string, string> = {
   churn_risk: "bg-rust-50 text-rust-700 dark:bg-rust-500/15 dark:text-rust-300",
@@ -52,6 +53,7 @@ export default function AdminTenantHealthPage() {
   return (
     <div className="page">
       <PageHeader eyebrow="Control plane" title="Tenant health" description="Churn risk, usage and lead quality per client." meta={<span className="text-xs text-ink-faint">Current health by client</span>} />
+      <CustomerHealth />
 
       {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
 

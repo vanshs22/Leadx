@@ -18,7 +18,7 @@ import Link from "next/link";
 const PUBLIC_PATHS = ["/login", "/signup", "/accept-invite", "/verify-email", "/forgot-password", "/reset-password"];
 
 const ROUTE_LABELS: Record<string, string> = {
-  dashboard: "Overview", growth: "Growth", today: "Today", intelligence: "Intelligence", agents: "Agents", approvals: "Approvals",
+  dashboard: "Overview", growth: "Growth", today: "Today", helpers: "Helpers", intelligence: "Intelligence", agents: "Agents", approvals: "Approvals",
   search: "Discover", leads: "Leads", companies: "Accounts", contacts: "Contacts", deals: "Deals", pipeline: "Lead lifecycle",
   sequences: "Sequences", automations: "Automations", compose: "Write email", replies: "Replies", activities: "Activity",
   reports: "Reports", revenue: "Revenue", logs: "Logs", team: "Team", settings: "Settings", integrations: "Integrations",

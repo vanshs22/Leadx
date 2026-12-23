@@ -34,6 +34,28 @@ def team(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
     from app.integrations.prod.agents import list_runs
     return {"ok": True, "team": overview(list_runs(tenant_id, 200))}
 
+@router.post("/{tenant_id}/agents/team/{member}/run")
+def run_member(tenant_id: str, member: str, ctx: TenantContext = Depends(require_tenant)):
+    assert_tenant_match(ctx, tenant_id)
+    if ctx.role == "viewer":
+        raise HTTPException(403, "Viewers cannot run agents")
+    from app.integrations.prod.agent_team import MAX_LEADS, RUN
+    from app.integrations.prod.agents import list_runs
+    from app.memory.supabase_client import get_supabase
+    if member not in RUN:
+        raise HTTPException(400, "unknown_agent")
+    tool, on_leads, data = RUN[member]
+    if any(r.get("agent_id") == tool and r.get("status") in ("queued", "running") for r in list_runs(tenant_id, 50)):
+        raise HTTPException(409, "This agent is already working")
+    if on_leads:
+        rows = (get_supabase().table("lead_assignments").select("id,lead_id").eq("tenant_id", tenant_id)
+                .order("delivered_at", desc=True).limit(MAX_LEADS).execute()).data or []
+        if not rows:
+            raise HTTPException(409, "No leads yet. Order leads first.")
+        data = {**data, "lead_ids": [str(r["lead_id"]) for r in rows]}
+    return run_agent(tenant_id, RunRequest(agent_id=tool, task=f"{member} run from the team screen", input_data=data), ctx)
+
+
 @router.post("/{tenant_id}/agents/run")
 def run_agent(tenant_id: str, req: RunRequest, ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)
