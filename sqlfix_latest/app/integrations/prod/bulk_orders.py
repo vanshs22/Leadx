@@ -1,0 +1,282 @@
+"""Bulk orders: 500 to 50,000 leads in one request.
+
+Two steps. First the list: businesses come from open data, best first, are saved as ``bulk_order_items`` and delivered in parts of 500
+by the database function ``leadx_bulk_deliver`` (one transaction per part: opt-outs, duplicates, quota, CRM). Then the fill-in: the
+websites of delivered leads are read in small groups. Each step is a short job that queues the next one, so a crash repeats one part and
+one customer's 50,000 does not hold a worker that another customer needs.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from app.integrations.prod.open_data import country_places
+from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
+from app.services.aio import to_async
+
+logger = logging.getLogger("lead_engine.bulk_orders")
+
+PART = 500
+MAX_ACTIVE = 2          # unfinished orders per customer
+SLICE_SECONDS = 20.0    # how long one job may deliver before it lets other jobs run
+FILL_LANES = min(8, max(1, int(os.getenv("LEADX_BULK_FILL_LANES", "2"))))  # website-reading jobs per order at the same time
+FILL_GROUP = 40
+_DB_EMAIL = re.compile(r"[a-z0-9._%+\-]{1,64}@[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,24}")  # leads_global_email_format_chk
+# Hosts that many businesses share. Their address is kept as the website, but it does not identify a company.
+_SHARED_HOSTS = ("facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "tiktok.com", "youtube.com", "yelp.com", "linktr.ee",
+                 "business.site", "sites.google.com", "google.com", "wixsite.com", "wordpress.com", "blogspot.com", "weebly.com", "square.site",
+                 "godaddysites.com", "wa.me", "t.me", "bit.ly", "booksy.com", "vagaro.com", "doctolib.fr", "treatwell.co.uk", "justdial.com",
+                 "indiamart.com", "practo.com", "zocdoc.com", "healthgrades.com", "flexbook.me",
+                 "modento.io", "fresha.com", "mindbodyonline.com", "setmore.com", "acuityscheduling.com")
+
+
+def _sb():
+    from app.memory.supabase_client import get_supabase
+    return get_supabase()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _phone(value: Any, country: str) -> tuple[Optional[str], Optional[str]]:
+    """(normalised, E.164). A number without + is read as a number of its own country."""
+    if not value:
+        return None, None
+    try:
+        import phonenumbers
+        parsed = phonenumbers.parse(str(value), country)
+        if not phonenumbers.is_valid_number(parsed):
+            return None, None
+        e164 = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    except Exception:  # not a phone number
+        return None, None
+    normal = normalize_phone(e164)
+    return (normal, e164) if normal else (None, None)
+
+
+def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
+    """One open-data business as the record the database function expects, or None when it has no usable name."""
+    from app.integrations.prod.enricher import _email_belongs
+    from app.integrations.prod.field_extract import _email_ok, classify_social
+    from app.integrations.prod.free_discovery import _JUNK_NAME
+    from app.integrations.prod.quality import score_lead_detailed
+    from app.integrations.prod.utils import fingerprint
+    name = re.sub(r"\s+", " ", str(raw.get("name") or "").replace("\x00", "")).strip()[:200]
+    if len(name) < 2 or _JUNK_NAME.match(name):
+        return None
+    phone, e164 = _phone(raw.get("phone"), country)
+    website = str(raw.get("website") or "").replace("\x00", "").strip() or None
+    if website and not website.startswith("http"):
+        website = "https://" + website
+    domain = extract_domain(website)
+    if domain and any(domain == h or domain.endswith("." + h) for h in _SHARED_HOSTS):
+        domain = None
+    email = normalize_email(raw.get("email"))
+    if email and not (_DB_EMAIL.fullmatch(email) and _email_ok(email, domain or "")[0] and _email_belongs(email, domain, name)):
+        email = None  # often a directory's or another company's address
+    region = str(raw.get("region") or "").removeprefix(country + "-") or None
+    clean = {k: str(raw[k]).replace("\x00", "").strip() for k in ("street", "city", "postcode") if raw.get(k)}
+    lead = {
+        "name": name, "phone_normalized": phone, "phone_e164": e164, "website": website, "website_domain": domain, "email": email,
+        "address": ", ".join(x for x in (clean.get("street"), clean.get("city"), region, clean.get("postcode")) if x)[:500] or None,
+        "city": clean.get("city"), "state": region, "category": vertical, "source": "overture",
+        "source_url": f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}",
+        "fingerprint": fingerprint(name, e164, website),
+        "raw_data": {"overture_id": raw["id"], "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
+                     "social_links": {s["platform"]: s["url"] for s in map(classify_social, raw.get("socials") or []) if s}},
+    }
+    if not domain and not phone:
+        # Without a phone or own website the usual fingerprint is only the name, so two "City Dental" in different towns would be one.
+        lead["fingerprint"] = fingerprint(f"{name}|{lead['address'] or raw['id']}", None, website)
+    score, tier, reasoning, *_ = score_lead_detailed({**lead, "phone": e164, "business_status": "OPERATIONAL"}, vertical)
+    lead.update(score=int(score), tier=tier if tier in {"A", "B", "C"} else "C", reasoning=str(reasoning)[:500])
+    return lead
+
+
+def _has(lead: dict, contact: str) -> bool:
+    """The contact the customer pays for must still be there after cleaning."""
+    return bool({"phone": lead.get("phone_normalized"), "email": lead.get("email"), "website": lead.get("website"),
+                 "any": lead.get("phone_normalized") or lead.get("email") or lead.get("website")}[contact])
+
+
+# ---------------------------------------------------------------- jobs
+def _next(order: dict, kind: str, step: str, *, lane: int = 0, priority: int = 0) -> None:
+    from app.integrations.prod import jobs
+    jobs.submit(kind, {"order_id": order["id"], "tenant_id": order["tenant_id"], "lane": lane}, tenant_id=order["tenant_id"],
+                idempotency_key=f"bulk:{order['id']}:{step}", operation_kind=kind, actor_scope=order["id"], priority=priority, created_by="bulk-order")
+
+
+def _priority(order: dict) -> int:
+    """Small orders go first."""
+    return 2 if order["requested"] <= 500 else 1 if order["requested"] <= 5000 else 0
+
+
+def _load(order_id: str) -> Optional[dict]:
+    rows = _sb().table("bulk_orders").select("*").eq("id", order_id).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def _update(order_id: str, **values: Any) -> None:
+    _sb().table("bulk_orders").update({**values, "updated_at": _now()}).eq("id", order_id).execute()
+
+
+def _used_before(order: dict) -> int:
+    """Businesses this customer already received for the same search. They come first again, so the first page must reach past them."""
+    q = _sb().table("bulk_orders").select("delivered").eq("tenant_id", order["tenant_id"]).neq("id", order["id"])
+    for k in ("vertical", "country", "region", "city"):
+        q = q.eq(k, order[k]) if order.get(k) else q.is_(k, "null")
+    return sum(int(r["delivered"] or 0) for r in q.execute().data or [])
+
+
+def _save_items(order: dict, raws: list[dict]) -> None:
+    rows, order_id = [], order["id"]
+    for n, raw in enumerate(raws):
+        lead = to_lead(raw, order["vertical"], order["country"])
+        reason = "no_usable_name" if lead is None else None if _has(lead, order["require_contact"]) else "contact_not_usable"
+        rows.append({"order_id": order_id, "source_id": f"overture:{raw['id']}", "seq": int(order["scanned"]) + n,
+                     "lead": lead or {"name": raw.get("name")}, "state": "rejected" if reason else "waiting", "reason": reason})
+    for i in range(0, len(rows), 1000):
+        _sb().table("bulk_order_items").upsert(rows[i:i + 1000], on_conflict="order_id,source_id", ignore_duplicates=True, returning="minimal").execute()
+
+
+async def _find(order: dict) -> dict:
+    """Read the next page of the source. A repeat after a crash reads the same page, and rows that exist are left alone."""
+    need = order["requested"] - order["delivered"]
+    size = need + need // 3 + 300
+    size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
+    raws = await country_places(order["vertical"], order["country"], order.get("region"), order.get("city"), order["require_contact"],
+                                offset=order["scanned"], limit=size)
+    await asyncio.to_thread(_save_items, order, raws)
+    change = {"scanned": order["scanned"] + len(raws), "source_done": len(raws) < size, "status": "delivering", "updated_at": _now()}
+    # Only a still-running order moves on: the customer may have stopped it during the read.
+    await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
+    return {**order, **change}
+
+
+async def run(payload: dict) -> dict:
+    """Job ``bulk.run``: find and deliver for a short time, then queue the rest of the same order."""
+    order = await asyncio.to_thread(_load, str(payload["order_id"]))
+    if not order:
+        return {"ok": True, "status": "missing"}
+    started = time.monotonic()
+    while order["status"] in {"finding", "delivering"}:
+        if order["status"] == "finding":
+            await _find(order)
+        await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_deliver", {"p_order_id": order["id"], "p_limit": PART}).execute())
+        order = await asyncio.to_thread(_load, order["id"])
+        if order["status"] in {"finding", "delivering"} and time.monotonic() - started > SLICE_SECONDS:
+            await asyncio.to_thread(_next, order, "bulk.run", f"run:{order['delivered']}:{order['scanned']}:{int(time.time())}", priority=_priority(order))
+            break
+    # Lanes that are still running also pick up leads delivered later.
+    if order["fill_in"] and order["delivered"] and (order["fill_done"] or not order["fill_at"]) and order["status"] in {"completed", "quota", "stopped"}:
+        await asyncio.to_thread(start_fill, order)
+    return {"ok": True, "status": order["status"], "delivered": order["delivered"]}
+
+
+def start_fill(order: dict) -> None:
+    _update(order["id"], fill_at=_now(), fill_done=False)
+    for lane in range(FILL_LANES):
+        _next(order, "bulk.fill", f"fill:{lane}:{order['delivered']}:{int(time.time())}", lane=lane, priority=-1)
+
+
+async def fill(payload: dict) -> dict:
+    """Job ``bulk.fill``: read the websites of the next group of delivered leads, best first, then queue the next group."""
+    from app.integrations.prod.deferred_enrichment import run as enrich
+    order = await asyncio.to_thread(_load, str(payload["order_id"]))
+    if not order or not order["fill_in"]:
+        return {"ok": True, "status": "off"}
+    lane = int(payload.get("lane") or 0)
+
+    mine = [n for n in range(8) if n % FILL_LANES == lane]
+    rows = await asyncio.to_thread(lambda: _sb().table("bulk_order_items").select("source_id,seq,lead_id").eq("order_id", order["id"])
+                                   .eq("state", "delivered").is_("filled_at", "null").not_.is_("lead->>website", "null").in_("lane", mine)
+                                   .order("seq").limit(FILL_GROUP).execute().data or [])
+    if not rows:
+        counts = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_receipt", {"p_order_id": order["id"]}).execute())).data
+        if counts["filled_in"] >= counts["with_website"]:
+            await asyncio.to_thread(_update, order["id"], fill_done=True)
+        return {"ok": True, "status": "done"}
+    got = await enrich({"tenant_id": order["tenant_id"], "lead_ids": [r["lead_id"] for r in rows]})
+    await asyncio.to_thread(lambda: _sb().table("bulk_order_items").update({"filled_at": _now()})
+                            .eq("order_id", order["id"]).in_("source_id", [r["source_id"] for r in rows]).execute())
+    await asyncio.to_thread(_update, order["id"], fill_at=_now())
+    await asyncio.to_thread(_next, order, "bulk.fill", f"fill:{lane}:after:{rows[-1]['seq']}:{int(time.time())}", lane=lane, priority=-1)
+    return {"ok": True, "status": "running", **{k: got.get(k) for k in ("enriched", "failed")}}
+
+
+@to_async
+def watch(payload: dict | None = None) -> dict:
+    """Every few minutes: go on with orders whose job was lost (queue outage, source down three times). Gives up after a day."""
+    sb, now = _sb(), datetime.now(timezone.utc)
+    quiet = (now - timedelta(minutes=15)).isoformat()
+    stuck = sb.table("bulk_orders").select("*").in_("status", ["finding", "delivering"]).lt("updated_at", quiet).order("updated_at").limit(200).execute().data or []
+    for order in stuck:
+        if datetime.fromisoformat(order["created_at"].replace("Z", "+00:00")) < now - timedelta(days=1):
+            _update(order["id"], status="failed", error="The source could not be read for a day. Press Resume to try again.")
+        else:
+            _update(order["id"])  # quiet again for 15 minutes
+            _next(order, "bulk.run", f"run:watch:{int(time.time())}", priority=_priority(order))
+    unread = (sb.table("bulk_orders").select("*").eq("fill_in", True).eq("fill_done", False).gt("delivered", 0)
+              .in_("status", ["completed", "quota", "stopped"]).lt("fill_at", (now - timedelta(minutes=45)).isoformat()).limit(200).execute().data or [])
+    for order in unread:
+        start_fill(order)
+    return {"ok": True, "restarted": len(stuck), "refilled": len(unread)}
+
+
+# ---------------------------------------------------------------- used by the API
+class OrderError(ValueError):
+    pass
+
+
+def create(tenant_id: str, *, key: str, created_by: Optional[str], **wanted: Any) -> dict:
+    """Create the order once per key. The same key again returns the first order and queues nothing new."""
+    from app.integrations.prod.open_data import taxonomy_terms
+    sb = _sb()
+    same = sb.table("bulk_orders").select("*").eq("tenant_id", tenant_id).eq("idempotency_key", key).limit(1).execute().data
+    if same:
+        order = same[0]
+    else:
+        if not taxonomy_terms(wanted["vertical"]):
+            raise OrderError("Type an industry, for example dentist.")
+        active = sb.table("bulk_orders").select("id").eq("tenant_id", tenant_id).in_("status", ["finding", "delivering"]).execute().data or []
+        if len(active) >= MAX_ACTIVE:
+            raise OrderError(f"You already have {MAX_ACTIVE} orders running. Wait for one to finish or stop it.")
+        order = sb.table("bulk_orders").insert({"tenant_id": tenant_id, "idempotency_key": key, "created_by": created_by, **wanted}).execute().data[0]
+    if order["status"] == "finding" and not order["scanned"]:
+        _next(order, "bulk.run", "run:start", priority=_priority(order))  # also repairs an order whose job was never queued
+    return order
+
+
+def receipt(order: dict) -> dict:
+    counts = _sb().rpc("leadx_bulk_receipt", {"p_order_id": order["id"]}).execute().data or {}
+    adds_up = counts.get("found", 0) == sum(counts.get(k, 0) for k in ("delivered", "rejected", "already_yours", "waiting")) and counts.get("delivered") == order["delivered"]
+    return {**{k: order[k] for k in ("id", "vertical", "country", "region", "city", "require_contact", "requested", "status", "fill_in", "fill_done", "error", "created_at", "list_ready_at")},
+            **counts, "adds_up": adds_up or order["status"] in {"finding", "delivering"}, "short_by": max(0, order["requested"] - order["delivered"])}
+
+
+def get(tenant_id: str, order_id: str) -> Optional[dict]:
+    rows = _sb().table("bulk_orders").select("*").eq("id", order_id).eq("tenant_id", tenant_id).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def change(order: dict, action: str) -> dict:
+    """stop: deliver no more. resume: go on after a stop, a new plan or a new month. fill_on / fill_off: website reading."""
+    if action == "stop":
+        _sb().table("bulk_orders").update({"status": "stopped"}).eq("id", order["id"]).in_("status", ["finding", "delivering", "quota"]).execute()
+        _next(order, "bulk.run", f"run:stop:{int(time.time())}", priority=_priority(order))  # starts website reading for what was delivered
+    elif action == "resume" and order["status"] in {"stopped", "quota", "failed"}:
+        _update(order["id"], status="delivering", error=None)
+        _next(order, "bulk.run", f"run:resume:{order['delivered']}:{int(time.time())}", priority=_priority(order))
+    elif action == "fill_off":
+        _update(order["id"], fill_in=False)
+    elif action == "fill_on":
+        _update(order["id"], fill_in=True)
+        if order["delivered"] and not order["fill_in"]:
+            start_fill(order)
+    return _load(order["id"]) or order

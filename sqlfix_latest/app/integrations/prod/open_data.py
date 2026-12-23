@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import time
 from typing import Any, Optional
 
@@ -98,15 +99,20 @@ def _files(release: str) -> list[str]:
     return _files_cache[release]
 
 
-def _query(release: str, bbox: tuple[float, float, float, float], terms: list[str], limit: int, min_conf: float) -> list[dict]:
+def _connect():
     import duckdb
     home = os.getenv("LEADX_DUCKDB_HOME") or os.path.join(tempfile.gettempdir(), "leadx_duckdb")
     os.makedirs(home, exist_ok=True)
+    con = duckdb.connect(config={"home_directory": home, "extension_directory": home})
+    con.execute("INSTALL httpfs; LOAD httpfs; SET threads=16;")
+    return con
+
+
+def _query(release: str, bbox: tuple[float, float, float, float], terms: list[str], limit: int, min_conf: float) -> list[dict]:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", release):  # used in the bucket path
         raise ValueError("invalid Overture release")
-    con = duckdb.connect(config={"home_directory": home, "extension_directory": home})
+    con = _connect()
     try:
-        con.execute("INSTALL httpfs; LOAD httpfs; SET threads=16;")
         south, west, north, east = bbox
         like = " OR ".join(["taxonomy.primary ILIKE ?"] * len(terms)) or "FALSE"
         sql = f"""
@@ -168,3 +174,59 @@ async def overture_places(industry: str, location: str, *, bbox: Optional[tuple]
                     "confidence": r.get("confidence"), "category": r.get("category"), "overture_release": release})
     _query_cache[ckey] = (time.time(), [dict(r) for r in out])
     return out
+
+
+_COUNTRY_SCANS = threading.Semaphore(int(os.getenv("LEADX_COUNTRY_SCANS", "2")))  # each reads a whole country with up to 2 GB
+_HAS = {"phone": "phones[1] IS NOT NULL", "email": "emails[1] IS NOT NULL", "website": "websites[1] IS NOT NULL"}
+
+
+def _country_where(industry: str, country: str, region: Optional[str], city: Optional[str], contact: str) -> tuple[str, list[Any]]:
+    terms = taxonomy_terms(industry)
+    if not terms:
+        raise ValueError("unknown industry")
+    where = ["addresses[1].country = ?", "(" + " OR ".join(["taxonomy.primary ILIKE ?"] * len(terms)) + ")", "confidence >= ?",
+             "names.primary IS NOT NULL", "coalesce(operating_status, 'open') NOT IN ('closed', 'permanently_closed')"]
+    args: list[Any] = [country, *[f"%{t}%" for t in terms], float(os.getenv("OVERTURE_MIN_CONFIDENCE", "0.5"))]
+    if region:  # stored as "US-TX" and, for some rows, "TX"
+        where.append("upper(addresses[1].region) IN (?, ?)")
+        args += [f"{country}-{region.upper()}", region.upper()]
+    if city:
+        where.append("lower(addresses[1].locality) = ?")
+        args.append(city.strip().lower())
+    if contact in _HAS:
+        where.append(_HAS[contact])
+    return " AND ".join(where), args
+
+
+def _country_sql(sql: str, args: list[Any]) -> list[tuple]:
+    with _COUNTRY_SCANS:
+        con = _connect()
+        try:
+            con.execute("SET memory_limit='2GB'")
+            return con.execute(sql, args).fetchall()
+        finally:
+            con.close()
+
+
+async def count_country(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None) -> dict[str, int]:
+    """How many open businesses exist, and how many list each contact type. Reads a whole country in about 15 to 30 seconds."""
+    where, args = _country_where(industry, country, region, city, "any")
+    release = await latest_release()
+    row = (await asyncio.to_thread(_country_sql, f"SELECT count(*), {', '.join(f'count(*) FILTER ({_HAS[k]})' for k in _HAS)} FROM read_parquet(?) WHERE {where}",
+                                   [await asyncio.to_thread(_files, release), *args]))[0]
+    return dict(zip(("total", *_HAS), row))
+
+
+async def country_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None,
+                         contact: str = "any", *, offset: int = 0, limit: int = 1000) -> list[dict]:
+    """One page of a country, the most reachable businesses first. The order is fixed within a release, so pages do not overlap."""
+    where, args = _country_where(industry, country, region, city, contact)
+    release = await latest_release()
+    rows = await asyncio.to_thread(_country_sql, f"""
+        SELECT id, names.primary, confidence, phones[1], websites[1], emails[1], socials, addresses[1].freeform,
+               addresses[1].locality, addresses[1].region, addresses[1].postcode, taxonomy.primary
+        FROM read_parquet(?) WHERE {where}
+        ORDER BY {' + '.join(f'({v})::int' for v in _HAS.values())} DESC, confidence DESC, id LIMIT ? OFFSET ?""",
+        [await asyncio.to_thread(_files, release), *args, limit, offset])
+    keys = ("id", "name", "confidence", "phone", "website", "email", "socials", "street", "city", "region", "postcode", "category")
+    return [dict(zip(keys, r)) for r in rows]

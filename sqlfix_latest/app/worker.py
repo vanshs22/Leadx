@@ -374,6 +374,7 @@ async def _housekeeping() -> None:
         ("agent.goals.tick", 300, {"limit": 20}),
         ("signals.refresh", 900, {"limit": 100}),
         ("searches.alerts", 900, {"limit": 200}),
+        ("bulk.watch", 300, {}),
     ]
     started_at = time.monotonic()
     last: dict[str, float] = {kind: started_at for kind, _, _ in cron}

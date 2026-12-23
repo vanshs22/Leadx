@@ -197,7 +197,7 @@ export function Badge({ tone = "neutral", children, className = "" }: { tone?: T
 
 const STATUS_TONE: Record<string, Tone> = {
   active: "success", completed: "success", complete: "success", succeeded: "success", success: "success", healthy: "success", ok: "success", online: "success", won: "success", delivered: "success", verified: "success", approved: "success", connected: "success", paid: "success", sent: "success",
-  running: "brand", in_progress: "brand", processing: "brand", queued: "brand", pending: "neutral", scheduled: "brand", claimed: "brand", open: "brand", new: "brand", draft: "neutral",
+  finding: "brand", delivering: "brand", quota: "warn", running: "brand", in_progress: "brand", processing: "brand", queued: "brand", pending: "neutral", scheduled: "brand", claimed: "brand", open: "brand", new: "brand", draft: "neutral",
   partial: "warn", degraded: "warn", warning: "warn", paused: "warn", stale: "warn", retrying: "warn", trial: "warn", review: "warn", needs_review: "warn",
   failed: "danger", error: "danger", cancelled: "neutral", canceled: "neutral", lost: "danger", rejected: "danger", blocked: "danger", suspended: "danger", down: "danger", bounced: "danger", unhealthy: "danger", expired: "danger",
 };

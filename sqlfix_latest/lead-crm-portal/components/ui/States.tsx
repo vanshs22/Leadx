@@ -103,7 +103,7 @@ export function ErrorState({
   const message = details.message;
   const unavailable = details.retryable && details.action === "retry";
   return (
-    <div role="alert" className="card my-1 flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+    <div role="alert" className="notice card my-1 flex-wrap !items-center !justify-start gap-x-4 gap-y-3">
       <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${unavailable ? "bg-amber-500" : "bg-rust-500"}`} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-ink">{unavailable ? "LeadX is reconnecting" : "Couldn’t load this"}</p>

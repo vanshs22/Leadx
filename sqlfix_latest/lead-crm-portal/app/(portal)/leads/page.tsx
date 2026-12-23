@@ -1,6 +1,5 @@
 "use client";
 
-import { downloadCsv } from "@/lib/csv";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { crm, crmTools, LeadCard } from "@/lib/api";
@@ -16,7 +15,7 @@ import { useChangedIds, useLiveLoader } from "@/lib/live";
 import { VariableVirtualList } from "@/lib/VariableVirtualList";
 import { ErrorState, EmptyState, LoadingRows } from "@/components/ui/States";
 import { EvidenceNote, FreshnessNote } from "@/components/ui/SurfaceMeta";
-import { Avatar, PageHeader, FilterBar, Panel, Tabs, Drawer, Notice, KeyValue } from "@/components/ui/Primitives";
+import { Avatar, PageHeader, Pagination, FilterBar, Panel, Tabs, Drawer, Notice, KeyValue } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
 /** Rows come from two shapes (view vs search-run); both carry one of these. */
@@ -188,6 +187,14 @@ function LeadPreview({ lead }: { lead: any }) {
   );
 }
 
+const PAGE_SIZE = 50;
+const SERVER_SORT: Record<string, { sort: string; order: string }> = {
+  score_desc: { sort: "total_score", order: "desc" }, score_asc: { sort: "total_score", order: "asc" },
+  tier_asc: { sort: "tier", order: "asc" }, tier_desc: { sort: "tier", order: "desc" },
+  name_asc: { sort: "company_name", order: "asc" }, name_desc: { sort: "company_name", order: "desc" },
+  city_asc: { sort: "city", order: "asc" }, newest: { sort: "delivered_at", order: "desc" },
+};
+
 export default function LeadsPage() {
   const [leads, setLeads] = useState<LeadCard[]>([]);
   const [total, setTotal] = useState(0);
@@ -200,6 +207,7 @@ export default function LeadsPage() {
   const [tier, setTier] = useState("");
   const [stage, setStage] = useState("");
   const [sort, setSort] = useState("score_desc");
+  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [seqOpen, setSeqOpen] = useState(false);
   const [sequences, setSequences] = useState<any[]>([]);
@@ -226,7 +234,7 @@ export default function LeadsPage() {
     const tid = getTenantId();
     const request = smart && search.trim().length > 1
       ? crmTools.nlSearch(tid, search.trim()).then((r) => { setSmartNote(r.explanation || []); return r; })
-      : (setSmartNote([]), crm.leads(tid, { search: search || undefined, tier: tier || undefined, stage: stage || undefined, limit: 50 }));
+      : (setSmartNote([]), crm.leads(tid, { search: search || undefined, tier: tier || undefined, stage: stage || undefined, limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...SERVER_SORT[sort] }));
     request
       .then((r) => {
         setLeads(r.leads || []);
@@ -234,8 +242,9 @@ export default function LeadsPage() {
       })
       .catch((e) => { setLoadError(e); setMsg(""); })
       .finally(() => { loadedOnceRef.current = true; setLoading(false); });
-  }, [search, tier, stage, smart]);
+  }, [search, tier, stage, smart, sort, page]);
 
+  useEffect(() => { setPage(0); }, [search, tier, stage, smart, sort]);
   useEffect(() => {
     const timer = window.setTimeout(load, search ? (smart ? 600 : 220) : 0);
     return () => window.clearTimeout(timer);
@@ -322,11 +331,11 @@ export default function LeadsPage() {
 
   async function handleExport() {
     try {
-      const data = await crm.exportCsv(getTenantId(), {
+      setMsg("Preparing your file…");
+      await crm.exportCsv(getTenantId(), {
         tier: tier || undefined,
         stage: stage || undefined,
       });
-      downloadCsv(data.rows, data.filename || "leads.csv");
       setMsg("CSV downloaded");
     } catch (e: any) {
       setMsg(e.message);
@@ -477,6 +486,7 @@ export default function LeadsPage() {
             </table>
           </div>
         )}
+        {!smart && !loadError && total > PAGE_SIZE ? <div className="border-t border-line px-5 py-3"><Pagination page={page} pageCount={Math.ceil(total / PAGE_SIZE)} onPageChange={setPage} /></div> : null}
       </Panel>
 
       <Drawer open={!!preview} title={preview ? (preview.name || preview.company_name || "Unnamed business") : "Lead"} onClose={closePreview}>

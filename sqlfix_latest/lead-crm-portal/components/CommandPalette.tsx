@@ -34,6 +34,7 @@ interface Item {
 
 const NAV: Item[] = [
   { key: "nav:/dashboard", label: "Dashboard", hint: "Overview & next steps", href: "/dashboard" },
+  { key: "nav:/orders", label: "Order leads", hint: "Up to 50,000 at once", href: "/orders" },
   { key: "nav:/leads", label: "Leads", hint: "Call, email, export", href: "/leads" },
   { key: "nav:/contacts", label: "Contacts", hint: "People", href: "/contacts" },
   { key: "nav:/companies", label: "Companies", hint: "Accounts", href: "/companies" },

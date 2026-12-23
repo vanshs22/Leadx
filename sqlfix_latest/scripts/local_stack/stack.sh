@@ -15,7 +15,7 @@ trap cleanup EXIT
 rm -f "$TOOLS/pgdata/postmaster.pid"; mkdir -p "$TOOLS/pglog"
 "${RUNAS[@]}" "$PB/pg_ctl" -D "$TOOLS/pgdata" -o "-p $PGPORT -k $TOOLS/pglog -c listen_addresses=127.0.0.1 -c max_connections=300 -c fsync=off" -l "$TOOLS/pglog/pg.log" -w start >/dev/null || { echo "postgres failed"; exit 1; }
 if [ "${FRESH_DB:-1}" = 1 ]; then
-  "${PSQL[@]}" -c "drop database if exists leadx_e2e" -c "create database leadx_e2e" >/dev/null
+  "${PSQL[@]}" -c "drop database if exists leadx_e2e" -c "create database leadx_e2e encoding 'UTF8' template template0 lc_collate 'C' lc_ctype 'C'" >/dev/null
   "${PSQL[@]}" -d leadx_e2e -f "$HERE/supabase_shim.sql" >/dev/null 2>&1
   for f in "$ROOT"/supabase/migrations/*.sql; do "${PSQL[@]}" -d leadx_e2e -f "$f" >/dev/null 2>"$TOOLS/mig.err" || { echo "migration failed: $f"; cat "$TOOLS/mig.err"; exit 1; }; done
 fi

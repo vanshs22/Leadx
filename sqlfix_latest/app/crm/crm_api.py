@@ -489,13 +489,14 @@ async def list_leads(
             q = q.gte("delivered_at", (datetime.now(timezone.utc) - timedelta(days=min(int(delivered_since_days), 3650))).isoformat())
         desc = order.lower() != "asc"
         sort_field = sort if sort in (
-            "delivered_at", "total_score", "company_name", "next_action_at", "priority"
+            "delivered_at", "total_score", "company_name", "next_action_at", "priority", "tier", "city"
         ) else "delivered_at"
         # Keyset pagination is the scalable path for large tenants. Offset remains
         # backwards compatible, but cursor mode avoids walking/skipping thousands
         # of rows on deep pages. Cursor is intentionally limited to the stable
         # delivered_at/id ordering used by the primary CRM queue.
-        q = q.order(sort_field, desc=desc)
+        # A bulk order gives 500 leads the same delivered_at: without the id as second key, pages repeat some leads and skip others.
+        q = q.order(sort_field, desc=desc, nullsfirst=False).order("assignment_id", desc=desc)
         if cursor and sort_field == "delivered_at":
             try:
                 raw = json.loads(base64.urlsafe_b64decode(cursor.encode()+b"===").decode())

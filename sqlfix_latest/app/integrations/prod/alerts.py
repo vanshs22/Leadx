@@ -113,15 +113,8 @@ def check_tenant_zero_deliveries(days: int = 7) -> list[str]:
     try:
         sb = get_supabase()
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        tenants = (
-            sb.table("tenants")
-            .select("id, name")
-            .eq("status", "active")
-            .limit(100)
-            .execute()
-            .data
-            or []
-        )
+        from app.memory.paging import all_rows
+        tenants = all_rows(lambda: sb.table("tenants").select("id, name").eq("status", "active").order("id"))
         for t in tenants:
             tid = t["id"]
             # Has active ICP?
@@ -146,10 +139,10 @@ def check_tenant_zero_deliveries(days: int = 7) -> list[str]:
             )
             count = recent.count if recent.count is not None else len(recent.data or [])
             if count == 0:
-                alerts.append(
-                    f"Tenant '{t.get('name') or tid[:8]}' has active ICPs but "
-                    f"0 deliveries in {days}d"
-                )
+                alerts.append(t.get("name") or tid[:8])
+        if alerts:  # one message, so 300 quiet customers do not send 300 messages
+            more = f" and {len(alerts) - 20} more" if len(alerts) > 20 else ""
+            alerts = [f"{len(alerts)} customers have active ICPs but 0 deliveries in {days}d: {', '.join(alerts[:20])}{more}"]
     except Exception as e:
         logger.debug("zero delivery check: %s", e)
     return alerts

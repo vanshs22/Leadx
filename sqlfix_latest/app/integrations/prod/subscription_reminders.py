@@ -81,10 +81,15 @@ async def run_reminders(now: Optional[datetime] = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     lo = (now - timedelta(days=EXPIRED_WINDOW_DAYS)).isoformat()
     hi = (now + timedelta(days=5)).isoformat()
-    tenants = (await aexec(_sb().table("tenants")
-               .select("id,plan,billing_status,billing_cancel_at_period_end,stripe_current_period_end")
-               .gte("stripe_current_period_end", lo).lte("stripe_current_period_end", hi)
-               .limit(1000))).data or []
+    tenants: list[dict] = []
+    while True:  # Supabase returns at most 1,000 rows per request
+        page = (await aexec(_sb().table("tenants")
+                .select("id,plan,billing_status,billing_cancel_at_period_end,stripe_current_period_end")
+                .gte("stripe_current_period_end", lo).lte("stripe_current_period_end", hi)
+                .order("id").range(len(tenants), len(tenants) + 999))).data or []
+        tenants += page
+        if len(page) < 1000:
+            break
 
     sent = skipped = 0
     for t in tenants:

@@ -12,12 +12,26 @@ better than a lost one (upserts make the overlap harmless).
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from app.integrations.prod.jobs import register
 from app.layers.telemetry import emit as emit_telemetry, error_code as telemetry_error_code
 
 logger = logging.getLogger("lead_engine.job_handlers")
+
+
+async def _drain(step, limit: int, seen: str, seconds: float = 600) -> dict:
+    """Repeat a batch job until nothing is due. One batch per tick left customers waiting for hours once there were hundreds.
+    Every ``step`` moves its rows forward before it returns, so the next batch is new work."""
+    end, rounds, total = time.monotonic() + seconds, 0, {}
+    while True:
+        got = await step(limit=limit)
+        rounds += 1
+        for k, v in got.items():
+            total[k] = total.get(k, 0) + v if isinstance(v, int) and not isinstance(v, bool) else v
+        if int(got.get(seen) or 0) < limit or time.monotonic() > end:
+            return {**total, "rounds": rounds}
 
 
 @register("pipeline.run")
@@ -94,7 +108,7 @@ async def _pipeline_run(payload: dict) -> dict:
 async def _schedules_tick(payload: dict) -> dict:
     from app.integrations.prod.schedules import tick
 
-    return await tick(limit=int(payload.get("limit") or 25))
+    return await _drain(tick, int(payload.get("limit") or 25), "due", 120)
 
 
 @register("pipeline.run_all_icps")
@@ -188,7 +202,7 @@ async def _email_bulk_filtered(payload: dict) -> dict:
 async def _sequences_process_due(payload: dict) -> dict:
     from app.integrations.prod.sequences import process_due_sends
 
-    return await process_due_sends(limit=int(payload.get("limit") or 200))
+    return await _drain(process_due_sends, int(payload.get("limit") or 200), "processed")
 
 
 @register("alerts.run")
@@ -236,6 +250,27 @@ async def _leads_enrich_deferred(payload: dict) -> dict:
     return await run(payload)
 
 
+@register("bulk.run")
+async def _bulk_run(payload: dict) -> dict:
+    from app.integrations.prod.bulk_orders import run
+
+    return await run(payload)
+
+
+@register("bulk.fill")
+async def _bulk_fill(payload: dict) -> dict:
+    from app.integrations.prod.bulk_orders import fill
+
+    return await fill(payload)
+
+
+@register("bulk.watch")
+async def _bulk_watch(payload: dict) -> dict:
+    from app.integrations.prod.bulk_orders import watch
+
+    return await watch(payload)
+
+
 @register("operator.prospect")
 async def _operator_prospect(payload: dict) -> dict:
     from app.integrations.prod.operator_pipeline import run_operator_prospecting
@@ -264,7 +299,7 @@ def registered_kinds() -> list[str]:
 @register("autonomous.campaign_tick")
 async def _autonomous_campaign_tick(payload: dict) -> dict:
     from app.integrations.prod.autonomous_campaigns import tick
-    return await tick(limit=int(payload.get("limit") or 10))
+    return await _drain(tick, int(payload.get("limit") or 10), "due", 120)
 
 
 @register("autonomous.campaign_run")
@@ -281,7 +316,7 @@ async def _inbound_imap_poll(payload: dict) -> dict:
 @register("webhooks.deliver")
 async def _webhooks_deliver(payload: dict) -> dict:
     from app.integrations.prod.webhooks import deliver_due
-    return await deliver_due(limit=int(payload.get("limit") or 100))
+    return await _drain(deliver_due, int(payload.get("limit") or 100), "processed", 300)
 
 
 @register("integration.push_assignment")

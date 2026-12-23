@@ -1,6 +1,5 @@
 "use client";
 
-import { downloadCsv } from "@/lib/csv";
 import { useEffect, useState } from "react";
 import { crm, ReportsSummary } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
@@ -72,12 +71,7 @@ export default function ReportsPage() {
   async function exportCsv() {
     setExporting(true);
     try {
-      const res = await crm.exportCsv(getTenantId());
-      if (!res.rows?.length) {
-        setError(new Error("No leads to export yet"));
-        return;
-      }
-      downloadCsv(res.rows, res.filename || "leads.csv");
+      await crm.exportCsv(getTenantId());
     } catch (caught) {
       setError(caught);
     } finally {

@@ -224,11 +224,12 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const subject = session?.user?.id || null;
   const method = String(init?.method || "GET").toUpperCase();
   const safeRead = method === "GET" || method === "HEAD";
+  const cacheable = safeRead && init?.cache !== "no-store"; // progress and counts must be read fresh
   const primaryKey = cacheKey(bases[0], path, subject);
   const initialHeaders = new Headers(init?.headers);
   const requestId = createPortalRequestId(initialHeaders.get("X-Request-ID"));
 
-  if (safeRead) {
+  if (cacheable) {
     const cached = GET_CACHE.get(primaryKey);
     if (cached) {
       const now = Date.now();
@@ -340,7 +341,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (safeRead) GET_INFLIGHT.set(primaryKey, run as Promise<unknown>);
   try {
     const value = await run;
-    if (safeRead && cacheEpochAtStart === GET_CACHE_EPOCH) GET_CACHE.set(primaryKey, { value, expiresAt: Date.now() + GET_CACHE_TTL_MS, staleUntil: Date.now() + GET_STALE_MS });
+    if (cacheable && cacheEpochAtStart === GET_CACHE_EPOCH) GET_CACHE.set(primaryKey, { value, expiresAt: Date.now() + GET_CACHE_TTL_MS, staleUntil: Date.now() + GET_STALE_MS });
     return value;
   } finally {
     if (safeRead && GET_INFLIGHT.get(primaryKey) === run) GET_INFLIGHT.delete(primaryKey);
@@ -836,11 +837,11 @@ export const crm = {
   reportsSummary: (tenantId: string) => api<ReportsSummary>(`/crm/${tenantId}/reports/summary`),
   reports: (tenantId: string) => api<ReportsSummary>(`/crm/${tenantId}/reports/summary`),
 
-  // Returns JSON rows — the leads page builds the CSV client-side itself.
-  exportCsv: (tenantId: string, params: Record<string, string | undefined> = {}) => {
+  /** Every matching lead, streamed by the server, with no row limit. */
+  exportCsv: (tenantId: string, params: { tier?: string; stage?: string; order_id?: string } = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => v && q.set(k, v));
-    return api<{ rows: any[]; filename?: string }>(`/crm/${tenantId}/export/csv?${q}`);
+    return downloadAuthed(`/crm/${tenantId}/leads-export.csv?${q}`, "leads.csv");
   },
 
   // Raw CSV response — the endpoint now requires a Bearer token, which
@@ -1229,6 +1230,25 @@ export const crmMissions = {
 };
 
 /** Lead tools: natural-language search, data quality, duplicates and merge, website change detection. */
+export type BulkOrder = {
+  id: string; vertical: string; country: string; region: string | null; city: string | null; require_contact: string; requested: number;
+  status: "finding" | "delivering" | "quota" | "completed" | "stopped" | "failed"; fill_in: boolean; fill_done: boolean; error: string | null; created_at: string;
+  found: number; delivered: number; rejected: number; already_yours: number; waiting: number; filled_in: number; with_website: number;
+  reasons: Record<string, number>; adds_up: boolean; short_by: number;
+};
+export type BulkSearch = { vertical: string; country: string; region: string; city: string };
+export type BulkCount = { status: "counting" } | { status: "ready"; total: number; phone: number; email: number; website: number; quota_left: number };
+
+export const crmOrders = {
+  count: (tenantId: string, search: BulkSearch) =>
+    api<BulkCount>(`/crm/${tenantId}/bulk-orders/count?${new URLSearchParams(search)}`, { cache: "no-store" }),
+  create: (tenantId: string, body: BulkSearch & { require_contact: string; requested: number; fill_in: boolean; key: string }) =>
+    api<BulkOrder>(`/crm/${tenantId}/bulk-orders`, { method: "POST", body: JSON.stringify(body) }),
+  list: (tenantId: string) => api<{ orders: BulkOrder[] }>(`/crm/${tenantId}/bulk-orders`, { cache: "no-store" }),
+  change: (tenantId: string, id: string, action: "stop" | "resume" | "fill_on" | "fill_off") =>
+    api<BulkOrder>(`/crm/${tenantId}/bulk-orders/${id}/change`, { method: "POST", body: JSON.stringify({ action }) }),
+};
+
 export const crmTools = {
   nlSearch: (tenantId: string, query: string, limit = 50) =>
     api<{ interpreted_as: Record<string, unknown>; explanation: string[]; total: number; leads: LeadCard[] }>(

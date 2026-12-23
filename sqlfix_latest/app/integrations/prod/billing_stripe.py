@@ -159,12 +159,9 @@ def report_usage_for_period(
 async def report_all_tenants(period: Optional[str] = None) -> list[dict]:
     """Cron: report usage for every tenant with Stripe IDs."""
     sb = _sb()
-    tenants = (
-        (await aexec(sb.table("tenants")
-        .select("id")
-        .eq("status", "active")))
-        .data or []
-    )
+    from app.memory.paging import all_rows
+    from app.services.aio import offload
+    tenants = await offload(all_rows, lambda: sb.table("tenants").select("id").eq("status", "active").order("id"))
     # Filter those with stripe fields
     results = []
     for t in tenants:
