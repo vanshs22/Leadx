@@ -49,7 +49,8 @@ async def _washington_contractors(c, industry, city, limit):
         return []
     where = "contractorlicensestatus='ACTIVE'"
     if trade:
-        where += f" and upper(specialtycode1desc) like {_quote('%' + trade + '%')}"
+        like = _quote("%" + trade + "%")  # plumbers and electricians are a licence type, the other trades a specialty
+        where += f" and (upper(specialtycode1desc) like {like} or upper(contractorlicensetypecodedesc) like {like})"
     if city:
         where += f" and upper(city)={_quote(city.upper())}"
     rows = await _socrata(c, "data.wa.gov", "m8qx-ubtq", where, "contractorlicensenumber", limit)
@@ -115,6 +116,20 @@ async def _norway(c, industry, city, limit):
         if len(units) < 1000:
             break
     return out
+
+
+# What each free source can fill in. The score is 25 for each of phone, email, owner and website it gives.
+CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25 * len(g.split())} for n, c, t, g in (
+    ("Overture Maps", "Worldwide", "All", "phone email website"),
+    ("Washington contractors", "US: Washington", "Contractors", "phone owner"),
+    ("Seattle licences", "US: Seattle", "Most trades", "phone"),
+    ("Pennsylvania childcare", "US: Pennsylvania", "Childcare", "phone email"),
+    ("New York childcare", "US: New York", "Childcare", "phone owner"),
+    ("Norway business register", "Norway", "Dentists, trades, salons", "phone email website"),
+    ("Mexico DENUE", "Mexico", "Most trades", "phone email website"),
+    ("BC city licences", "Canada: Burnaby, Victoria, Maple Ridge, Coquitlam, Delta", "Most trades", "phone email"),
+    ("Calgary licences", "Canada: Calgary", "Salons and some trades", ""),
+)]
 
 
 def _sources(country: str, region: Optional[str]) -> list:

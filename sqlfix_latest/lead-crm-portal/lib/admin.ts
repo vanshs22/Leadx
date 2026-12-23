@@ -180,6 +180,7 @@ export const admin = {
     adminApi(`/leads/v2/admin/runs${tenantId ? `?tenant_id=${tenantId}` : ""}`),
 
   // Keys
+  sources: (): Promise<{ sources: { name: string; covers: string; trades: string; gives: string[]; score: number }[] }> => adminApi("/leads/v2/admin/sources"),
   keys: () => adminApi("/leads/v2/admin/keys"),
   addKey: (body: Record<string, unknown>) =>
     adminApi("/leads/v2/keys/add", { method: "POST", body: JSON.stringify(body) }),

@@ -1867,6 +1867,12 @@ def set_key_cap(key_id: str, req: KeyCapRequest):
     return {"ok": True}
 
 
+@router.get("/admin/sources")
+def list_sources():
+    from app.integrations.prod.public_registers import CATALOG
+    return {"sources": CATALOG}
+
+
 @router.get("/admin/keys")
 def list_keys():
     from app.memory.supabase_client import get_supabase

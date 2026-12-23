@@ -51,3 +51,22 @@ def test_the_same_business_twice_is_kept_once():
     rows = [_row("a", i, "", "Smile Dental", street="1 Main St") for i in range(2)]
     rows += [_row("a", i, "", "Consultorio Dental", street="Av Juarez") for i in (3, 4)]
     assert len(_unique(rows)) == 3
+
+
+def test_washington_plumbers_are_found_by_licence_type():
+    import asyncio
+
+    from app.integrations.prod import public_registers as p
+
+    asked = []
+
+    async def fake(c, host, dataset, where, order, limit):
+        asked.append(where)
+        return []
+
+    real, p._socrata = p._socrata, fake
+    try:
+        asyncio.run(p._washington_contractors(None, "plumber", "Seattle", 5))
+    finally:
+        p._socrata = real
+    assert "contractorlicensetypecodedesc) like '%PLUMB%'" in asked[0]

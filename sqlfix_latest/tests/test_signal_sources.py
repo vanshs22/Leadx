@@ -46,3 +46,11 @@ def test_a_job_word_stuck_to_a_name_is_removed():
     from app.integrations.prod.field_extract import extract_all
     people = extract_all("<p>President: Bartholomew Freeze Vice President: Bryan Mahoney</p>", "https://acmelaw.com")["people"]
     assert [p["name"] for p in people if "Vice" in p["name"]] == [] and any(p["name"] == "Bartholomew Freeze" for p in people)
+
+
+@pytest.mark.parametrize("html", [
+    "<h4>Henry Schein</h4><p>DENTAL SOLUTIONS PARTNER</p>",
+    "<p>Board President: Corrin Hatala President-Elect: Ryan Sheahan</p>"])
+def test_vendor_partners_and_glued_titles_are_not_owners(html):
+    from app.integrations.prod.field_extract import extract_all
+    assert not [p["name"] for p in extract_all(html, "https://acmelaw.com")["people"] if "Schein" in p["name"] or "Elect" in p["name"]]

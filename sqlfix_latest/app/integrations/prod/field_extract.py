@@ -366,7 +366,8 @@ def _clean_person(name: str, page: str = "") -> str | None:
     if not 2 <= len([x for x in parts if not re.fullmatch(r"[A-Z]\.", x)]) <= 3:
         # "Dr. Ortiz" alone is a surname without a first name: not enough to personalise on.
         return None
-    if any(x.lower().strip(".,") in _NOT_NAME for x in parts):
+    # "Corrin Hatala President-Elect": a job title glued to the name. Real hyphenated surnames carry none of these.
+    if any(x.lower().strip(".,") in _NOT_NAME or {"president", "elect"} & set(x.lower().split("-")) for x in parts):
         return None
     if not all(re.fullmatch(rf"{_NAME_WORD}|[A-Z]\.", x) for x in parts):
         return None
@@ -446,7 +447,7 @@ _CARD_JOB = (r"(owner|founder|co-?founder|ceo|coo|cfo|cto|president|principal|pa
 # A job title starts with the job, or with at most three describing words, and nothing but punctuation or of/at/and follows it.
 # "Doctor Referrals", "Your Food Truck's Tech Partner" and "Meet your dentist" are menu entries and slogans.
 _CARD_TITLE = re.compile(rf"^(?!(?:your|our|my|meet|the|find|become|see|ask)\b)(?:[\w&'’-]+[\s,]+){{0,3}}?{_CARD_JOB}s?(?=\s*$|\s*[,&•·|/()–—-]|\s+(?:of|at|and|for)\b)", re.I)
-_VENDOR_PARTNER = re.compile(r"\b(tech|technology|payment|care|insurance|trusted|preferred|media|delivery|business|channel|referral)\s+partner", re.I)
+_VENDOR_PARTNER = re.compile(r"\b(tech|technology|payment|care|insurance|trusted|preferred|media|delivery|business|channel|referral|solutions|supply)\s+partner", re.I)
 
 
 def people_from_cards(blocks: list[str], site: str = "") -> list[dict]:
