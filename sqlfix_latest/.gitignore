@@ -19,3 +19,9 @@ scripts/live_qa/.state/
 # local_stack test output
 e2e_results.json
 pipeline_results.json
+
+# local_stack browser output
+browser_journeys.json
+browser_public.json
+browser_responsive.json
+browser_walk.json
