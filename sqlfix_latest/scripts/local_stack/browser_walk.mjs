@@ -34,7 +34,7 @@ async function walk(role, paths, page, state) {
     results.push({ role, path: p, status, h1: title.trim().slice(0, 50), flags, bad: [...new Set(state.bad)].slice(0, 6) });
   }
 }
-const clientPaths = ["dashboard", "growth", "today", "intelligence", "approvals", "search", "leads", "companies", "contacts", "duplicates", "deals", "pipeline", "sequences", "automations", "agents", "compose", "replies", "reports", "reports/deals", "revenue", "import", "logs", "notifications", "team", "settings", "settings/billing", "settings/email", "settings/integrations", "onboarding"].map(x => "/" + x);
+const clientPaths = ["dashboard", "growth", "today", "intelligence", "approvals", "search", "leads", "companies", "contacts", "duplicates", "deals", "pipeline", "sequences", "automations", "agents", "compose", "replies", "reports", "reports/deals", "revenue", "import", "logs", "notifications", "team", "settings", "settings/billing", "settings/email", "settings/integrations", "onboarding", "helpers", "orders", "fetching", "plays", "docs", "activities"].map(x => "/" + x);
 const adminPaths = fs.readdirSync(new URL("../../lead-crm-portal/app/(admin)/admin", import.meta.url).pathname, { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== "login").map(d => "/admin/" + d.name).concat(["/admin"]);
 let s = await session("client"); await login(s.page, "/login", seed.client_email); await walk("client", clientPaths, s.page, s.state); await s.b.close();
 s = await session("admin"); await login(s.page, "/admin/login", seed.admin_email); await walk("admin", adminPaths, s.page, s.state);
