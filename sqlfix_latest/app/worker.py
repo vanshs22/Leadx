@@ -570,6 +570,13 @@ async def _loop(concurrency: int, kinds: list[str] | None, policy=None) -> None:
     )
 
 
+async def _check_readers() -> None:
+    if os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes", "on"):
+        return  # offline validation starts no browsers
+    from app.integrations.prod.reader_check import check_and_report
+    await check_and_report()
+
+
 async def main_async(concurrency: int, kinds: list[str] | None) -> None:
     from app.core.runtime_config import validate_runtime_configuration
     from app.integrations.prod import jobs
@@ -617,6 +624,7 @@ async def main_async(concurrency: int, kinds: list[str] | None) -> None:
         _loop(concurrency, kinds, policy),
         _housekeeping(),
         _heartbeat_loop(concurrency, kinds, policy),
+        _check_readers(),
     )
 
 

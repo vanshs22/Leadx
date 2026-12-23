@@ -231,6 +231,15 @@ def ensure_crawl4ai_dir() -> None:
             continue
 
 
+def crawl4ai_browser_config():
+    from crawl4ai import BrowserConfig
+    config = BrowserConfig(browser_type="chromium", headless=True, verbose=False)
+    # Crawl4AI defaults to the installed Google Chrome channel; use the
+    # Playwright-managed Chromium binary instead.
+    config.chrome_channel = None
+    return config
+
+
 async def fetch_crawl4ai(url: str) -> dict:
     """Render a public page and return every useful result representation.
 
@@ -247,12 +256,8 @@ async def fetch_crawl4ai(url: str) -> dict:
         return out
     try:
         ensure_crawl4ai_dir()
-        from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
-        browser_config = BrowserConfig(browser_type="chromium", headless=True, verbose=False)
-        # Crawl4AI defaults to the installed Google Chrome channel; use the
-        # Playwright-managed Chromium binary instead.
-        browser_config.chrome_channel = None
-        async with AsyncWebCrawler(config=browser_config, verbose=False) as crawler:
+        from crawl4ai import AsyncWebCrawler, CacheMode, CrawlerRunConfig
+        async with AsyncWebCrawler(config=crawl4ai_browser_config(), verbose=False) as crawler:
             seen: dict[str, bool] = {}
 
             async def gate(route):  # same per-request SSRF gate as fetch_engine._browser_fetch: redirects and subrequests included

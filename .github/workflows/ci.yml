@@ -58,4 +58,11 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - run: docker build --pull -t leadx-ci:${{ github.sha }} .
       - run: docker run -d --name leadx-health -e PORT=8000 -p 8000:8000 leadx-ci:${{ github.sha }}
-      - run: for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health/ready && exit 0 || sleep 2; done; docker logs leadx-health; exit 1
+      - name: App starts and answers
+        run: for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/health/live && exit 0 || sleep 2; done; docker logs leadx-health; exit 1
+      - name: Readiness refuses traffic and names the database (this job has none)
+        run: |
+          code=$(curl -s -o ready.json -w '%{http_code}' http://127.0.0.1:8000/health/ready); cat ready.json
+          test "$code" = 503 && jq -e '.ok == false and .db == false and .components.db.ok == false and .components.bootstrap.ok and .components.routes.ok' ready.json
+      - name: Every page reader works inside the image
+        run: docker exec leadx-health python -m app.integrations.prod.reader_check
