@@ -336,7 +336,7 @@ async def _delivery_outbox(payload: dict) -> dict:
 @register("quality.guarantee_tick")
 async def _quality_guarantee_tick(payload: dict) -> dict:
     from app.integrations.prod.credits import run_quality_guarantee_tick
-    return await run_quality_guarantee_tick(limit=int(payload.get("limit") or 250))
+    return await run_quality_guarantee_tick(limit=int(payload.get("limit") or 500))
 
 
 @register("scoreboard.refresh")

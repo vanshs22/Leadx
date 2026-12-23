@@ -69,3 +69,39 @@ async def test_a_batch_job_stops_at_its_time_limit():
     async def endless(limit):
         return {"due": limit}
     assert (await job_handlers._drain(endless, 25, "due", seconds=0))["rounds"] == 1
+
+
+async def test_every_due_automation_event_is_handed_off(monkeypatch, fake_supabase):
+    from app.integrations.prod import automation_engine as engine, jobs
+    fake_supabase.store.update(
+        automation_events=[{"id": f"e{n:04d}", "tenant_id": f"t{n}", "event_type": "lead.assigned", "status": "queued",
+                            "available_at": "2000-01-01T00:00:00+00:00", "created_at": "2000-01-01"} for n in range(1500)],
+        workflow_definitions=[{"id": f"w{n}", "tenant_id": f"t{n}", "trigger_type": "lead.assigned", "enabled": True,
+                               "version": 1, "graph": {}} for n in range(0, 1500, 2)])
+    monkeypatch.setattr(engine, "_sb", lambda: fake_supabase)
+    keys = []
+    monkeypatch.setattr(jobs, "submit", lambda *a, **k: keys.append(k["idempotency_key"]) or {"outcome": "accepted", "job_id": "j"})
+    result = await engine.dispatch_due_events(100)
+    assert result["dispatched"] == len(set(keys)) == 750 and result["scanned"] == 1500
+
+
+async def test_the_quality_check_refunds_only_dead_addresses(monkeypatch, fake_supabase):
+    from datetime import datetime, timezone
+    from app.integrations.prod import credits, email_outreach
+    when = datetime.now(timezone.utc).isoformat()
+    fake_supabase.store.update(
+        lead_assignments=[{"id": f"a{n:04d}", "tenant_id": "t", "lead_id": f"l{n}", "delivered_at": when} for n in range(1200)],
+        enrichment=[{"lead_id": f"l{n}", "email": f"x@{'dead' if n == 1100 else 'ok'}.com"} for n in range(1200)])
+    monkeypatch.setattr(credits, "_sb", lambda: fake_supabase)
+    credited = []
+
+    async def deliverable(email):
+        return "dead" not in email
+
+    async def credit(tenant, assignment, kind, detail=None):
+        credited.append((assignment, kind))
+        return {"credited": 1}
+    monkeypatch.setattr(email_outreach, "email_deliverable", deliverable)
+    monkeypatch.setattr(credits, "credit_dead_contact", credit)
+    result = await credits.run_quality_guarantee_tick()
+    assert result["checked"] == 1200 and credited == [("a1100", "dead_email")]

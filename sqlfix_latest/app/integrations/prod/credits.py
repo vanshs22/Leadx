@@ -4,11 +4,12 @@ Trust/SLA feature — refund quota, log credit reason.
 """
 from __future__ import annotations
 
-from app.services.aio import aexec, to_async
+from app.services.aio import aexec, offload, to_async
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from app.memory.paging import all_rows
 from app.memory.supabase_client import get_supabase
 
 logger = logging.getLogger("lead_engine.credits")
@@ -162,36 +163,38 @@ async def verify_and_credit_if_dead(
     return {"ok": True, "credited": 0, "checks": results}
 
 
-async def run_quality_guarantee_tick(limit: int = 250) -> dict:
-    """Daily SLA sweep for recently delivered leads.
+async def run_quality_guarantee_tick(limit: int = 500) -> dict:
+    """Daily SLA sweep for every lead delivered in the last 14 days; ``limit`` is the page size.
 
     Hard verification failures are credited once; explicit client bad-lead reports
-    are already idempotently credited by credit_dead_contact. The 14-day window
-    is bounded so old assignments never trigger surprise refunds.
+    are already idempotently credited by credit_dead_contact.
     """
     sb=_sb(); now=datetime.now(timezone.utc); cutoff=(now-timedelta(days=14)).isoformat()
-    rows=(await aexec(sb.table("lead_assignments").select("id,tenant_id,lead_id,delivered_at").gte("delivered_at",cutoff).lte("delivered_at",now.isoformat()).limit(limit))).data or []
-    checked=0; credited=0
-    from app.integrations.prod.verify import verify_phone_twilio, verify_email_full
-    for a in rows:
-        checked+=1
-        lead=((await aexec(sb.table("leads_global").select("phone_e164,phone_normalized").eq("id",a["lead_id"]).limit(1))).data or [])
-        enr=((await aexec(sb.table("enrichment").select("email").eq("lead_id",a["lead_id"]).limit(1))).data or [])
-        phone=(lead[0].get("phone_e164") or lead[0].get("phone_normalized")) if lead else None
-        email=enr[0].get("email") if enr else None
-        if phone:
+    # The phone lookup is paid, so only new deliveries get it. shortcut: missed if the worker is down two days.
+    fresh=(now-timedelta(days=2)).isoformat()
+    rows=await offload(all_rows, lambda: sb.table("lead_assignments").select("id,tenant_id,lead_id,delivered_at").gte("delivered_at",cutoff).lte("delivered_at",now.isoformat()).order("id"), limit)
+    credited=0
+    from app.integrations.prod.email_outreach import email_deliverable
+    from app.integrations.prod.utils import is_valid_email
+    from app.integrations.prod.verify import verify_phone_twilio
+    for start in range(0, len(rows), limit):
+        page=rows[start:start+limit]; ids=[a["lead_id"] for a in page]
+        leads={r["id"]:r for r in (await aexec(sb.table("leads_global").select("id,phone_e164,phone_normalized").in_("id",ids))).data or []}
+        emails={r["lead_id"]:r.get("email") for r in (await aexec(sb.table("enrichment").select("lead_id,email").in_("lead_id",ids))).data or []}
+        for a in page:
+            lead=leads.get(a["lead_id"]) or {}
+            phone=lead.get("phone_e164") or lead.get("phone_normalized")
+            email=emails.get(a["lead_id"])
             try:
-                v=await verify_phone_twilio(phone)
-                if v.get("valid") is False:
-                    r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_phone",v); credited += int(r.get("credited") or 0); continue
+                if phone and str(a.get("delivered_at") or "")>=fresh:
+                    v=await verify_phone_twilio(phone)
+                    if v.get("valid") is False:
+                        r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_phone",v); credited += int(r.get("credited") or 0); continue
+                # email_deliverable says yes when our own DNS is down, so an outage cannot refund good leads.
+                if email and is_valid_email(email) and not await email_deliverable(email):
+                    r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_email",{"email":email,"mx_ok":False}); credited += int(r.get("credited") or 0)
             except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-        if email:
-            try:
-                v=await verify_email_full(email)
-                if v.get("valid") is False and v.get("syntax_ok"):
-                    r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_email",v); credited += int(r.get("credited") or 0)
-            except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-    return {"ok":True,"checked":checked,"credited":credited,"window_days":14}
+    return {"ok":True,"checked":len(rows),"credited":credited,"window_days":14}
 
 
 @to_async

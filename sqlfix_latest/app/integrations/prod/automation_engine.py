@@ -6,6 +6,7 @@ no arbitrary code execution and no unbounded recursion.
 """
 from __future__ import annotations
 import logging, os, socket
+import time
 from datetime import datetime, timezone, timedelta
 from typing import Any
 from app.services.aio import aexec, offload
@@ -340,14 +341,31 @@ async def update_execution(execution_id: str, *, status: str, error: str | None 
         logger.warning("automation execution outcome persistence failed id=%s", execution_id, exc_info=True)
 
 
-async def dispatch_due_events(limit: int = 100) -> dict:
-    """Turn due source events into one durable job handoff per event."""
+async def dispatch_due_events(limit: int = 100, seconds: float = 50) -> dict:
+    """Turn due source events into one durable job handoff per event; ``limit`` is the page size."""
     limit = max(1, min(int(limit or 100), 500))
     await release_stuck_events()
     now = datetime.now(timezone.utc).isoformat()
-    rows = (await aexec(_sb().table("automation_events").select("*").eq("status", "queued")
-            .lte("available_at", now).order("created_at").limit(limit))).data or []
     from app.integrations.prod import jobs
+    dispatched = failed = scanned = 0
+    stop_at = time.monotonic() + seconds
+    while time.monotonic() < stop_at:
+        # Handed-off events stay "queued" until their job runs, so page past them; the others leave the set.
+        rows = (await aexec(_sb().table("automation_events").select("*").eq("status", "queued")
+                .lte("available_at", now).order("created_at").order("id")
+                .range(dispatched, dispatched + limit - 1))).data or []
+        if not rows:
+            break
+        scanned += len(rows)
+        done, bad = await _dispatch(rows, now, jobs)
+        dispatched += done
+        failed += bad
+        if len(rows) < limit:
+            break
+    return {"ok": failed == 0, "dispatched": dispatched, "failed": failed, "scanned": scanned}
+
+
+async def _dispatch(rows: list[dict], now: str, jobs) -> tuple[int, int]:
     dispatched = failed = 0
     for event in rows:
         workflows = (await aexec(_sb().table("workflow_definitions").select("*")
@@ -394,4 +412,4 @@ async def dispatch_due_events(limit: int = 100) -> dict:
             await aexec(_sb().table("automation_events").update({
                 "error": f"dispatch:{str(exc)[:900]}", "available_at": retry_at,
             }).eq("id", event["id"]))
-    return {"ok": failed == 0, "dispatched": dispatched, "failed": failed, "scanned": len(rows)}
+    return dispatched, failed
