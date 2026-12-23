@@ -6,7 +6,7 @@ const BASE = process.env.PORTAL_URL, OUT = process.env.WALK_OUT || "browser_walk
 const IGNORE = [/realtime\/v1\/websocket/, /favicon/];
 const results = [];
 async function session(role) {
-  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1360, height: 900 } }); const page = await ctx.newPage();
+  const b = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const ctx = await b.newContext({ viewport: { width: 1360, height: 900 } }); const page = await ctx.newPage();
   const state = { bad: [] };
   page.on("console", m => { if (m.type() === "error" && !IGNORE.some(r => r.test(m.text()))) state.bad.push("console: " + m.text().slice(0, 140)); });
   page.on("pageerror", e => state.bad.push("pageerror: " + String(e).slice(0, 140)));

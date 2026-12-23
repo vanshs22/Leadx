@@ -21,14 +21,14 @@ async function scan(page, path, label) {
   R.push({ ...label, path, flags }); return m;
 }
 for (const theme of THEMES) for (const [vn, w, h] of VIEWS) {
-  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: w, height: h }, colorScheme: theme }); const page = await ctx.newPage();
+  const b = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const ctx = await b.newContext({ viewport: { width: w, height: h }, colorScheme: theme }); const page = await ctx.newPage();
   await ctx.addInitScript(t => { try { localStorage.setItem("theme", t); localStorage.setItem("leadx-theme", t); localStorage.setItem("leadx_theme", t); } catch {} }, theme);
   for (const p of pub) { const m = await scan(page, p, { role: "visitor", vn, theme }); if (!m) continue; }
   await page.goto(BASE + "/login"); await page.fill('input[type="email"]', seed.client_email); await page.fill('input[type="password"]', seed.password); await page.click('button[type="submit"]'); await page.waitForURL(u => !u.pathname.includes("login"), { timeout: 20000 });
   if (theme === "dark") { const t = page.getByText("Dark mode", { exact: true }).first(); if (await t.isVisible().catch(() => false)) await t.click(); }
   for (const p of client) { const m = await scan(page, p, { role: "client", vn, theme }); if (m && ["/leads", "/dashboard"].includes(p)) await page.screenshot({ path: `${SHOTS}/${vn}-${theme}${p.replace("/", "-")}.png` }); }
   await b.close();
-  const b2 = await chromium.launch(); const ctx2 = await b2.newContext({ viewport: { width: w, height: h }, colorScheme: theme }); const p2 = await ctx2.newPage();
+  const b2 = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const ctx2 = await b2.newContext({ viewport: { width: w, height: h }, colorScheme: theme }); const p2 = await ctx2.newPage();
   await p2.goto(BASE + "/admin/login"); await p2.fill('input[type="email"]', seed.admin_email); await p2.fill('input[type="password"]', seed.password); await p2.click('button[type="submit"]'); await p2.waitForURL(u => !u.pathname.includes("login"), { timeout: 20000 });
   for (const p of admin) await scan(p2, p, { role: "admin", vn, theme });
   await b2.close();

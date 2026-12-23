@@ -3,7 +3,7 @@ import { chromium } from "../../lead-crm-portal/node_modules/@playwright/test/in
 import fs from "fs";
 const BASE = process.env.PORTAL_URL; const R = [];
 const PAGES = ["/", "/pricing", "/sample", "/privacy", "/terms", "/dpa", "/security", "/cookies", "/acceptable-use", "/subprocessors", "/contact", "/login", "/signup"];
-const b = await chromium.launch(); const page = await (await b.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+const b = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const page = await (await b.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
 const errs = []; page.on("pageerror", e => errs.push(String(e).slice(0, 100))); page.on("console", m => { if (m.type() === "error" && !/realtime|favicon|403|401/.test(m.text())) errs.push("console: " + m.text().slice(0, 120)); });
 const links = new Set();
 for (const p of PAGES) {

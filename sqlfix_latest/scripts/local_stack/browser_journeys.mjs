@@ -8,7 +8,7 @@ const R = []; const IGN = [/realtime\/v1\/websocket/, /favicon/, /platform\/me/]
 const SVC = { apikey: process.env.SERVICE_JWT, Authorization: "Bearer " + process.env.SERVICE_JWT };
 const rest = async (path) => (await fetch(process.env.SUPABASE_URL + "/rest/v1/" + path, { headers: SVC })).json();
 async function open(role) {
-  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1360, height: 900 } }); const page = await ctx.newPage(); const net = [];
+  const b = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const ctx = await b.newContext({ viewport: { width: 1360, height: 900 } }); const page = await ctx.newPage(); const net = [];
   page.on("response", r => { if (r.status() >= 500 && !IGN.some(x => x.test(r.url()))) net.push(`${r.status()} ${new URL(r.url()).pathname}`); });
   page.on("pageerror", e => net.push("pageerror " + String(e).slice(0, 100)));
   page.on("dialog", d => d.accept());
