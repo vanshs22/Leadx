@@ -67,6 +67,14 @@ app = FastAPI(
     openapi_url="/openapi.json" if _PUBLIC_DOCS else None,
 )
 
+
+
+@app.on_event("startup")
+def _load_data_keys() -> None:
+    from app.integrations.prod import data_keys
+    data_keys.start()
+
+
 app.include_router(competitive_api.router)
 app.include_router(engine_api.router)
 app.include_router(session_api.router)

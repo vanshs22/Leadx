@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **54 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **55 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -34,3 +34,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261118000100_leadx_email_format_guard.sql` — NOT VALID CHECK constraints so a URL, handle or image filename can never be stored in `email`.
 - `20261224000100_leadx_bulk_orders.sql` — adds `bulk_orders` and `bulk_order_items`, the functions `leadx_bulk_deliver`, `leadx_bulk_receipt` and `leadx_export_leads`, and a quiet switch in `leadx_capture_event` so a part of 500 leads sends one live update. No existing table or row changes.
 - `20261224000200_leadx_share_leads.sql` — adds the function `leadx_share_leads`. No table or row changes until a customer presses the button.
+- `20261224000300_leadx_data_source_keys.sql` — widens the allowed provider names of `api_key_pool`. No row changes.

@@ -9,7 +9,7 @@ import asyncio
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
 from pydantic import BaseModel, Field
 import logging
 import time
@@ -1832,6 +1832,15 @@ def global_stats():
     out["opt_outs"] = count("global_opt_out")
     out["db_ok"] = True
     return out
+
+
+@router.post("/admin/keys/{key_id}/status")
+def set_key_status(key_id: str, status: str = Query(..., pattern="^(active|disabled)$")):
+    from app.integrations.prod.data_keys import sync_env
+    from app.memory.supabase_client import get_supabase
+    get_supabase().table("api_key_pool").update({"status": status}).eq("id", key_id).execute()
+    sync_env()
+    return {"ok": True}
 
 
 @router.get("/admin/keys")

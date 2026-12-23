@@ -17,6 +17,8 @@ A provider is only called when configured/enabled. Results are normalized into
 field-level observations; the caller can persist them in lead_verification_observations.
 """
 from __future__ import annotations
+
+from app.integrations.prod import data_keys
 import asyncio, ipaddress, logging, os, re, secrets, smtplib, socket, ssl, time
 from typing import Any
 from urllib.parse import quote_plus
@@ -555,6 +557,7 @@ async def verify_email(email: str, providers: list[str] | None = None, *, allow_
                     d=(await c.get('https://api.zerobounce.net/v2/validate',params={'email':e,'api_key':os.getenv('ZEROBOUNCE_API_KEY')})).json(); o={"provider":name,"tier":1,"status":str(d.get('status','unknown')).lower(),"sub_status":d.get('sub_status'),"disposable":d.get('disposable')}
                 else:
                     d=(await c.get('https://emailvalidation.abstractapi.com/v1/',params={'api_key':os.getenv('ABSTRACT_API_KEY'),'email':e})).json(); o={"provider":name,"tier":1,"status":"valid" if d.get('is_valid_format',{}).get('value') and d.get('is_smtp_valid',{}).get('value') else "unknown","deliverability":d.get('deliverability'),"quality_score":d.get('quality_score')}
+                if name in data_keys.PROVIDERS: await asyncio.to_thread(data_keys.used, name)
                 if await maybe_return(o): return _canonical_email(e,observations)
             except Exception: continue
         for name in EMAIL_PAID_PREMIUM:
@@ -568,6 +571,7 @@ async def verify_email(email: str, providers: list[str] | None = None, *, allow_
                     d=(await c.get('https://api.usebouncer.com/v1.1/email/verify',params={'key':os.getenv('BOUNCER_API_KEY'),'email':e})).json(); o={"provider":name,"tier":2,"status":str(d.get('status','unknown')).lower(),"reason":d.get('reason'),"score":d.get('score')}
                 else:
                     d=(await c.get('https://api.kickbox.com/v2/verify',params={'apikey':os.getenv('KICKBOX_API_KEY'),'email':e})).json(); o={"provider":name,"tier":2,"status":str(d.get('result','unknown')).lower(),"reason":d.get('reason'),"sendex":d.get('sendex')}
+                if name in data_keys.PROVIDERS: await asyncio.to_thread(data_keys.used, name)
                 if await maybe_return(o): return _canonical_email(e,observations)
             except Exception: continue
     return _canonical_email(e,observations)

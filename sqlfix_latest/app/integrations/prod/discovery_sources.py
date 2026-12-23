@@ -86,6 +86,8 @@ async def hunter(industry: str, location: str, query: str | None = None, page: i
     if industry: body["industry"] = industry
     if query: body["query"] = query
     data = await _request("POST", os.getenv("HUNTER_DISCOVER_URL", "https://api.hunter.io/v2/discover"), params={"api_key": key}, json=body)
+    from app.integrations.prod import data_keys
+    await asyncio.to_thread(data_keys.used, "hunter")
     rows = data.get("data", {}).get("companies") or data.get("companies") or data.get("data") or []
     return [x for x in (normalize_external(r, "hunter", industry, location) for r in rows if isinstance(r, dict)) if x]
 
@@ -98,6 +100,8 @@ async def prospeo(industry: str, location: str, query: str | None = None, page: 
     if industry: filters["industries"] = [industry]
     if query: filters["keywords"] = [query]
     data = await _request("POST", os.getenv("PROSPEO_SEARCH_COMPANY_URL", "https://api.prospeo.io/search-company"), headers={"X-KEY": key, "Content-Type": "application/json"}, json={"filters": filters, "page": page})
+    from app.integrations.prod import data_keys
+    await asyncio.to_thread(data_keys.used, "prospeo")
     rows = data.get("results") or data.get("companies") or data.get("data") or []
     return [x for x in (normalize_external(r, "prospeo", industry, location) for r in rows if isinstance(r, dict)) if x]
 

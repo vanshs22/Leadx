@@ -590,6 +590,8 @@ async def main_async(concurrency: int, kinds: list[str] | None) -> None:
     configure_executor()  # size the default executor used by to_thread/aexec
     import app.integrations.prod.job_handlers  # noqa: F401 registers handlers
 
+    from app.integrations.prod import data_keys
+    data_keys.start()
     wid = _worker_id()
     _queue_degraded.clear()
     failure_policy = _queue_failure_policy(policy)

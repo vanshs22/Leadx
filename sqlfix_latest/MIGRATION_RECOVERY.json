@@ -416,6 +416,18 @@
           "probe": "SELECT tenant_id, lead_id, count(*) FROM public.lead_review_queue WHERE status = 'pending' GROUP BY tenant_id, lead_id HAVING count(*) > 1;"
         }
       ]
+    },
+    "20261224000300_leadx_data_source_keys.sql": {
+      "existing_data": "the new list only adds names; a row with any other provider name (possible only if the old constraint was absent) would make the statement fail, so the probe must return 0 rows",
+      "validation": "applied twice to a throwaway Postgres with the full chain, then a 'hunter' row was inserted; run the probe on the live database before applying",
+      "recovery": "the migration runs in one transaction, so a failure leaves the old constraint in place; fix or remove the offending rows and re-run",
+      "rollback": "delete rows of the five new providers, then re-create the constraint with the previous list",
+      "probes": [
+        {
+          "statement": "ADD CONSTRAINT api_key_pool_provider_check",
+          "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce') GROUP BY provider;"
+        }
+      ]
     }
   },
   "limitations": [

@@ -359,6 +359,8 @@ async def _native_hunter(lead: dict[str, Any], fields: list[str]) -> dict[str, A
         if domain and (set(fields) & {"email", "owner_name", "phone", "industry", "employee_count"}):
             r = await client.get("https://api.hunter.io/v2/domain-search", params={"domain": domain, "api_key": key, "limit": 10, "offset": 0})
             if r.status_code < 400 and r.content:
+                from app.integrations.prod import data_keys
+                await asyncio.to_thread(data_keys.used, "hunter")
                 data = (r.json() or {}).get("data") or {}
                 emails = data.get("emails") or []
                 if "email" in fields and emails:

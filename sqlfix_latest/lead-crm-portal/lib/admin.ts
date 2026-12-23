@@ -183,6 +183,7 @@ export const admin = {
   keys: () => adminApi("/leads/v2/admin/keys"),
   addKey: (body: Record<string, unknown>) =>
     adminApi("/leads/v2/keys/add", { method: "POST", body: JSON.stringify(body) }),
+  setKeyStatus: (id: string, status: "active" | "disabled") => adminApi(`/leads/v2/admin/keys/${id}/status?status=${status}`, { method: "POST" }),
   keysHealth: () => adminApi("/leads/v2/keys/health"),
 
   // LeadX 3.0 platform telemetry
