@@ -46,3 +46,10 @@ def test_only_admins_erase_a_person():
     from app.crm.crm_extras_api import data_erase_contact
     from app.middleware.auth import require_admin
     assert data_erase_contact.__defaults__[0].dependency is require_admin
+
+
+def test_forgotten_page_is_fetched_again():
+    from app.integrations.prod import fetch_engine
+    fetch_engine.get_engine().cache["https://x.test"] = (9e12, {"ok": True, "html": "old"})
+    fetch_engine.forget("https://x.test")
+    assert "https://x.test" not in fetch_engine.get_engine().cache

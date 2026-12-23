@@ -169,6 +169,8 @@ async def refresh_check(tenant_id: UUID, assignment_id: UUID, body: RefreshBody 
     if not site:
         raise HTTPException(422, "lead has no website to check")
     url = site if site.startswith(("http://", "https://")) else "https://" + site
+    from app.integrations.prod import fetch_engine
+    fetch_engine.forget(url)  # "check now" must not compare against a cached copy
     html, lane = "", None
     for name, fn, paid in (("scrapling", fetch_scrapling, False), ("crawl4ai", fetch_crawl4ai, False), ("firecrawl", fetch_firecrawl, not firecrawl_self_hosted_url())):
         if paid and not (body and body.allow_paid):

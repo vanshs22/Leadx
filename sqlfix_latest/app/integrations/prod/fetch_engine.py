@@ -500,5 +500,10 @@ def get_engine() -> Engine:
     return _engine
 
 
+def forget(url: str) -> None:
+    """Drop the cached copy of a page, for checks that must see the site as it is now."""
+    _engine.cache.pop(url, None)
+
+
 async def acquire(url: str, **kw) -> dict:
     return await _engine.acquire(url, **kw)

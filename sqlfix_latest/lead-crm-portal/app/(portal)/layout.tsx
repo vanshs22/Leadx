@@ -76,7 +76,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
             <div className="flex items-center gap-2">
               <UsageMeter />
               <RealtimeStatus />
-              <Link href="/search" className="quiet-action"><Icon name="search" size={14} /><span>Search prospects</span><span className="kbd">⌘K</span></Link>
+              <Link href="/search" className="quiet-action" aria-label="Search prospects"><Icon name="search" size={14} /><span className="hidden lg:inline">Search prospects</span><span className="kbd hidden lg:inline">⌘K</span></Link>
               <NotificationBell />
               <Link href="/pricing" className="btn-accent btn-sm">Upgrade</Link>
             </div>
