@@ -120,7 +120,7 @@ export default function AdminLeadDetailPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 p-8">
+    <div className="mx-auto max-w-3xl animate-fade-up space-y-6 p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link href={`/admin/leads/${tenantId}`} className="text-sm text-brand-600 dark:text-brand-300 hover:underline">

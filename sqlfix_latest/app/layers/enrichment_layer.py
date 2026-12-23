@@ -81,9 +81,14 @@ def _fresh_valid_cached_field(lead: dict, field: str, *, now: datetime | None = 
         return False
 
 
+def _was_enriched(lead: dict) -> bool:
+    """A listing's email and phone are discovery hints. Only an earlier enrichment leaves one of these marks."""
+    return isinstance(lead.get("email_source"), dict) or any(lead.get(k) for k in ("_enrichment_reused", "field_observed_at", "extracted_at", "enriched_at"))
+
+
 def _cache_covers_paid_gap(lead: dict) -> bool:
     fields = paid_enrich_fields()
-    return bool(fields) and all(_fresh_valid_cached_field(lead, field) for field in fields)
+    return bool(fields) and _was_enriched(lead) and all(_fresh_valid_cached_field(lead, field) for field in fields)
 
 
 def _deadline_seconds(context: ProviderExecutionContext, lead: dict) -> float | None:
@@ -359,6 +364,10 @@ async def enrich(leads: list[dict], *, max_concurrent: int = 5,
                 candidate = dict(deep_result[0] or {})
                 delta = {k: v for k, v in candidate.items() if k not in row or row.get(k) != v}
                 deep_audit = {"deep_crawl": {"status": "ok"}}
+                site_email = candidate.get("email")
+                if candidate.get("enrichment_ok") and _valid_field_value("email", site_email) and site_email != row.get("email") and not _was_enriched(lead):
+                    # The company's own website beats the address its map listing gave; the listing's stays in email_contacts.
+                    row["email"], row["email_valid"] = site_email, candidate.get("email_valid")
                 _merge_validated_patch(row, delta, deep_audit)
                 deep_sources = row.get("field_source")
                 if not isinstance(deep_sources, dict):
@@ -401,7 +410,18 @@ async def enrich(leads: list[dict], *, max_concurrent: int = 5,
                 _merge_audit(row, {"deadline": {"status": paid_status, "stage": "paid_fallback"}})
             return row
 
-    rows = list(await asyncio.gather(*(one(lead) for lead in leads)))
+    async def with_signals(lead: dict) -> dict:
+        row = await one(lead)
+        if row.get("enrichment_cache_hit"):
+            return row
+        try:
+            from app.integrations.prod.buying_signals import attach
+            return await asyncio.wait_for(attach(row), timeout=12)
+        except Exception as exc:  # a reason to call is a bonus; the lead itself must survive
+            logger.debug("buying signals skipped: %s", type(exc).__name__)
+            return row
+
+    rows = list(await asyncio.gather(*(with_signals(lead) for lead in leads)))
     from app.integrations.prod import fetch_telemetry
     await asyncio.to_thread(fetch_telemetry.flush)
     return rows

@@ -1,6 +1,7 @@
 "use client";
 
 import { LeadIntel } from "@/components/leads/LeadIntel";
+import { WhyNow } from "@/components/leads/WhyNow";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -87,10 +88,12 @@ export default function LeadDetailPage() {
   async function moveStage(stageId: string) {
     setBusy(true);
     try {
-      await crm.changeStage(getTenantId(), id, stageId);
-      reload();
+      await crm.changeStage(getTenantId(), id, stageId, l.stage_id ?? undefined);
       setMsg("Stage updated");
+    } catch (e: any) {
+      setMsg(e.message);
     } finally {
+      reload();
       setBusy(false);
     }
   }
@@ -422,6 +425,7 @@ export default function LeadDetailPage() {
 
         {/* ---------------- Side column ---------------- */}
         <aside className="min-w-0 space-y-4" aria-label="Lead facts">
+          <WhyNow leadId={l.lead_id} />
           <Panel title="Contact">
             <KeyValue columns={1} items={[
               { label: "Phone", value: phone ? <span className="flex items-center gap-1"><a className="link tabular-nums" href={`tel:${phone}`}>{phone}</a><CopyButton value={phone} /></span> : "—" },

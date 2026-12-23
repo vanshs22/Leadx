@@ -322,6 +322,6 @@ async def enrich_signals_bundle(
             "detail": {"themes": sentiment.get("themes")},
         })
     lead["review_sentiment"] = sentiment
-    lead["why_now"] = why_now_labels(signals, sentiment, tech, lead)
+    lead["why_now"] = list(dict.fromkeys([str(x) for x in lead.get("why_now") or []] + why_now_labels(signals, sentiment, tech, lead)))[:8]
     lead["_signals"] = signals
     return lead

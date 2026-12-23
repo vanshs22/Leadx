@@ -1215,6 +1215,9 @@ export const crmTools = {
   nlSearch: (tenantId: string, query: string, limit = 50) =>
     api<{ interpreted_as: Record<string, unknown>; explanation: string[]; total: number; leads: LeadCard[] }>(
       `/crm/${tenantId}/leads/nl-search`, { method: "POST", body: JSON.stringify({ query, limit }) }),
+  whyNow: (tenantId: string, leadId: string) =>
+    api<{ why_now: { timing_score: number; headline: string | null; angle: string | null; reasons: { text: string; source: string; source_url?: string | null }[] } }>(
+      `/crm/${tenantId}/leads/${leadId}/why-now`),
   dataQuality: (tenantId: string, assignmentId: string) =>
     api<{ completeness: number; confidence: number; grade: string; missing: string[]; recommendations: { field: string; recovery_order: { provider: string; paid: boolean; cost: number }[] }[] }>(
       `/crm/${tenantId}/leads/${assignmentId}/data-quality`),

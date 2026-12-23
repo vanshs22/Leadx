@@ -4,7 +4,7 @@ Runs inside the existing ``osm`` route lane (the free lane), so planner budgets,
 cost accounting need no change. Sources run concurrently and fail independently. Rows come out shaped by
 ``exhaustive_discovery._normalize`` and are merged across sources with ``entity_resolution.resolve_entities``.
 
-Disable one source with LEADX_FREE_SOURCES (comma list, default: overture,nppes,companies_house,directories,osm).
+Disable one source with LEADX_FREE_SOURCES (comma list, default: overture,nppes,city_records,companies_house,directories,osm).
 """
 from __future__ import annotations
 
@@ -28,7 +28,10 @@ from app.integrations.prod.utils import extract_domain, normalize_email
 
 logger = logging.getLogger("lead_engine.free_discovery")
 
-ALL_SOURCES = ("overture", "nppes", "companies_house", "directories", "osm")
+ALL_SOURCES = ("overture", "nppes", "city_records", "companies_house", "directories", "osm")
+# Quick registries that add an owner name or opening date: the first rows wait a moment for them, because a row is emitted only once.
+DETAIL_SOURCES = {"nppes", "city_records"}
+DETAIL_WAIT_S = 4.0
 
 _DNS_DEAD: dict[str, tuple[float, bool]] = {}   # host -> (checked at, definitely does not exist)
 _DNS_TTL = 600.0
@@ -111,7 +114,7 @@ def _row(raw: dict, industry: str, location: str, sub: str) -> Optional[dict]:
             socials[info["platform"]] = info["url"]
     if socials:
         row["social_links"] = socials
-    for k in ("owner_name", "owner_title", "legal_name"):
+    for k in ("owner_name", "owner_title", "legal_name", "opened_at"):
         if raw.get(k):
             row[k] = raw[k]
     if raw.get("detail_url"):
@@ -136,6 +139,22 @@ async def _nppes(industry: str, location: str) -> list[dict]:
     return await nppes_organizations(industry, location)
 
 
+async def _city_records(industry: str, location: str) -> list[dict]:
+    from app.integrations.prod.city_records import city_records
+    return await city_records(industry, location)
+
+
+def _just_opened(row: dict) -> bool:
+    return str(row.get("opened_at") or "")[:10] >= time.strftime("%Y-%m-%d", time.gmtime(time.time() - 180 * 86400))
+
+
+def keep_row(row: dict) -> bool:
+    """A licence record nobody else confirms and that has no phone is useful only while the business is new."""
+    if row.get("phone") or row.get("website") or row.get("email") or not set(row.get("sources_hit") or []) <= {"osm", "city_records"} or "city_records" not in (row.get("sources_hit") or []):
+        return True
+    return _just_opened(row)
+
+
 async def _companies_house(industry: str, location: str) -> list[dict]:
     from app.integrations.prod.registries import companies_house
     return await companies_house(industry, location)
@@ -146,7 +165,7 @@ async def _osm(industry: str, location: str) -> list[dict]:
 
 
 SOURCES: dict[str, Callable[[str, str], Awaitable[list[dict]]]] = {
-    "overture": _overture, "nppes": _nppes, "companies_house": _companies_house,
+    "overture": _overture, "nppes": _nppes, "city_records": _city_records, "companies_house": _companies_house,
     "directories": _directories, "osm": _osm,
 }
 
@@ -157,6 +176,22 @@ def _shape(name: str, res: list[dict], industry: str, location: str) -> list[dic
             r["sources_hit"] = ["osm"]
         return list(res)
     return [r for r in (_row(raw, industry, location, name if name != "directories" else f"dir:{raw.get('directory', 'web')}") for raw in res) if r]
+
+
+def source_health(per_location: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """One line per free source across all locations of a run: rows found, and how often it failed or ran out of time."""
+    out: dict[str, dict[str, Any]] = {}
+    for stats in per_location:
+        for name, got in stats.items():
+            if not isinstance(got, dict) or not {"rows", "error"} & set(got):
+                continue
+            row = out.setdefault(name, {"rows": 0, "errors": 0, "timeouts": 0})
+            row["rows"] += int(got.get("rows") or 0)
+            row["timeouts"] += int(bool(got.get("timed_out")))
+            if got.get("error"):
+                row["errors"] += 1
+                row["last_error"] = str(got["error"])[:80]
+    return out
 
 
 async def discover_free(industry: str, location: str, *, stats: Optional[dict[str, Any]] = None, budget_seconds: Optional[float] = None,
@@ -200,6 +235,8 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
             keys = entity_keys(r) or [f"n:{str(r.get('name') or '').lower()}"]
             if not seen_keys.isdisjoint(keys):  # any shared key is the same entity, even if later evidence added keys
                 continue
+            if not keep_row(r):
+                continue
             seen_keys.update(keys)
             r["source"] = "osm"
             fresh.append(r)
@@ -212,7 +249,8 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
     tasks = {name: asyncio.create_task(_run(name)) for name in enabled}
     timed_out: set[str] = set()
     errors: dict[str, str] = {}
-    deadline = time.monotonic() + budget
+    started = time.monotonic()
+    deadline = started + budget
     waiting = set(tasks.values())
     by_task = {t: n for n, t in tasks.items()}
     try:
@@ -236,7 +274,8 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
                     if new:
                         consumed[name] += len(new)
                         made_by[name] += _shape(name, new, industry, location)
-                await _stream()
+                if time.monotonic() - started >= DETAIL_WAIT_S or not any(by_task[t] in DETAIL_SOURCES for t in waiting):
+                    await _stream()
     finally:
         for t in waiting:
             t.cancel()
@@ -250,8 +289,8 @@ async def discover_free(industry: str, location: str, *, stats: Optional[dict[st
     if stats is not None:
         for name in enabled:
             stats[name] = {"error": errors[name]} if name in errors else {"rows": len(made_by[name]), **({"timed_out": True} if name in timed_out else {})}
-    merged = resolve_entities(rows)
-    merged.sort(key=lambda r: (len(r.get("sources_hit") or []) >= 3, bool(r.get("email")), bool(r.get("website")), bool(r.get("phone")),
+    merged = [r for r in resolve_entities(rows) if keep_row(r)]
+    merged.sort(key=lambda r: (len(r.get("sources_hit") or []) >= 3, bool(r.get("email")) or _just_opened(r), bool(r.get("website")), bool(r.get("phone")),
                                int(r.get("discovery_quality") or 0)), reverse=True)
     merged = (await drop_dead_domains(merged[:2 * cap], stats))[:cap]  # sort first so only the kept head is DNS-checked
     for r in merged:

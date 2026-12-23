@@ -475,6 +475,17 @@ def _crawl_rank(url: str) -> int:
     return next((i for i, rx in enumerate(CRAWL_RANK) if rx.search(path)), len(CRAWL_RANK))
 
 
+def _crawl_order(urls: list[str]) -> list[str]:
+    """Two pages of each kind first (contact, about, team, ...), short paths before deep ones, then everything else."""
+    seen: dict[int, int] = {}
+    keyed = []
+    for u in sorted(urls, key=lambda x: (_crawl_rank(x), urlparse(x).path.strip("/").count("/"))):
+        rank = _crawl_rank(u)
+        seen[rank] = seen.get(rank, 0) + 1
+        keyed.append((seen[rank] > 2, u))
+    return [u for later in (False, True) for flag, u in keyed if flag is later]
+
+
 async def _sitemap_plan(base_url: str) -> tuple[list[str], list[str]]:
     """(robots Disallow patterns, same-domain sitemap URLs matching SECONDARY_HINTS). Sitemap index followed one level, 3 children max."""
     root = f"{urlparse(base_url).scheme}://{urlparse(base_url).netloc}"
@@ -545,7 +556,7 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
     else:
         linked = _secondary_urls(base_url, html, guess=False, limit=10_000)
         merged = [u for u in dict.fromkeys(linked + [u for u in mapped if u.rstrip('/') != base_url.rstrip('/')]) if allowed(u)]
-        urls = sorted(merged, key=_crawl_rank)[:_crawl_max_pages()] or [u for u in _secondary_urls(base_url, '', guess=True)[:4] if allowed(u)]
+        urls = _crawl_order(merged)[:_crawl_max_pages()] or [u for u in _secondary_urls(base_url, '', guess=True)[:4] if allowed(u)]
         if stats is not None:
             stats["sitemap_urls"] = [u for u in urls if u in mapped and u not in linked]
     tried.update(urls)
@@ -568,10 +579,23 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
                 except Exception:
                     content = ''
             return url, content
-    tasks = [asyncio.ensure_future(one(u)) for u in urls]
-    _, pending = await asyncio.wait(tasks, timeout=max(budget - (time.monotonic() - t0), 1))
-    for t in pending:  # per-site time budget: keep what finished, drop the stragglers
-        t.cancel()
+    # People and contact pages (and one careers page) first; service and location pages only if a contact is still missing.
+    core = [u for u in urls if _crawl_rank(u) <= 2][:6] + [u for u in urls if CRAWL_RANK[-1].search(urlparse(u).path)][:1]
+    core = list(dict.fromkeys(core))
+    tasks = []
+    for wave in (core, [u for u in urls if u not in core]):
+        left = budget - (time.monotonic() - t0)
+        if not wave or (tasks and left <= 1):
+            continue
+        if wave is not core and tasks:
+            known = _parse_content("\n".join([html or ""] + [t.result()[1][:12000] for t in tasks if t.done() and not t.cancelled() and not t.exception()]), base_url)
+            if known.get("email") and known.get("phone_from_web"):
+                break
+        batch = [asyncio.ensure_future(one(u)) for u in wave]
+        tasks += batch
+        _, pending = await asyncio.wait(batch, timeout=max(left, 1))
+        for t in pending:  # per-site time budget: keep what finished, drop the stragglers
+            t.cancel()
     rows = [t.result() if t.done() and not t.cancelled() and not t.exception() else Exception("skipped") for t in tasks]
     chunks, used = [], []
     for row in rows:
@@ -773,6 +797,7 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     tried: set = set()
     crawl: dict = {}
     secondary_urls: list = []
+    secondary_html = ""
     try:
         secondary_html, secondary_urls = await _fetch_secondary_pages(website, html or content, tried=tried, stats=crawl, use_firecrawl_for_secondary=use_firecrawl and os.getenv('LEADX_FIRECRAWL_SECONDARY', '0') == '1') if site_ok else ("", [])
         if secondary_html:
@@ -829,8 +854,9 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
             from app.integrations.prod.alt_recovery import recover
             have = {k: parsed.get(v) for k, v in (("email", "email"), ("phone", "phone_from_web")) if parsed.get(v)}
             partial = site_ok and not hints.get("force_alt") and bool(parsed.get("email") or parsed.get("phone_from_web"))
+            listed = partial and all(hints.get(f) for f in ("email", "phone") if f not in have)  # the listing already has what the site lacks: skip the slow archives
             alt = await recover(hints, have, want=tuple(f for f in ("email", "phone") if f not in have),
-                                sources="hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints"))
+                                sources="hints" if listed else "hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints"))
             found = alt.get("found") or {}
             if "email" in found:
                 parsed["emails"] = list(dict.fromkeys((parsed.get("emails") or []) + [found["email"]["value"]]))[:20]
@@ -925,6 +951,10 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     if hints.get("category") and "industries" not in profile:
         profile["industries"] = {"value": [hints["category"]], "source": "discovery_record"}
     pages_crawled = (1 if site_ok else 0) + len(secondary_urls)   # homepage + secondary pages that returned content
+    from app.integrations.prod.buying_signals import hiring_from_html
+    hiring = hiring_from_html(content + "\n" + (secondary_html or ""))
+    if hiring:
+        parsed["hiring"] = hiring
     parsed["crawl"] = {"pages_crawled": pages_crawled, "pages": secondary_urls, "from_sitemap": crawl.get("sitemap_urls", [])}
     for m in {f["method"] for f in found.values() if f.get("method")}:
         fetch_telemetry.count("index_recovery_" + m)

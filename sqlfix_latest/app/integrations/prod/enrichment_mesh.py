@@ -678,7 +678,9 @@ async def enrich_intelligent(lead: dict[str, Any], wanted: Optional[list[str]] =
     sources = list(dict.fromkeys((work.get("enrichment_sources") or []) + (paid.get("providers_attempted") or [])))
     work["enrichment_sources"] = sources
     work["enrichment_mesh"] = {"mode": "free_then_paid", "audit": audit, "paid_attempted": paid.get("providers_attempted") or []}
-    work["enrichment_ok"] = bool(sources)
+    found = set(free.get("patch") or {}) & {"email", "phone", "owner_name", "linkedin_url", "instagram_url", "facebook_url"}
+    if sources or found:  # otherwise leave it open: the deeper crawl that follows decides
+        work["enrichment_ok"] = True
     return {"patch": {k: v for k, v in work.items() if k not in lead or _field_missing(lead, k)},
             "audit": audit, "providers_attempted": paid.get("providers_attempted") or [],
             "credits_spent": paid.get("credits_spent", 0.0)}

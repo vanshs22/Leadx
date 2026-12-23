@@ -21,6 +21,7 @@ free discovery (osm lane)  Overture | NPPES | Companies House | directories | OS
 |---|---|---|---|
 | Overture Maps Places | `open_data.py` | global, phone/website/email/socials | DuckDB over public S3 parquet, latest release from the STAC catalog. Treat contact fields as hints. |
 | NPPES | `registries.py` | US healthcare organisations | Phone plus the authorised official (owner name and title). Verticals: dental, wellness. |
+| City and state licence records | `city_records.py` | Texas, New York State, New York City, Chicago, San Francisco, Los Angeles | Open data, no key. Licence status, first licence date and, where published, phone or owner name. |
 | Companies House | `registries.py` | UK companies | Needs `COMPANIES_HOUSE_API_KEY`. Written and unit-level only; not run against the live API. |
 | Directories | `directory_discovery.py`, `directory_extract.py` | per country | Listing pages are paged until a page adds nothing new. YellowPages, Superpages, Hotfrog parse fully; BBB is blocked by default (403). |
 | Web search | `web_search.py` | any | SearXNG first, every page until no new URL; Serper only if SearXNG returns nothing. Also feeds social profile search and per-lead contact lookup. |
@@ -172,6 +173,10 @@ alternative sources (alt_recovery): discovery hints -> Internet Archive snapshot
 | `LEADX_FETCH_NET_RETRY` | 1 | retry timeout/disconnect/connect/network_other once after 0.5-1.5 s with 1.75x the timeout, before the scheme/www flip |
 | `LEADX_HTTP2` | 1 | HTTP/2 on the shared client when `h2` is installed (HTTP/1.1 otherwise); 0 forces HTTP/1.1 for A/B tests |
 | `LEADX_DISCOVERY_DNS_CHECK`, `LEADX_DISCOVERY_DNS_CONCURRENCY` | 1, 32 | `free_discovery.drop_dead_domains`: rows whose website name does not exist are dropped (counter `discovery_dead_domain`); rows without a website are kept |
+| `SOCRATA_APP_TOKEN` | empty | optional free token for a higher request limit on the licence records |
+| `LEADX_CITY_RECORDS_MAX` | 2000 | most licence rows read per dataset and location |
+| `LEADX_BUYING_SIGNALS` | 1 | hiring and new-website signals ("why now") on enriched leads; 0 turns them off |
+| `LEADX_DEFERRED_ENRICH_CONCURRENCY` | 8 | websites read at once by the `leads.enrich_deferred` job, which enriches leads that were delivered before their website was read |
 | `LEADX_CRAWL_MAX_PAGES`, `LEADX_CRAWL_BUDGET_S` | 12, 25 | secondary pages per site (homepage links + sitemap.xml URLs, robots.txt Disallow honored, contact/about/team/service/location first) and the per-site time budget; `raw_extraction.crawl` and `pages_crawled` record what was read |
 | `LEADX_FIRECRAWL_RUN_MAX` | 25 | most paid Firecrawl calls per run; also gated by key, `LEADX_PAID_FALLBACK`, `LEADX_RUN_CREDIT_CAP`, and a per-URL no-TTL cache. Only for a JS shell or an unrecovered challenge, after every free step, never for dead domains or leads that already have contact data (`fetch_engine.firecrawl_last_resort`) |
 | `LEADX_FETCH_BUDGET_S` | 60 | total time per URL across providers |

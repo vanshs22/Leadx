@@ -229,6 +229,13 @@ async def _leads_reverify(payload: dict) -> dict:
     )
 
 
+@register("leads.enrich_deferred")
+async def _leads_enrich_deferred(payload: dict) -> dict:
+    from app.integrations.prod.deferred_enrichment import run
+
+    return await run(payload)
+
+
 @register("operator.prospect")
 async def _operator_prospect(payload: dict) -> dict:
     from app.integrations.prod.operator_pipeline import run_operator_prospecting

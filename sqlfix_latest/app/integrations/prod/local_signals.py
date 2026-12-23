@@ -24,6 +24,12 @@ SIGNAL_CATALOG: dict[str, dict[str, Any]] = {
                           "text": "Hiring front-desk/receptionist — call volume is overwhelming staff"},
     "hiring_marketing": {"w": 0.75, "half_life": 30, "angle": "outsourced_marketing",
                          "text": "Hiring for marketing — open to outside help"},
+    "hiring_sales": {"w": 0.70, "half_life": 30, "angle": "pipeline_growth",
+                     "text": "Hiring salespeople — investing in growth"},
+    "hiring": {"w": 0.45, "half_life": 30, "angle": "growth",
+               "text": "Hiring now ({n} recent openings: {roles})"},
+    "new_website": {"w": 0.60, "half_life": 60, "angle": "launch_marketing",
+                    "text": "Website domain registered {days}d ago — new or rebranding"},
     "review_spike": {"w": 0.60, "half_life": 21, "angle": "reputation_leverage",
                      "text": "Review volume up {pct}% this month — momentum to capitalise on"},
     "review_drop": {"w": 0.75, "half_life": 21, "angle": "reputation_repair",
@@ -181,6 +187,8 @@ def detect_job_postings(postings: list[dict]) -> list[Observation]:
             kind = "hiring_front_desk"
         elif any(k in title for k in ("marketing", "social media", "seo", "growth")):
             kind = "hiring_marketing"
+        elif any(k in title for k in ("sales", "account executive", "business development")):
+            kind = "hiring_sales"
         else:
             continue
         obs.append(Observation(kind, p.get("posted_at"), p.get("source", "job_board"), p.get("url"), 0.8))

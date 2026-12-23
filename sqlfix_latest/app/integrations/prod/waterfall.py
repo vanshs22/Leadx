@@ -71,13 +71,16 @@ def validate_url(v: Any) -> tuple[bool, float]:
     return (bool(re.match(r"^https?://[^\s/]+\.[a-z]{2,}", s)), 1.0)
 
 
+_NOT_A_NAME = {"owner", "founder", "cofounder", "president", "ceo", "manager", "director", "doctor", "dentist", "team", "staff", "our", "about", "contact", "services", "meet", "read", "more", "welcome"}
+
+
 def validate_name(v: Any) -> tuple[bool, float]:
     s = " ".join(str(v or "").strip().split())
     parts = [p for p in s.split(" ") if p]
     def word_ok(part: str) -> bool:
         letters = "".join(ch for ch in part if ch.isalpha())
         return bool(letters) and all(ch.isalpha() or ch in ".'-’" for ch in part)
-    ok = 2 <= len(parts) <= 5 and all(word_ok(p) for p in parts)
+    ok = 2 <= len(parts) <= 5 and all(word_ok(p) for p in parts) and not {p.lower().strip(".,") for p in parts} & _NOT_A_NAME
     return ok, 1.0 if ok else 0.0
 
 

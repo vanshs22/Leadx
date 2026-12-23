@@ -103,6 +103,8 @@ export function CountUp({ value }: { value: ReactNode }) {
     const target = Number(whole.replace(/,/g, "") + fraction);
     const from = shown.current;
     if (target === from || prefersReducedMotion()) { shown.current = target; return; }
+    // A number that changes while you watch glows once; the first count-up does not.
+    if (from !== 0) el.animate?.([{ color: "rgb(var(--accent))" }, {}], { duration: 1600, easing: "ease-out" });
     const digits = Math.max(0, fraction.length - 1);
     const format = { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: whole.includes(",") || from >= 1000 };
     const start = performance.now();

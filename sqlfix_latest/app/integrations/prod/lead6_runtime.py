@@ -7,6 +7,7 @@ persists the resulting intelligence when a lead id is available.
 """
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -16,6 +17,8 @@ from app.integrations.prod.lead_intelligence_6 import evaluate_lead
 from app.memory.supabase_client import get_supabase
 from app.services.aio import aexec
 from app.integrations.prod.lead7_runtime import persist_global_intelligence
+
+logger = logging.getLogger("lead_engine.lead6_runtime")
 
 
 def _fresh(ts: Any, ttl_days: int) -> bool:
@@ -200,23 +203,42 @@ async def final_verify_for_delivery(lead: dict[str, Any], policy: dict[str, Any]
     """Last check on a lead that is about to be assigned: spend paid verification only now.
 
     Returns (ok, reason). A lead whose email the paid verifier proves undeliverable no longer satisfies an
-    email requirement and is rejected before it consumes a delivery slot.
+    email requirement and is rejected before it consumes a delivery slot. When the main address is proven dead, up to
+    two other addresses found for the same business are tried first.
     """
-    from app.integrations.prod.contact_state import email_level
+    from app.integrations.prod import waterfall_runtime as wf
+    from app.integrations.prod.contact_state import email_level, email_reason
     from app.integrations.prod.contact_verification_mesh import verify_email
     from app.integrations.prod.tenant_policy import contact_ok
-    email = (lead.get("email") or "").strip()
-    if email and email_level(lead) != "valid" and os.getenv("LEADX_PAID_VERIFY", "delivery") != "never":
-        result = await verify_email(email, allow_paid=True)
-        c = result.get("canonical") or {}
-        lead["email_status"] = c.get("status", lead.get("email_status", "unknown"))
-        lead["email_verification_confidence"] = c.get("confidence", 0)
-        lead["email_verified"] = c.get("status") in {"valid", "deliverable"}
-        lead["email_verified_at"] = datetime.now(timezone.utc).isoformat()
-        lead["email_verification"] = result
-        from app.integrations.prod import waterfall_runtime as wf
-        for obs in result.get("observations") or []:
-            if int(obs.get("tier") or 0) >= 1:  # paid or free-plan verifier
-                await wf.ledger(tenant_id, run_id, lead, str(obs.get("provider")), "email_verify",
-                                float(os.getenv("LEADX_VERIFY_CREDIT_COST", "0.2")), obs.get("status") in {"valid", "deliverable"})
-    return (True, "ok") if contact_ok(lead, policy) else (False, "failed_final_verification")
+    dead = {"invalid", "disposable"}
+    first = (lead.get("email") or "").strip()
+    others = [e for e in dict.fromkeys(str(x).strip() for x in lead.get("emails") or [] if isinstance(x, str)) if e and e.lower() != first.lower()]
+    checked = False
+    if os.getenv("LEADX_PAID_VERIFY", "delivery") != "never":
+        for email in ([first, *others[:2]] if first else []):
+            if email != first:
+                if email_reason(lead) not in dead:
+                    break
+                lead.update(email=email, email_valid=None, email_status=None, email_verification=None, email_observations=None)
+            if email_level(lead) == "valid":
+                break
+            checked = True
+            result = await verify_email(email, allow_paid=True)
+            c = result.get("canonical") or {}
+            lead["email_status"] = c.get("status") or lead.get("email_status") or "unknown"
+            lead["email_verification_confidence"] = c.get("confidence", 0)
+            lead["email_verified"] = c.get("status") in {"valid", "deliverable"}
+            lead["email_verified_at"] = datetime.now(timezone.utc).isoformat()
+            lead["email_verification"] = result
+            for obs in result.get("observations") or []:
+                if int(obs.get("tier") or 0) >= 1:  # paid or free-plan verifier
+                    await wf.ledger(tenant_id, run_id, lead, str(obs.get("provider")), "email_verify",
+                                    float(os.getenv("LEADX_VERIFY_CREDIT_COST", "0.2")), obs.get("status") in {"valid", "deliverable"})
+    ok = contact_ok(lead, policy)
+    if checked and lead.get("id") and (email_reason(lead) in dead or lead["email"] != first):
+        try:
+            from app.layers.persistence_layer import save_email_verdict
+            await save_email_verdict(str(lead["id"]), lead["email"], email_reason(lead) not in dead)
+        except Exception as exc:
+            logger.warning("email verdict not saved: %s", type(exc).__name__)
+    return (True, "ok") if ok else (False, "failed_final_verification")

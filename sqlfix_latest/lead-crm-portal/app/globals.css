@@ -387,6 +387,19 @@ a.kpi:hover, .action-card:hover, .board :is(article, .lead-card):hover { transfo
 tbody tr { animation: leadx-fade 360ms ease backwards; }
 tbody tr.row-flash { animation: leadx-flash 1.6s ease-out 1; }
 .btn:active:not(:disabled), .icon-button:active { transform: scale(.97); }
+/* the same entrance for surfaces outside the .page shell: public pages, sign-in, checkout, record pages */
+.animate-fade-up, .auth-card, main:not(#main-content) > * { animation: leadx-rise 420ms cubic-bezier(.2,.8,.2,1) backwards; }
+main:not(#main-content) > :nth-child(2) { animation-delay: 60ms; }
+main:not(#main-content) > :nth-child(n+3) { animation-delay: 120ms; }
+/* lists fill top to bottom; a row that arrives live fades in alone */
+.divide-y > li { animation: leadx-fade 360ms ease backwards; }
+:is(tbody > tr, .divide-y > li):nth-child(2) { animation-delay: 30ms; }
+:is(tbody > tr, .divide-y > li):nth-child(3) { animation-delay: 60ms; }
+:is(tbody > tr, .divide-y > li):nth-child(4) { animation-delay: 90ms; }
+:is(tbody > tr, .divide-y > li):nth-child(5) { animation-delay: 120ms; }
+:is(tbody > tr, .divide-y > li):nth-child(n+6) { animation-delay: 150ms; }
+tbody > tr.row-flash { animation-delay: 0ms; }
+[role="alert"] { animation: leadx-pop 220ms cubic-bezier(.2,.8,.2,1) backwards; }
 
 /* One indicator slides between items. The two edges run at different speeds, so it stretches as it
    moves. Browsers without anchor positioning keep the static highlight. */

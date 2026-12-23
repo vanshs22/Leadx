@@ -149,6 +149,7 @@ export default function RunBoardPage() {
   const delivered = Number(run?.delivered ?? 0);
   const targetReached = target > 0 && delivered >= target;
   const operation = run ? toOperationState(run, { runId, deadlineReached: pollingExpired }) : null;
+  const sources = Object.entries((run?.meta?.lane_telemetry?.free_sources || {}) as Record<string, { rows: number; errors: number; timeouts: number; last_error?: string }>);
   const blockers = Object.entries((run?.meta?.assignment_blockers || {}) as Record<string, number>);
 
   async function stopRun() {
@@ -263,6 +264,16 @@ export default function RunBoardPage() {
           <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-ink-faint">
             <span className="font-semibold text-ink-muted">Assignment blockers:</span>
             {blockers.map(([reason, count]) => <span key={reason} className="pill bg-surface-3 text-ink-muted">{reason.replaceAll("_", " ")} · {count}</span>)}
+          </div>
+        )}
+        {sources.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-ink-faint">
+            <span className="font-semibold text-ink-muted">Free sources:</span>
+            {sources.map(([name, health]) => (
+              <span key={name} className="pill bg-surface-3 text-ink-muted" title={health.last_error}>
+                {name.replaceAll("_", " ")} · {health.rows}{health.errors ? ` · ${health.errors} failed` : ""}{health.timeouts ? ` · ${health.timeouts} timed out` : ""}
+              </span>
+            ))}
           </div>
         )}
         {error && <ErrorState error={new Error(error)} onRetry={refresh} />}

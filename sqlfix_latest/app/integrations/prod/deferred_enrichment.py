@@ -1,0 +1,70 @@
+"""Website enrichment for leads that were delivered before it ran.
+
+A lead that several independent sources agree on is delivered at once and its website crawl is deferred
+(pipeline ``enrichment_deferred``). This job does that crawl afterwards, so the client's CRM fills in owner,
+social links, extra contacts and buying signals within a minute or two instead of never.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from typing import Any
+
+logger = logging.getLogger("lead_engine.deferred_enrichment")
+
+_CONTACT = ("email", "email_valid", "emails", "phone_from_web", "owner_name", "social_links", "why_now", "services", "booking_platform")
+_EVIDENCE = ("_enrichment_reused", "field_observed_at", "extracted_at", "enriched_at")
+
+
+def queue(tenant_id: str, run_id: str, leads: list[dict]) -> int:
+    """Queue one job per 50 leads. Returns how many leads were queued."""
+    from app.integrations.prod import jobs
+    ids = [str(x["id"]) for x in leads if x.get("enrichment_deferred") and x.get("website") and x.get("id")]
+    for n in range(0, len(ids), 50):
+        jobs.submit("leads.enrich_deferred", {"tenant_id": str(tenant_id), "run_id": str(run_id), "lead_ids": ids[n:n + 50]},
+                    tenant_id=str(tenant_id), idempotency_key=f"pipeline:{run_id}:enrich_deferred:{n // 50}",
+                    operation_kind="leads.enrich_deferred", actor_scope=str(run_id), created_by="pipeline-post-delivery")
+    return len(ids)
+
+
+def _load(tenant_id: str, ids: list[str]) -> list[dict]:
+    from app.memory.supabase_client import get_supabase
+    sb = get_supabase()
+    owned = {str(r["lead_id"]) for r in sb.table("lead_assignments").select("lead_id").eq("tenant_id", tenant_id).in_("lead_id", ids).execute().data or []}
+    if not owned:
+        return []
+    rows = sb.table("leads_global").select("*").in_("id", sorted(owned)).execute().data or []
+    saved = {str(r["lead_id"]): r for r in sb.table("enrichment").select("*").in_("lead_id", sorted(owned)).execute().data or []}
+    out = []
+    for row in rows:
+        lead = {k: v for k, v in row.items() if k not in _EVIDENCE}
+        for key in _CONTACT:
+            value = (saved.get(str(row["id"])) or {}).get(key)
+            if value not in (None, "", [], {}):
+                lead[key] = value
+        out.append(lead)
+    return out
+
+
+async def run(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.integrations.prod.contact_verification_mesh import verify_email
+    from app.layers.enrichment_layer import enrich
+    from app.layers.persistence_layer import upsert_enrichment
+    leads = await asyncio.to_thread(_load, str(payload["tenant_id"]), [str(x) for x in payload.get("lead_ids") or []])
+    size = max(1, int(os.getenv("LEADX_DEFERRED_ENRICH_CONCURRENCY", "8")))
+    done = failed = 0
+    for n in range(0, len(leads), size):  # save after each group, so the CRM updates as results arrive
+        group = leads[n:n + size]
+        before = {str(x["id"]): x.get("email") for x in group}
+        for lead in await enrich([dict(x) for x in group], max_concurrent=size, use_firecrawl=False):
+            if not lead.get("enrichment_ok"):
+                failed += 1  # keep what was delivered; a failed crawl must not blank it
+                continue
+            if lead.get("email") and lead["email"] != before.get(str(lead["id"])):
+                verdict = (await verify_email(lead["email"], allow_paid=False)).get("canonical") or {}
+                if verdict.get("status") in {"invalid", "undeliverable", "disposable", "no_mx_or_unresolved"}:
+                    lead["email"] = before[str(lead["id"])]  # never replace a delivered address with a dead one
+            await upsert_enrichment(str(lead["id"]), lead)
+            done += 1
+    return {"ok": True, "enriched": done, "failed": failed, "skipped": len(payload.get("lead_ids") or []) - len(leads)}

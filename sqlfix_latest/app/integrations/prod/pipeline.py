@@ -552,6 +552,7 @@ async def run_pipeline_parallel_target(
     processed_ids: set[str] = set()
     source_counts: dict[str, int] = {}
     discovery_telemetry: dict[str, Any] = {}
+    free_source_stats: list[dict[str, Any]] = []
     first_marks: dict[str, float] = {}  # seconds from run start to the first lead reaching each stage
     seed_tasks: list[asyncio.Task] = []
 
@@ -1216,8 +1217,10 @@ async def run_pipeline_parallel_target(
                 await _prepare_discovered_batch(rows[i:i + chunk])
 
         async def _one(loc: str) -> None:
+            stats: dict[str, Any] = {}
+            free_source_stats.append(stats)
             try:
-                await discover_free(vertical, loc, limit=per_loc, on_rows=_on_rows)
+                await discover_free(vertical, loc, limit=per_loc, on_rows=_on_rows, stats=stats)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1557,6 +1560,8 @@ async def run_pipeline_parallel_target(
     _stage_end("run")
     _close_open_stages()
     discovery_telemetry["latency_samples"] = _latency_summary()
+    from app.integrations.prod.free_discovery import source_health
+    discovery_telemetry["free_sources"] = source_health(free_source_stats)
     discovery_telemetry.update(first_marks)
     try:
         from app.layers.persistence_layer import flush_stage_history
@@ -1578,6 +1583,12 @@ async def run_pipeline_parallel_target(
     except Exception as exc:
         logger.warning("post-delivery agent dispatch skipped run=%s error=%s", run_id, type(exc).__name__)
         post_delivery_agents = []
+    deferred_enrichment = 0
+    try:
+        from app.integrations.prod.deferred_enrichment import queue as queue_deferred_enrichment
+        deferred_enrichment = await asyncio.to_thread(queue_deferred_enrichment, str(tenant_id), str(run_id), to_deliver)
+    except Exception as exc:
+        logger.warning("deferred enrichment not queued run=%s error=%s", run_id, type(exc).__name__)
     from app.integrations.prod.agent_run_evidence import flush_pipeline_agent_evidence
     agent_evidence_rows = await flush_pipeline_agent_evidence(str(tenant_id), str(run_id), agent_context, str(vertical))
     summary = {

@@ -114,7 +114,7 @@ def prepare_enrichment_pool(leads:list[dict],reuse_days:int=14):
             existing={str(r.get("lead_id")):r for r in rows if r.get("lead_id")}
         except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
     cutoff=datetime.now(timezone.utc)-timedelta(days=max(1,int(reuse_days)));ready=[];needs=[]
-    fields=("email","email_valid","emails","phone_from_web","has_booking","booking_platform","services","social_links","owner_name","decision_makers","pitch_line","intent_score","markdown_summary","raw_extraction","enrichment_method","enrichment_ok")
+    fields=("email","email_valid","emails","phone_from_web","has_booking","booking_platform","services","social_links","owner_name","decision_makers","pitch_line","intent_score","why_now","markdown_summary","raw_extraction","enrichment_method","enrichment_ok")
     for lead in unique:
         row=existing.get(str(lead.get("id")));fresh=False
         if row and row.get("enrichment_ok"):
@@ -127,21 +127,41 @@ def prepare_enrichment_pool(leads:list[dict],reuse_days:int=14):
         else:lead["_enrichment_reused"]=False;needs.append(lead)
     return ready+needs,needs
 
+def _save_signals(items: list[tuple[str, dict]]) -> None:
+    from app.integrations.prod.buying_signals import rows_for_db
+    rows = [r for lead_id, lead in items for r in rows_for_db(lead_id, lead)]
+    if not rows:
+        return
+    try:
+        get_supabase().table("lead_signals").upsert(rows, on_conflict="lead_id,signal_type,source,observed_at").execute()
+    except Exception as exc:
+        logger.warning("buying signals not saved: %s", type(exc).__name__)
+
+
+@to_async
+def save_email_verdict(lead_id: str, email: str | None, valid: bool) -> None:
+    """Store what the delivery check decided, so the CRM and sequences never use an address proven dead."""
+    sb = get_supabase()
+    sb.table("enrichment").update({"email": email, "email_valid": valid}).eq("lead_id", lead_id).execute()
+    sb.table("leads_global").update({"email": email}).eq("id", lead_id).execute()
+
+
 @to_async
 def upsert_enrichment(lead_id:str,lead:dict)->None:
     sb=get_supabase()
     from app.integrations.prod.utils import normalize_email
     email = normalize_email(lead.get("email"))
     emails = [e for e in (normalize_email(value) for value in (lead.get("emails") or [])) if e]
-    payload={"lead_id":lead_id,"email":email,"email_valid":bool(email) and lead.get("email_valid") is not False,"emails":emails,"phone_from_web":lead.get("phone_from_web"),"has_booking":bool(lead.get("has_booking") or lead.get("booking_platform")),"booking_platform":lead.get("booking_platform"),"services":lead.get("services") or [],"social_links":lead.get("social_links") or {},"owner_name":lead.get("owner_name") or lead.get("decision_maker_name"),"pitch_line":lead.get("pitch_line"),"intent_score":int(lead.get("intent_score") or 0),"markdown_summary":(lead.get("markdown_summary") or "")[:4000] or None,"raw_extraction":lead.get("raw_extraction") or {},"enrichment_method":lead.get("enrichment_method"),"enrichment_ok":bool(lead.get("enrichment_ok")),"error":lead.get("enrichment_error"),"extracted_at":datetime.now(timezone.utc).isoformat()}
+    payload={"lead_id":lead_id,"email":email,"email_valid":bool(email) and lead.get("email_valid") is not False,"emails":emails,"phone_from_web":lead.get("phone_from_web"),"has_booking":bool(lead.get("has_booking") or lead.get("booking_platform")),"booking_platform":lead.get("booking_platform"),"services":lead.get("services") or [],"social_links":lead.get("social_links") or {},"owner_name":lead.get("owner_name") or lead.get("decision_maker_name"),"pitch_line":lead.get("pitch_line"),"intent_score":int(lead.get("intent_score") or 0),"why_now":[str(x) for x in lead.get("why_now") or []],"markdown_summary":(lead.get("markdown_summary") or "")[:4000] or None,"raw_extraction":lead.get("raw_extraction") or {},"enrichment_method":lead.get("enrichment_method"),"enrichment_ok":bool(lead.get("enrichment_ok")),"error":lead.get("enrichment_error"),"extracted_at":datetime.now(timezone.utc).isoformat()}
     try:
         sb.table("enrichment").upsert(payload,on_conflict="lead_id").execute()
         # Keep the CRM-facing global projection from retaining a URL as email.
         sb.table("leads_global").update({"email": email}).eq("id", str(lead_id)).execute()
+        _save_signals([(lead_id, lead)])
         from app.integrations.prod.evidence_graph import record_field_evidence
         record_field_evidence(lead_id, {k:v for k,v in payload.items() if k != "lead_id"}, source=payload.get("enrichment_method") or "enrichment", confidence=0.7)
     except Exception:
-        for k in ("pitch_line","intent_score"):payload.pop(k,None)
+        for k in ("pitch_line","intent_score","why_now"):payload.pop(k,None)
         try:sb.table("enrichment").upsert(payload,on_conflict="lead_id").execute()
         except Exception as e:logger.warning("upsert_enrichment failed: %s",e)
 
@@ -183,6 +203,7 @@ async def upsert_enrichment_batch(items: list[tuple[str, dict]]) -> list[dict]:
             "social_links": lead.get("social_links") or {},
             "owner_name": lead.get("owner_name") or lead.get("decision_maker_name"),
             "pitch_line": lead.get("pitch_line"), "intent_score": int(lead.get("intent_score") or 0),
+            "why_now": [str(x) for x in lead.get("why_now") or []],
             "markdown_summary": (lead.get("markdown_summary") or "")[:4000] or None,
             "raw_extraction": lead.get("raw_extraction") or {},
             "enrichment_method": lead.get("enrichment_method"),
@@ -205,6 +226,7 @@ async def upsert_enrichment_batch(items: list[tuple[str, dict]]) -> list[dict]:
                 results.append({"lead_id": str(lead_id), "ok": False, "fallback": True})
         return results
 
+    await to_async(_save_signals)(items)
     # The lead-keyed upsert above is the idempotent authority.  Additive
     # projections may fail independently without replaying the durable batch.
     results = []
