@@ -279,7 +279,8 @@ def _hints_candidate(h: dict) -> dict:
             "social_links": h.get("social_links") or {}, "confidence": 0.6}
 
 
-async def recover(hint: dict, have: Optional[dict] = None, want: tuple = ("email", "phone"), sources: Optional[str] = None) -> dict:
+async def recover(hint: dict, have: Optional[dict] = None, want: tuple = ("email", "phone"), sources: Optional[str] = None,
+                  deadline_s: Optional[float] = None) -> dict:
     """hint: name, city, region, address, phone, email, website, social_links (from discovery). have: contact fields already extracted.
     Returns {"found": {field: {value, source, url, matched_on, confidence, ...}}, "social_links": {...}, "sources_tried": [...], "rejected": [...], "cost": float}."""
     have = have or {}
@@ -290,7 +291,7 @@ async def recover(hint: dict, have: Optional[dict] = None, want: tuple = ("email
     cost = 0.0
     listed: list[dict] = []   # identity-accepted candidates that name a website, for the successor step
     listed: list[dict] = []   # candidates (identity-accepted or not) that name a website, kept for the successor step
-    deadline = time.monotonic() + float(os.getenv("LEADX_ALT_DEADLINE_S", "40"))  # public directories and Nominatim are rate-limited by policy; a lead never waits longer than this
+    deadline = time.monotonic() + min(float(os.getenv("LEADX_ALT_DEADLINE_S", "40")), deadline_s or float("inf"))  # public directories and Nominatim are rate-limited by policy; a lead never waits longer than this
     names = [s.strip() for s in (sources or os.getenv("LEADX_ALT_SOURCES", DEFAULT_SOURCES)).split(",") if s.strip()]
 
     def gap() -> bool:

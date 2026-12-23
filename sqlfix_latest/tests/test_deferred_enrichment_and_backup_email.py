@@ -78,3 +78,16 @@ def test_source_health_adds_up_locations_and_keeps_the_error():
                          {"overture": {"rows": 2, "timed_out": True}, "nppes": {"rows": 1}, "raw_rows": 3}])
     assert got["overture"] == {"rows": 7, "errors": 0, "timeouts": 1}
     assert got["nppes"] == {"rows": 1, "errors": 1, "timeouts": 0, "last_error": "timeout"}
+
+
+def test_recovery_stops_at_the_shorter_deadline(monkeypatch):
+    import time
+    from app.integrations.prod import alt_recovery
+
+    async def slow(hint):
+        await asyncio.sleep(30)
+        return []
+    monkeypatch.setattr(alt_recovery, "_SOURCES", {"archive": slow})
+    t = time.monotonic()
+    out = asyncio.run(alt_recovery.recover({"name": "Acme"}, {}, sources="archive", deadline_s=1.5))
+    assert time.monotonic() - t < 5 and out["found"] == {}

@@ -854,9 +854,11 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
             from app.integrations.prod.alt_recovery import recover
             have = {k: parsed.get(v) for k, v in (("email", "email"), ("phone", "phone_from_web")) if parsed.get(v)}
             partial = site_ok and not hints.get("force_alt") and bool(parsed.get("email") or parsed.get("phone_from_web"))
-            listed = partial and all(hints.get(f) for f in ("email", "phone") if f not in have)  # the listing already has what the site lacks: skip the slow archives
+            covered = not hints.get("force_alt") and all(hints.get(f) for f in ("email", "phone") if f not in have)
+            listed = partial and covered  # the listing already has what the site lacks: skip the slow archives
             alt = await recover(hints, have, want=tuple(f for f in ("email", "phone") if f not in have),
-                                sources="hints" if listed else "hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints"))
+                                sources="hints" if listed else "hints,archive,commoncrawl,directory,search" if partial else (None if not site_ok or hints.get("force_alt") else "hints"),
+                                **({"deadline_s": 12} if covered else {}))  # a second source is a bonus here, not worth a long wait
             found = alt.get("found") or {}
             if "email" in found:
                 parsed["emails"] = list(dict.fromkeys((parsed.get("emails") or []) + [found["email"]["value"]]))[:20]
