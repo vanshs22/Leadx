@@ -652,8 +652,14 @@ async def research_lead(tenant_id: UUID, assignment_id: UUID, ctx: TenantContext
     try:
         from app.integrations.prod.scoring import score_lead_v3
         score, tier, reasoning, _parts = score_lead_v3(enriched, industry=rows[0].get("vertical") or "medspa")
+        before = ((await aexec(sb.table("scores").select("total_score").eq("lead_id", str(lead_id)).limit(1))).data or [{}])[0].get("total_score")
         (await aexec(sb.table("scores").upsert({"lead_id": str(lead_id), "deterministic_score": score, "total_score": score, "tier": tier, "reasoning": reasoning, "scored_at": now}, on_conflict="lead_id")))
         enriched.update({"score": score, "total_score": score, "tier": tier, "score_reasoning": reasoning})
+        if before != score:
+            from app.integrations.prod.automation_engine import try_enqueue
+            await offload(try_enqueue, tid, "lead.score_changed", "assignment", aid,
+                          {"assignment_id": aid, "lead_id": str(lead_id), "score": score, "previous_score": before, "tier": tier},
+                          f"lead-score:{aid}:{now}")
     except Exception as e: logger.debug("research re-score skipped: %s", e)
     _invalidate_crm_caches(tid)
     await _log_activity(tid, aid, str(lead_id), "research", "Deep lead research", "LeadX ran a multi-source research refresh.", {"sources": enriched.get("research_sources") or []}, ctx.user_id)

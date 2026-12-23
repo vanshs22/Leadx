@@ -32,6 +32,14 @@ def enqueue_event(tenant_id: str, event_type: str, subject_type: str, subject_id
         logger.error("automation event enqueue failed tenant=%s key=%s", tenant_id, key, exc_info=True)
         raise RuntimeError("automation event queue unavailable") from exc
 
+def try_enqueue(*args) -> None:
+    """For screens where the person's change is already saved: a queue fault is logged, not shown as a failed save."""
+    try:
+        enqueue_event(*args)
+    except Exception:
+        logger.debug("event not queued")  # enqueue_event has logged the cause
+
+
 def _match(trigger: dict, event: dict) -> bool:
     if trigger.get("event") and trigger.get("event") != event.get("event_type"): return False
     conditions = trigger.get("conditions") or []

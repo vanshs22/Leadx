@@ -862,6 +862,7 @@ async def assign_lead(
         try:
             from app.integrations.prod.automation_engine import enqueue_event
             enqueue_event(str(tenant_id), "lead.assigned", "assignment", str(assignment_id), {"assignment_id": str(assignment_id), "lead_id": str(lead_id), "tier": (tier or "A").upper()}, f"lead-assigned:{tenant_id}:{assignment_id}")
+            enqueue_event(str(tenant_id), "lead.quality_gate_passed", "assignment", str(assignment_id), {"assignment_id": str(assignment_id), "lead_id": str(lead_id), "tier": (tier or "A").upper()}, f"lead-gate:{tenant_id}:{assignment_id}")
         except Exception:
             logger.debug("assignment automation event enqueue skipped", exc_info=True)
     try:

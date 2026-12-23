@@ -648,6 +648,14 @@ def get_deal(tenant_id: UUID, deal_id: UUID, ctx: TenantContext = Depends(requir
     return {"deal": _get_one("deals", str(deal_id), ctx.tenant_id, "Deal")}
 
 
+def _stage_event(tid: str, deal: dict, stage: dict) -> None:
+    from app.integrations.prod.automation_engine import try_enqueue
+    try_enqueue(tid, "deal.stage_changed", "deal", str(deal["id"]),
+                {"deal_id": str(deal["id"]), "assignment_id": deal.get("source_assignment_id"), "title": deal.get("title"),
+                 "stage_slug": stage.get("slug"), "stage": stage.get("name"), "status": deal.get("status")},
+                f"deal-stage:{deal['id']}:{stage['id']}:{deal.get('updated_at')}")
+
+
 @router.patch("/{tenant_id}/deals/{deal_id}")
 def update_deal(
     tenant_id: UUID, deal_id: UUID, body: DealUpdate,
@@ -658,9 +666,15 @@ def update_deal(
         _get_one("companies", str(body.company_id), tid, "Company")
     if body.primary_contact_id:
         _get_one("contacts", str(body.primary_contact_id), tid, "Contact")
-    if body.stage_id:
+    stage = None
+    if body.stage_id and str(_get_one("deals", str(deal_id), tid, "Deal").get("stage_id")) != str(body.stage_id):
+        stage = _get_one("deal_stages", str(body.stage_id), tid, "Deal stage")
+    elif body.stage_id:
         _get_one("deal_stages", str(body.stage_id), tid, "Deal stage")
-    return {"deal": _patch("deals", str(deal_id), tid, body, "Deal", ctx)}
+    saved = _patch("deals", str(deal_id), tid, body, "Deal", ctx)
+    if stage:
+        _stage_event(tid, saved, stage)
+    return {"deal": saved}
 
 
 @router.delete("/{tenant_id}/deals/{deal_id}")
@@ -699,11 +713,14 @@ def move_deal_stage(
         update["status"] = "open"
         update["actual_close_date"] = None
 
+    moved = str(deal.get("stage_id")) != str(stage["id"])
     write = _sb().table("deals").update(update).eq("id", did).eq("tenant_id", tid)
     updated_rows = _exec(write.in_("stage_id", allowed) if allowed else write).data or []
     if not updated_rows:
         raise HTTPException(409, "Deal changed before stage move completed")
     _record_event("stage_changed", "deals", did, ctx, before=deal, after=updated_rows[0])
+    if moved:
+        _stage_event(tid, updated_rows[0], stage)
 
     from_stage = None
     if deal.get("stage_id"):
