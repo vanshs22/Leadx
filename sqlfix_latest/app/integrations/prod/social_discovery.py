@@ -53,7 +53,8 @@ def get_logged_in_instaloader():
     try:
         L.context.max_connection_attempts = 1
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-    user = (os.getenv("INSTAGRAM_USERNAME") or "").strip()
+    from app.integrations.prod.key_pool import logged_in_scraping_allowed
+    user = (os.getenv("INSTAGRAM_USERNAME") or "").strip() if logged_in_scraping_allowed() else ""
     password = (os.getenv("INSTAGRAM_PASSWORD") or "").strip()
     session_file = _instaloader_session_path()
 

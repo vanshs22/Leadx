@@ -252,6 +252,10 @@ def set_runtime_linkedin_cookie(cookie: str) -> None:
     logger.info("LinkedIn li_at applied at runtime (%s chars) — active for all enrich calls", len(cookie))
 
 
+def logged_in_scraping_allowed() -> bool:
+    return os.getenv("LEADX_ALLOW_LOGGED_IN_SCRAPING", "0").strip().lower() in {"1", "true", "yes"}
+
+
 async def get_linkedin_cookie() -> str:
     """
     Single source of truth for li_at, in order:
@@ -259,6 +263,8 @@ async def get_linkedin_cookie() -> str:
       2) Active api_key_pool row provider=linkedin_scraper
       3) .env LINKEDIN_LI_AT_COOKIE / LINKEDIN_LI_AT
     """
+    if not logged_in_scraping_allowed():
+        raise KeyPoolExhausted("LinkedIn cookie scraping is off (it can get the account banned). Set LEADX_ALLOW_LOGGED_IN_SCRAPING=1 to accept that risk")
     rt = _runtime_linkedin_cookie()
     if len(rt) >= 40:
         return rt

@@ -113,8 +113,9 @@ def update_sequence(tenant_id: str, sequence_id: str, name: str, steps: list[dic
     updated = sb.table("email_sequences").update({"name": name, "updated_at": _iso(_now())}).eq("id", sequence_id).eq("tenant_id", tenant_id).execute().data or []
     if not updated:
         return {"ok": False, "error": "sequence_update_conflict"}
-    sb.table("email_sequence_steps").delete().eq("sequence_id", sequence_id).execute()
-    sb.table("email_sequence_steps").insert([{"sequence_id": sequence_id, **row} for row in normalized]).execute()
+    # Overwrite first, then drop the extra tail: a failure in between never leaves a live sequence without steps.
+    sb.table("email_sequence_steps").upsert([{"sequence_id": sequence_id, **row} for row in normalized], on_conflict="sequence_id,step_number").execute()
+    sb.table("email_sequence_steps").delete().eq("sequence_id", sequence_id).gt("step_number", len(normalized)).execute()
     return {"ok": True, **updated[0], "steps": normalized, "authoritative": True}
 
 
@@ -296,10 +297,10 @@ def _record_step_start(enr: dict, step_number: int, to_email: str, subject: str)
 
 def _finish_step(send_id: str, result: dict) -> None:
     _sb().table("email_sequence_sends").update({
-        "status": "sent" if result.get("ok") else "failed",
+        "status": "sent" if result.get("ok") or result.get("uncertain") else "failed",
         "provider": result.get("provider"), "provider_id": result.get("provider_id") or result.get("id"),
         "error": (result.get("error") or "")[:1000] or None,
-        "sent_at": _iso(_now()) if result.get("ok") else None,
+        "sent_at": _iso(_now()) if result.get("ok") or result.get("uncertain") else None,
     }).eq("id", send_id).execute()
 
 
@@ -473,6 +474,8 @@ async def process_due_sends(limit: int = 200) -> dict:
                     provider_operation_id=f"leadx:sequence:{send_id}",
                 )
                 (await offload(_finish_step, send_id, result))
+                if result.get("uncertain"):  # may be delivered: move on, because a missed email is better than the same email twice
+                    result = {**result, "ok": True}
                 if campaign_id:
                     try:
                         if result.get("ok"):

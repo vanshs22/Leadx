@@ -293,6 +293,15 @@ export const admin = {
  * prospecting, deliverability, cron audit. Same service-key auth.
  * ------------------------------------------------------------------ */
 
+export interface UnmatchedReply {
+  id: string;
+  from_email: string;
+  subject: string | null;
+  body_text: string | null;
+  created_at: string;
+  candidates: { id: string; name: string }[];
+}
+
 export interface Job {
   id: string;
   tenant_id: string | null;
@@ -453,6 +462,11 @@ export const adminExtras = {
       replies: any[];
     }>;
   },
+
+  /** Replies several clients could own. tenantId null dismisses one. */
+  unmatchedReplies: () => adminApi(`/leads/v2/admin/replies/unmatched`) as Promise<{ ok: boolean; replies: UnmatchedReply[] }>,
+  resolveReply: (id: string, tenantId: string | null) =>
+    adminApi(`/leads/v2/admin/replies/unmatched/${id}/resolve`, { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) }),
 
   prospecting: () => adminApi(`/leads/v2/admin/prospecting`),
   prospectingSetup: () => adminApi(`/leads/v2/admin/prospecting/setup`, { method: "POST" }),

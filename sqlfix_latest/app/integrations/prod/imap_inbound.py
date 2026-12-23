@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import email
+import hashlib
 import imaplib
 import logging
 import os
@@ -96,15 +97,32 @@ async def _bounce_tenant(text: str, victim: str) -> str | None:
     return rows[0]["tenant_id"] if rows else None
 
 
-async def _tenant_for(msg: email.message.Message, from_email: str) -> str | None:
+async def _tenants_for(msg: email.message.Message, from_email: str) -> list[str]:
+    """Tenants this mail may belong to. The thread is certain; the sender address may match several, and then nobody guesses."""
+    from app.integrations.prod.inbound_email import referenced_ids
     sb = get_supabase()
-    ids = _MSGID.findall(" ".join([msg.get("In-Reply-To", ""), msg.get("References", "")]))
+    ids = referenced_ids(msg)
     if ids:
-        rows = (await aexec(sb.table("email_sends").select("tenant_id").in_("provider_id", ids).limit(1))).data or []
+        rows = (await aexec(sb.table("email_sends").select("tenant_id").in_("provider_id", ids).limit(50))).data or []
         if rows:
-            return rows[0]["tenant_id"]
-    rows = (await aexec(sb.table("email_sends").select("tenant_id").eq("to_email", from_email).limit(1))).data or []
-    return rows[0]["tenant_id"] if rows else (os.getenv("IMAP_TENANT_ID") or None)
+            return sorted({r["tenant_id"] for r in rows})
+    rows = (await aexec(sb.table("email_sends").select("tenant_id").eq("to_email", from_email).limit(500))).data or []
+    fallback = os.getenv("IMAP_TENANT_ID")
+    return sorted({r["tenant_id"] for r in rows}) or ([fallback] if fallback else [])
+
+
+async def _hold_for_admin(raw: str, msg: email.message.Message, from_email: str, tenants: list[str]) -> None:
+    """Keep a reply that several tenants could own until an admin picks one. An opt-out is honoured for all of them at once."""
+    from app.integrations.prod.inbound_email import _extract_text, keyword_category
+    from app.integrations.prod.unsubscribe import process_unsubscribe
+    body = _extract_text(msg).strip()
+    if keyword_category(body) == "opt_out":
+        for tenant in tenants:
+            await process_unsubscribe(tenant, from_email)
+    await aexec(get_supabase().table("unmatched_replies").upsert({
+        "message_id": (msg.get("Message-ID") or hashlib.sha256(raw.encode()).hexdigest()).strip(), "from_email": from_email,
+        "subject": str(msg.get("Subject") or "")[:300], "body_text": body[:5000], "raw_mime": raw, "candidate_tenants": tenants, "status": "open",
+    }, on_conflict="message_id"))
 
 
 async def poll(limit: int = 50, client=None) -> dict:
@@ -115,7 +133,7 @@ async def poll(limit: int = 50, client=None) -> dict:
 
     fetched = await asyncio.to_thread(_fetch_unseen, max(1, min(int(limit), 200)), client)
     done: list[bytes] = []
-    stats = {"fetched": len(fetched), "replies": 0, "bounces": 0, "ignored": 0, "unmatched": 0, "errors": 0}
+    stats = {"fetched": len(fetched), "replies": 0, "bounces": 0, "ignored": 0, "unmatched": 0, "held": 0, "errors": 0}
     for num, raw in fetched:
         try:
             msg = email.message_from_bytes(raw)
@@ -137,11 +155,14 @@ async def poll(limit: int = 50, client=None) -> dict:
             elif _is_auto(msg):
                 stats["ignored"] += 1
             else:
-                tenant = await _tenant_for(msg, from_email)
-                if not tenant:
+                tenants = await _tenants_for(msg, from_email)
+                if not tenants:
                     stats["unmatched"] += 1
+                elif len(tenants) > 1:
+                    await _hold_for_admin(raw.decode("utf-8", "replace"), msg, from_email, tenants)
+                    stats["held"] += 1
                 else:
-                    res = await handle_reply(raw.decode("utf-8", "replace"), tenant_id=tenant)
+                    res = await handle_reply(raw.decode("utf-8", "replace"), tenant_id=tenants[0])
                     ok = bool(res.get("ok"))  # failed handling stays UNSEEN; handle_reply dedups on Message-ID
                     stats["replies" if ok else "errors"] += 1
             if ok:  # unmatched mail is marked seen too, else 50 unrelated unread mails block the poller

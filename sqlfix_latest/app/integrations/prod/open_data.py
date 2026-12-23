@@ -1,6 +1,6 @@
 """Overture Maps Places (open data, no key): businesses with phone/website/email/socials by bbox.
 
-Queried directly from Overture's public S3 parquet through DuckDB, so there is no per-lead cost and
+Queried directly from Overture's public parquet files over plain HTTPS through DuckDB, so there is no per-lead cost and
 no result window. Overture is a conflation of Meta, Microsoft, Foursquare and other public sources;
 treat its contact fields as hints that the enrichment stage still verifies.
 
@@ -65,15 +65,32 @@ async def latest_release() -> str:
     return _release_cache["r"]
 
 
+_BUCKET = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
+_files_cache: dict[str, list[str]] = {}
+
+
+def _files(release: str) -> list[str]:
+    """Parquet URLs of one release. Read without s3://, because DuckDB signs s3:// with any AWS keys in the environment
+    (such as our SES keys) and the public bucket then answers 403."""
+    if release not in _files_cache:
+        r = httpx.get(_BUCKET, params={"list-type": "2", "prefix": f"release/{release}/theme=places/type=place/"}, timeout=20)
+        r.raise_for_status()
+        keys = re.findall(r"<Key>([^<]+\.parquet)</Key>", r.text)
+        if not keys:
+            raise RuntimeError(f"no Overture places files for release {release}")
+        _files_cache[release] = [_BUCKET + k for k in keys]
+    return _files_cache[release]
+
+
 def _query(release: str, bbox: tuple[float, float, float, float], terms: list[str], limit: int, min_conf: float) -> list[dict]:
     import duckdb
     home = os.getenv("LEADX_DUCKDB_HOME") or os.path.join(tempfile.gettempdir(), "leadx_duckdb")
     os.makedirs(home, exist_ok=True)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", release):  # interpolated into the S3 path below
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", release):  # used in the bucket path
         raise ValueError("invalid Overture release")
     con = duckdb.connect(config={"home_directory": home, "extension_directory": home})
     try:
-        con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';")
+        con.execute("INSTALL httpfs; LOAD httpfs; SET threads=16;")
         south, west, north, east = bbox
         like = " OR ".join(["taxonomy.primary ILIKE ?"] * len(terms)) or "FALSE"
         sql = f"""
@@ -82,11 +99,11 @@ def _query(release: str, bbox: tuple[float, float, float, float], terms: list[st
                    addresses[1].freeform AS street, addresses[1].locality AS city, addresses[1].region AS region,
                    addresses[1].postcode AS postcode, addresses[1].country AS country,
                    taxonomy.primary AS category, operating_status AS status
-            FROM read_parquet('s3://overturemaps-us-west-2/release/{release}/theme=places/type=place/*', hive_partitioning=1)
+            FROM read_parquet(?)
             WHERE bbox.xmin BETWEEN ? AND ? AND bbox.ymin BETWEEN ? AND ?
               AND ({like}) AND confidence >= ?
             LIMIT ?"""
-        rows = con.execute(sql, [west, east, south, north, *[f"%{t}%" for t in terms], min_conf, limit]).fetchall()
+        rows = con.execute(sql, [_files(release), west, east, south, north, *[f"%{t}%" for t in terms], min_conf, limit]).fetchall()
         cols = [d[0] for d in con.description]
     finally:
         con.close()

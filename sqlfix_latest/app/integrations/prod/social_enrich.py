@@ -71,14 +71,6 @@ def _record_failure(lead_id: Optional[str], source: str, error: str) -> None:
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
 
 
-def _cookie_from_env() -> Optional[str]:
-    for k in ("LINKEDIN_LI_AT_COOKIE", "LINKEDIN_LI_AT", "LI_AT"):
-        v = (os.getenv(k) or "").strip()
-        if len(v) >= 40:
-            return v
-    return None
-
-
 async def enrich_linkedin_deep(
     company_name: str,
     city: Optional[str] = None,

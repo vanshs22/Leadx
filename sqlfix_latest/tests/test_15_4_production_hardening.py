@@ -68,14 +68,12 @@ def test_revenue_graph_uses_category():
     assert 'state,industry,website' not in text
 
 
-def test_update_lead_does_not_assume_tenant_id_on_global_leads():
+def test_update_lead_writes_only_to_the_tenants_own_assignment():
     text = (ROOT / "app/integrations/prod/automation_engine.py").read_text()
     block = text[text.index('if kind == "update_lead":'):text.index('if kind == "send_email":')]
     assert 'lead_assignments' in block
     assert '.eq("tenant_id",tenant_id)' in block
-    assert 'leads_global' in block
-    global_update = block[block.index('out=(await aexec(sb.table("leads_global")'): ]
-    assert '.eq("tenant_id",tenant_id)' not in global_update
+    assert 'table("leads_global")' not in block  # shared by every tenant
 
 
 def test_sensitive_writes_require_admin():

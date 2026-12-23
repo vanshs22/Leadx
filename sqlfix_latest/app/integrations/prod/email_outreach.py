@@ -86,22 +86,17 @@ def _provider_under_limit(provider: str) -> bool:
     return _get_daily_sent(provider) < lim
 
 
-def _configured_providers() -> list[str]:
-    # note: tenant SES is selected in send_for_tenant, not global cascade
+# These providers ban unsolicited mail, so they carry account mail only (send_email), never outreach.
+_NO_COLD_EMAIL_HOSTS = ("resend.com", "brevo.com", "sendinblue.com")
 
-    """Order: Resend → Brevo → SMTP when EMAIL_PROVIDER=cascade|auto."""
-    mode = (os.getenv("EMAIL_PROVIDER") or "cascade").strip().lower()
-    if mode in ("resend", "brevo", "smtp"):
-        return [mode]
-    order = []
-    if os.getenv("RESEND_API_KEY") and (os.getenv("RESEND_FROM") or os.getenv("EMAIL_FROM")):
-        order.append("resend")
-    if os.getenv("BREVO_API_KEY") and (os.getenv("BREVO_FROM") or os.getenv("EMAIL_FROM") or os.getenv("RESEND_FROM")):
-        order.append("brevo")
-    if os.getenv("SMTP_HOST") and (os.getenv("EMAIL_FROM") or os.getenv("SMTP_USER")):
-        order.append("smtp")
-    return order
 
+def _cold_provider_error() -> str | None:
+    host = (os.getenv("SMTP_HOST") or "").strip().lower()
+    if not host or not (os.getenv("EMAIL_FROM") or os.getenv("SMTP_FROM") or os.getenv("SMTP_USER")):
+        return "no_email_provider_configured"
+    if host.endswith(_NO_COLD_EMAIL_HOSTS):
+        return "provider_forbids_cold_email"
+    return None
 
 
 def _sb():
@@ -228,7 +223,7 @@ async def send_via_resend(
                 return {"ok": False, "error": r.text[:400], "provider": "resend"}
             return {"ok": True, "provider": "resend", "provider_id": r.json().get("id")}
     except Exception as e:
-        return {"ok": False, "error": str(e), "provider": "resend"}
+        return {"ok": False, "error": str(e), "provider": "resend", "uncertain": not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))}
 
 
 def send_via_smtp_sync(
@@ -264,6 +259,7 @@ def send_via_smtp_sync(
     if text:
         msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html or text or "", "html", "utf-8"))
+    handed_over = sent = False
     try:
         if use_tls:
             with smtplib.SMTP(host, port, timeout=30) as s:
@@ -271,15 +267,23 @@ def send_via_smtp_sync(
                 s.starttls()
                 if user and password:
                     s.login(user, password)
+                handed_over = True
                 s.sendmail(from_addr, [to], msg.as_string())
+                sent = True
         else:
             with smtplib.SMTP_SSL(host, port, timeout=30) as s:
                 if user and password:
                     s.login(user, password)
+                handed_over = True
                 s.sendmail(from_addr, [to], msg.as_string())
+                sent = True
         return {"ok": True, "provider": "smtp", "provider_id": message_id}
     except Exception as e:
-        return {"ok": False, "error": str(e), "provider": "smtp"}
+        if sent:
+            return {"ok": True, "provider": "smtp", "provider_id": message_id}
+        refused = isinstance(e, (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused))
+        # No answer after handing the mail over: it may have gone out, so the caller must not send it again.
+        return {"ok": False, "error": str(e), "provider": "smtp", "provider_id": message_id, "uncertain": handed_over and not refused}
 
 
 
@@ -344,7 +348,7 @@ async def send_via_brevo(
                 "provider": "brevo",
             }
     except Exception as e:
-        return {"ok": False, "error": str(e)[:300], "provider": "brevo"}
+        return {"ok": False, "error": str(e)[:300], "provider": "brevo", "uncertain": not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))}
 
 
 async def send_email(
@@ -370,10 +374,10 @@ async def send_email(
     # auto: try Resend → Brevo → SMTP
     if provider == "auto":
         r = await send_via_resend(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value)
-        if r.get("ok"):
+        if r.get("ok") or r.get("uncertain"):
             return r
         r2 = await send_via_brevo(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value)
-        if r2.get("ok"):
+        if r2.get("ok") or r2.get("uncertain"):
             return r2
         r3 = await asyncio.to_thread(
             send_via_smtp_sync, to, subject, html, text, from_addr, reply_to, unsubscribe_url_value
@@ -629,14 +633,15 @@ async def send_to_lead(
         unsubscribe_url_value=unsub,
         provider_operation_id=provider_operation_id,
     )
-    status = "sent" if result.get("ok") else "failed"
-    if result.get("ok"):
+    accepted = bool(result.get("ok") or result.get("uncertain"))
+    status = "sent" if result.get("ok") else "unconfirmed" if accepted else "failed"
+    if accepted:
         # Domain capacity was already atomically reserved before provider IO.
         send_policy.record_touch(tenant_id, assignment_id, "email", {"subject": subj[:120]})
         try:
             (await aexec(sb.table("lead_assignments").update({"last_contacted_at": datetime.now(timezone.utc).isoformat(), "lifecycle_stage": "contacted"}).eq("id", assignment_id).eq("tenant_id", tenant_id)))
         except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-    if not result.get("ok"):
+    if not accepted:
         await offload(send_policy.release_domain_slot, tenant_id, sending_domain)
     await _log_send(
         tenant_id, assignment_id, a["lead_id"], to, subj, status,
@@ -752,39 +757,16 @@ async def send_with_cascade(
     unsubscribe_url_value: Optional[str] = None,
     provider_operation_id: Optional[str] = None,
 ) -> dict:
-    """Try Resend → Brevo → SMTP; skip providers that hit daily free-tier caps."""
-    providers = _configured_providers()
-    if not providers:
-        return {
-            "ok": False,
-            "error": "no_email_provider_configured",
-            "hint": "Set RESEND_API_KEY, BREVO_API_KEY, or SMTP_HOST",
-        }
-    errors = []
-    for p in providers:
-        if not (await offload(_provider_under_limit, p)):
-            errors.append(f"{p}:daily_limit")
-            continue
-        if p == "resend":
-            res = await send_via_resend(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id)
-        elif p == "brevo":
-            res = await send_via_brevo(to, subject, html, text, from_addr, reply_to, unsubscribe_url_value, provider_operation_id=provider_operation_id)
-        else:
-            res = await asyncio.to_thread(send_via_smtp_sync, to, subject, html, text, from_addr, reply_to, unsubscribe_url_value)
-        if res.get("ok"):
-            (await offload(_bump_daily_sent, p, 1))
-            res["daily_used"] = (await offload(_get_daily_sent, p))
-            res["daily_limit"] = _limit_for(p)
-            return res
-        # On quota-like errors, try next provider
-        err = str(res.get("error") or "").lower()
-        if res.get("status") in (429, 402) or "limit" in err or "quota" in err or "rate" in err:
-            errors.append(f"{p}:{res.get('error')}")
-            continue
-        errors.append(f"{p}:{res.get('error')}")
-        # hard failure on one provider — still try others
-        continue
-    return {"ok": False, "error": "all_providers_failed", "details": errors}
+    """Outreach from the platform mailbox (SMTP). Resend and Brevo are not used here: their rules forbid cold email."""
+    error = _cold_provider_error()
+    if error:
+        return {"ok": False, "error": error, "hint": "Verify a sending domain in Settings, or set SMTP_HOST to a mailbox that allows outreach"}
+    if not (await offload(_provider_under_limit, "smtp")):
+        return {"ok": False, "error": "smtp:daily_limit", "provider": "smtp"}
+    res = await asyncio.to_thread(send_via_smtp_sync, to, subject, html, text, from_addr, reply_to, unsubscribe_url_value)
+    if res.get("ok") or res.get("uncertain"):
+        await offload(_bump_daily_sent, "smtp", 1)
+    return res
 
 
 async def send_for_tenant(

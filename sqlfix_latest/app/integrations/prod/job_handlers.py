@@ -427,7 +427,7 @@ async def _automations_execute(payload: dict) -> dict:
     from app.integrations.prod.automation_engine import process_events
     # The event-level durable job owns all matching workflow executions for the
     # source event; workflow_runs/execution rows prevent duplicate action replay.
-    return await process_events(limit=1)
+    return await process_events(limit=1, event_id=payload.get("source_event_id"))
 
 
 @register("approvals.expire")

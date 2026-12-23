@@ -43,6 +43,9 @@ class _Result:
         self.data = data
         self.count = count
 
+    def execute(self):  # rpc(...).execute(), as in the real client
+        return self
+
 
 class _Query:
     """Chainable query that filters an in-memory list of dict rows."""
@@ -78,6 +81,10 @@ class _Query:
 
     def lt(self, col, val):
         self._rows = [r for r in self._rows if (r.get(col) or "") < val]
+        return self
+
+    def gt(self, col, val):
+        self._rows = [r for r in self._rows if r.get(col) is not None and r.get(col) > val]
         return self
 
     def gte(self, col, val):
@@ -154,12 +161,13 @@ class _Query:
         return self
 
     def delete(self):
-        bucket = self._store.setdefault(self._table, [])
-        doomed = {id(r) for r in self._rows}
-        self._store[self._table] = [r for r in bucket if id(r) not in doomed]
+        self._pending_delete = True  # applied in execute(), after the filters that follow it
         return self
 
     def execute(self):
+        if getattr(self, "_pending_delete", False):
+            doomed = {id(r) for r in self._rows}
+            self._store[self._table] = [r for r in self._store.get(self._table, []) if id(r) not in doomed]
         if self._pending_update is not None:
             for row in self._rows:
                 row.update(self._pending_update)

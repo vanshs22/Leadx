@@ -5,6 +5,7 @@ Client only adds DNS at their registrar; we never need the SES console per clien
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any, Optional
@@ -229,8 +230,10 @@ async def send_via_ses(
                 {"Name": "List-Unsubscribe", "Value": f"<{unsubscribe_url_value}>"},
                 {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"},
             ]
-        resp = c.send_email(**kwargs)
-        return {"ok": True, "provider": "ses", "id": resp.get("MessageId")}
+        resp = await asyncio.to_thread(c.send_email, **kwargs)
+        return {"ok": True, "provider": "ses", "id": resp.get("MessageId"), "provider_id": resp.get("MessageId")}
     except Exception as e:
         logger.warning("SES send: %s", e)
-        return {"ok": False, "error": str(e)[:400], "provider": "ses"}
+        # A lost connection or read timeout may hide an accepted send; an API error (ClientError) never does.
+        uncertain = type(e).__name__ in {"ReadTimeoutError", "ConnectionClosedError", "HTTPClientError"}
+        return {"ok": False, "error": str(e)[:400], "provider": "ses", "uncertain": uncertain}

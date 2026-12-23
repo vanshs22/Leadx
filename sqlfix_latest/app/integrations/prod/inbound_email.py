@@ -13,7 +13,7 @@ handshake automatically on first message.
 """
 from __future__ import annotations
 
-from app.services.aio import aexec, to_async
+from app.services.aio import aexec, offload, to_async
 import email
 import hashlib
 import json
@@ -31,13 +31,27 @@ logger = logging.getLogger("lead_engine.inbound_email")
 
 _PLUS_TAG = re.compile(r"replies\+([a-zA-Z0-9-]+)@")
 
+_MSGID = re.compile(r"<([^<>\s]+)>")
+
+
+def referenced_ids(msg: email.message.Message) -> list[str]:
+    """Message IDs this mail answers, in every form email_sends.provider_id stores: SMTP keeps <id@host>, SES only the id."""
+    out: list[str] = []
+    for mid in _MSGID.findall(" ".join([msg.get("In-Reply-To", ""), msg.get("References", "")]))[-40:]:
+        out.append(f"<{mid}>")
+        local, _, host = mid.partition("@")
+        if host.lower().endswith("amazonses.com"):
+            out.append(local)
+    return list(dict.fromkeys(out))
+
+
 _OPTOUT_PATTERNS = (
     r"\bunsubscribe\b", r"\bopt[- ]?out\b", r"\bremove me\b",
     r"\btake me off\b", r"\bstop (?:emailing|contacting|messaging|sending|mailing) me\b",
     r"\bplease stop\b",
 )
 _POSITIVE_WORDS = {
-    "interested", "sounds good", "let's talk", "lets talk", "call me", "sure",
+    "interested", "sounds good", "let's talk", "lets talk", "call me",
     "yes please", "tell me more", "schedule", "book a", "when can we", "sign me up",
 }
 _NEGATIVE_WORDS = {"not interested", "no thanks", "no thank you", "stop contacting", "not a fit"}
@@ -157,8 +171,15 @@ async def llm_category(body: str) -> str:
 
 
 @to_async
-def _find_assignment(tenant_id: str, from_email: str) -> Optional[str]:
+def _find_assignment(tenant_id: str, from_email: str, message_ids: Optional[list[str]] = None) -> Optional[str]:
+    """The thread decides first (a colleague may answer), then the sender address."""
     sb = get_supabase()
+    if message_ids:
+        sent = (sb.table("email_sends").select("assignment_id,created_at").eq("tenant_id", tenant_id)
+                .in_("provider_id", message_ids).order("created_at", desc=True).limit(20).execute().data or [])
+        for row in sent:
+            if row.get("assignment_id"):
+                return row["assignment_id"]
     leads = sb.table("leads_global").select("id").eq("email", from_email.strip().lower()).execute().data or []
     lead_ids = [l["id"] for l in leads]
     if not lead_ids:
@@ -179,6 +200,22 @@ def _find_assignment(tenant_id: str, from_email: str) -> Optional[str]:
     return rows[0]["id"] if rows else None
 
 
+def _enqueue_reply(tenant_id: str, reply: dict) -> bool:
+    """Queue the reply for automations. The key is stable, so queueing it again after a failure is safe."""
+    from app.integrations.prod.automation_engine import enqueue_event
+    body = str(reply.get("body_text") or "")
+    body_hash = hashlib.sha256(body.strip().lower().encode("utf-8")).hexdigest()
+    identity = reply.get("message_id") or str(reply.get("subject") or "").strip().lower()
+    fields = ("assignment_id", "from_email", "subject", "category", "body_text", "intent", "sentiment", "reply_score", "urgency", "next_action")
+    try:
+        enqueue_event(tenant_id, "email.reply_received", "assignment", reply.get("assignment_id"),
+                      {k: reply.get(k) for k in fields}, f"reply:{tenant_id}:{identity}:{reply.get('from_email')}:{body_hash}")
+        return True
+    except Exception:
+        logger.error("reply stored but not queued for automation tenant=%s", tenant_id, exc_info=True)
+        return False
+
+
 async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     """tenant_id is given by the IMAP poller; the SES path derives it from the plus-tag."""
     sb = get_supabase()
@@ -197,25 +234,29 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
         logger.warning("inbound reply with no tenant plus-tag in To: %s", to_header)
         return {"ok": False, "error": "no_tenant_tag_in_to_address"}
 
+    from app.integrations.prod.imap_inbound import _is_auto
+    if _is_auto(msg):  # out-of-office and list mail is not an answer: it must not stop a sequence or open a deal
+        return {"ok": True, "ignored": "auto_reply", "tenant_id": tenant_id}
+
     # SNS can redeliver the same message under a new envelope. Message-ID is
     # the stable, provider-supplied identity; reject duplicates before any
     # reply event or sequence state transition is emitted.
     if message_id:
         duplicate = (await aexec(
-            sb.table("email_replies").select("id,category,assignment_id")
+            sb.table("email_replies").select("*")
             .eq("tenant_id", tenant_id).eq("message_id", message_id).limit(1)
         )).data or []
         if duplicate:
-            return {"ok": True, "duplicate": True, "tenant_id": tenant_id,
+            return {"ok": await offload(_enqueue_reply, tenant_id, duplicate[0]), "duplicate": True, "tenant_id": tenant_id,
                     "assignment_id": duplicate[0].get("assignment_id"),
                     "category": duplicate[0].get("category")}
 
     category = keyword_category(body) or await llm_category(body)
-    assignment_id = await _find_assignment(tenant_id, from_email)
+    assignment_id = await _find_assignment(tenant_id, from_email, referenced_ids(msg))
     from app.integrations.prod.reply_intelligence import score_reply
     intelligence = score_reply(body, category)
 
-    (await aexec(sb.table("email_replies").insert({
+    reply = {
         "tenant_id": tenant_id,
         "assignment_id": assignment_id,
         "from_email": from_email,
@@ -228,19 +269,11 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
         "reply_score": intelligence["reply_score"],
         "urgency": intelligence["urgency"],
         "next_action": intelligence["next_action"],
-    })))
+    }
+    await aexec(sb.table("email_replies").insert(reply))
 
     # Queue event-driven automations after durable reply storage. The webhook never executes arbitrary workflow actions inline.
-    try:
-        from app.integrations.prod.automation_engine import enqueue_event
-        stable_body_hash = hashlib.sha256(body[:5000].strip().lower().encode("utf-8")).hexdigest()
-        stable_key = f"reply:{tenant_id}:{message_id or subject.strip().lower()}:{from_email}:{stable_body_hash}"
-        enqueue_event(tenant_id, "email.reply_received", "assignment", assignment_id, {
-            "assignment_id": assignment_id, "from_email": from_email, "subject": subject,
-            "category": category, **intelligence, "body_text": body[:5000],
-        }, stable_key)
-    except Exception:
-        logger.debug("automation reply event enqueue skipped", exc_info=True)
+    queued = await offload(_enqueue_reply, tenant_id, reply)
 
     optout_result: dict = {}
     if category == "opt_out":
@@ -334,7 +367,8 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     except Exception as exc:
         logger.debug("reply agent evidence skipped: %s", type(exc).__name__)
 
-    return {"ok": True, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": category}
+    # Not queued: report failure so the mail is delivered again; the duplicate branch above then only re-queues it.
+    return {"ok": queued, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": category}
 
 
 async def handle_sns_payload(body: dict) -> dict:

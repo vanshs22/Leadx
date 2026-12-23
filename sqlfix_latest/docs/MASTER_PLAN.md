@@ -32,7 +32,7 @@ Two live runs, free sources only, no paid keys, target 25 leads each in Austin, 
 What this shows:
 
 - **The target is met by count, not usefulness.** The dentist run stopped at 25 phone-only leads. The default rule accepts "phone or email", so an email campaign on that list sends nothing.
-- **An earlier Austin run was much better** (777 dentists, 590 websites, 403 emails). Today Overture Maps, the main free source of websites, failed in both runs and only wrote a log line. The cause may be this test machine's network. Either way, the product must tell the user when a main source is down.
+- **An earlier Austin run was much better** (777 dentists, 590 websites, 403 emails). Today Overture Maps, the main free source of websites, failed in both runs and only wrote a log line. The cause was ours: the database reader signed its requests with our Amazon email keys, and the public bucket refused them. This is fixed (a direct check now finds 1,021 Austin dentists, 881 websites and 436 emails in about 5 seconds). Even so, the product must tell the user when a main source is down.
 - **The "timing" score is misleading.** These dentists scored 100 for timing with no buying signal. It measures how fresh the data is, not whether they are ready to buy.
 - **Backend tests:** 21 fail and 1 file cannot load. I have not sorted which are real faults and which are outdated tests.
 

@@ -13,6 +13,8 @@ from app.memory.supabase_client import get_supabase
 
 logger = logging.getLogger("lead_engine.automation")
 WORKER = f"automation:{socket.gethostname()}:{os.getpid()}"
+STUCK_AFTER = timedelta(minutes=15)
+MAX_ATTEMPTS = 5
 ALLOWED_ACTIONS = {"send_email","enroll_sequence","stop_sequence","create_task","notify_owner","create_deal","advance_deal_stage","close_deal","update_lead","escalate_owner","score_reply"}
 
 def _sb(): return get_supabase()
@@ -67,10 +69,17 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
     if kind == "create_task":
         row = {"tenant_id":tenant_id,"title":str(p.get("title") or "Follow up with lead"),"description":str(p.get("description") or "Created by LeadX automation"),"priority":str(p.get("priority") or "high"),"status":"open","assigned_to":p.get("owner")}
         if p.get("deal_id"): row["deal_id"]=p["deal_id"]
-        if p.get("deal_id"):
-            existing = (await aexec(sb.table("tasks").select("id").eq("tenant_id", tenant_id).eq("deal_id", p["deal_id"]).eq("title", row["title"]).eq("status", "open").limit(1))).data or []
-            if existing:
-                return {"ok": True, "task_id": existing[0]["id"], "existing": True}
+        if p.get("assignment_id"):
+            linked=(await aexec(sb.table("lead_assignments").select("crm_company_id,crm_contact_id,assigned_to").eq("id",p["assignment_id"]).eq("tenant_id",tenant_id).limit(1))).data or []
+            if linked:
+                row["company_id"], row["contact_id"] = linked[0].get("crm_company_id"), linked[0].get("crm_contact_id")
+                row["assigned_to"] = row["assigned_to"] or linked[0].get("assigned_to")
+        link = next((k for k in ("deal_id", "contact_id", "company_id") if row.get(k)), None)
+        if link:
+            same = (await aexec(sb.table("tasks").select("id,status,created_at").eq("tenant_id", tenant_id).eq(link, row[link]).eq("title", row["title"]).order("created_at", desc=True).limit(1))).data or []
+            # Open, or made after this event arrived: the same task on a retry, even if someone already finished it.
+            if same and (same[0].get("status") == "open" or str(same[0].get("created_at") or "") >= str(event.get("created_at") or "~")):
+                return {"ok": True, "task_id": same[0]["id"], "existing": True}
         out=(await aexec(sb.table("tasks").insert(row))).data or []
         return {"ok":True,"task_id":out[0].get("id") if out else None}
     if kind == "create_deal":
@@ -78,14 +87,18 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
         if not aid: return {"ok":False,"error":"assignment_required"}
         existing=(await aexec(sb.table("deals").select("id").eq("tenant_id",tenant_id).eq("source_assignment_id",aid).limit(1))).data or []
         if existing: return {"ok":True,"deal_id":existing[0]["id"],"existing":True}
-        a=(await aexec(sb.table("lead_assignments").select("lead_id,assigned_to,value_estimate").eq("id",aid).eq("tenant_id",tenant_id).limit(1))).data or []
+        a=(await aexec(sb.table("lead_assignments").select("lead_id,assigned_to,value_estimate,crm_company_id,crm_contact_id").eq("id",aid).eq("tenant_id",tenant_id).limit(1))).data or []
         if not a: return {"ok":False,"error":"assignment_not_found"}
         lead=(await aexec(sb.table("leads_global").select("name").eq("id",a[0]["lead_id"]).limit(1))).data or []
         title=f"{(lead[0].get('name') if lead else 'New lead')} opportunity"
         stages=(await aexec(sb.table("deal_stages").select("id").eq("tenant_id",tenant_id).eq("is_won",False).eq("is_lost",False).order("position").limit(1))).data or []
-        row={"tenant_id":tenant_id,"title":title[:200],"status":"open","source":"leadx_automation","source_assignment_id":aid,"owner":a[0].get("assigned_to"),"value":a[0].get("value_estimate")}
+        row={"tenant_id":tenant_id,"title":title[:200],"status":"open","source":"leadx_automation","source_assignment_id":aid,"owner":a[0].get("assigned_to"),"value":a[0].get("value_estimate"),"company_id":a[0].get("crm_company_id"),"primary_contact_id":a[0].get("crm_contact_id")}
         if stages: row["stage_id"]=stages[0]["id"]
-        out=(await aexec(sb.table("deals").insert(row))).data or []
+        try:
+            out=(await aexec(sb.table("deals").insert(row))).data or []
+        except Exception:  # uq_deals_automation_assignment: another worker created it first
+            out=(await aexec(sb.table("deals").select("id").eq("tenant_id",tenant_id).eq("source_assignment_id",aid).limit(1))).data or []
+            if not out: raise
         return {"ok":True,"deal_id":out[0].get("id") if out else None}
     if kind in {"advance_deal_stage", "close_deal"}:
         deal_id = p.get("deal_id")
@@ -94,7 +107,7 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
             deal_id = created.get("deal_id")
         if not deal_id:
             return {"ok": False, "error": "deal_or_assignment_required"}
-        stage_query = sb.table("deal_stages").select("id,slug,name,probability,is_won,is_lost").eq("tenant_id", tenant_id)
+        stage_query = sb.table("deal_stages").select("id,slug,name,position,probability,is_won,is_lost").eq("tenant_id", tenant_id)
         if kind == "close_deal":
             outcome = str(p.get("outcome") or "won").lower()
             stage_query = stage_query.eq("is_won", outcome == "won").eq("is_lost", outcome == "lost")
@@ -104,6 +117,11 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
         if not stages:
             return {"ok": False, "error": "deal_stage_not_found"}
         stage = stages[0]
+        if p.get("forward_only"):
+            deal = ((await aexec(sb.table("deals").select("status,stage_id").eq("id", deal_id).eq("tenant_id", tenant_id).limit(1))).data or [{}])[0]
+            now_at = ((await aexec(sb.table("deal_stages").select("position").eq("id", deal["stage_id"]).limit(1))).data or [{}])[0] if deal.get("stage_id") else {}
+            if deal.get("status") != "open" or int(now_at.get("position") or 0) >= int(stage.get("position") or 0):
+                return {"ok": True, "deal_id": deal_id, "unchanged": True}
         patch = {"stage_id": stage["id"], "probability": stage.get("probability"), "updated_at": datetime.now(timezone.utc).isoformat()}
         if kind == "close_deal":
             patch.update({"status": "won" if stage.get("is_won") else "lost", "actual_close_date": datetime.now(timezone.utc).date().isoformat()})
@@ -123,14 +141,13 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
         allowed={"lead_state","priority_score","lead_value_score","risk_score","gate_decision"}
         patch={k:v for k,v in (action.get("params") or {}).items() if k in allowed}
         if not patch or not p.get("lead_id"): return {"ok":False,"error":"safe_lead_patch_required"}
-        # leads_global is intentionally shared across tenants. Prove tenant ownership
-        # through lead_assignments before mutating the global entity.
+        # leads_global is shared by every tenant, so a tenant's rule writes to its own assignment only.
         owned = (await aexec(
-            sb.table("lead_assignments").select("id,lead_id").eq("tenant_id",tenant_id).eq("lead_id",p["lead_id"]).limit(1)
+            sb.table("lead_assignments").select("id,custom_fields").eq("tenant_id",tenant_id).eq("lead_id",p["lead_id"]).limit(1)
         )).data or []
         if not owned:
             return {"ok":False,"error":"lead_not_assigned_to_tenant"}
-        out=(await aexec(sb.table("leads_global").update(patch).eq("id",p["lead_id"]).limit(1))).data or []
+        out=(await aexec(sb.table("lead_assignments").update({"custom_fields":{**(owned[0].get("custom_fields") or {}),**patch}}).eq("id",owned[0]["id"]).eq("tenant_id",tenant_id))).data or []
         return {"ok":bool(out),"error":None if out else "lead_not_found"}
     if kind == "send_email":
         from app.integrations.prod.email_outreach import send_to_lead
@@ -141,23 +158,78 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
         return await send_to_lead(tenant_id,p["assignment_id"],str(p.get("subject") or ""),str(p.get("body_html") or ""),str(p.get("body_text") or ""),reply_to=p.get("reply_to"),provider_operation_id=f"leadx:automation:{event.get('id') or p.get('event_id') or p.get('assignment_id')}")
     return {"ok":False,"error":"unhandled_action"}
 
-async def process_events(limit: int = 100) -> dict:
+def _is_positive_reply(event: dict) -> bool:
+    payload = event.get("payload") or {}
+    return bool(event.get("event_type") == "email.reply_received" and payload.get("assignment_id")
+                and payload.get("category") != "opt_out"
+                and (payload.get("category") == "positive" or int(payload.get("reply_score") or 0) >= 70))
+
+
+async def _positive_reply_deal(event: dict) -> None:
+    """A positive reply always becomes one deal and one task. Runs before tenant workflows, so a broken rule cannot block it."""
+    tenant_id, payload = event["tenant_id"], event.get("payload") or {}
+    deal = await _action(tenant_id, {"type": "create_deal", "params": payload}, event)
+    if not deal.get("ok") or not deal.get("deal_id"):
+        raise RuntimeError(deal.get("error") or "deal_not_created")
+    params = {**payload, "deal_id": deal["deal_id"]}
+    await _action(tenant_id, {"type": "advance_deal_stage", "params": {**params, "stage_slug": "qualified", "forward_only": True}}, event)
+    await _action(tenant_id, {"type": "create_task", "params": {**params, "priority": "high", "title": "Follow up on positive reply"}}, event)
+
+
+async def _wait_until(wf: dict, run_id: str | None) -> tuple[datetime, str] | None:
+    """When this run must wait for capacity or cooldown, the time to try again and the reason."""
+    now = datetime.now(timezone.utc)
+    q = _sb().table("workflow_runs").select("id").eq("workflow_id", wf["id"]).in_("status", ["running", "processing"])
+    if run_id: q = q.neq("id", run_id)
+    if len((await aexec(q.limit(101))).data or []) >= max(1, min(int(wf.get("max_concurrency") or 10), 100)):
+        return now + timedelta(minutes=1), "waiting_for_capacity"
+    cooldown = max(0, int(wf.get("cooldown_seconds") or 0))
+    if cooldown:
+        last = (await aexec(_sb().table("workflow_runs").select("completed_at").eq("workflow_id", wf["id"]).eq("status", "completed")
+                .gte("completed_at", (now - timedelta(seconds=cooldown)).isoformat()).order("completed_at", desc=True).limit(1))).data or []
+        if last:
+            done = datetime.fromisoformat(str(last[0]["completed_at"]).replace("Z", "+00:00"))
+            return done + timedelta(seconds=cooldown), "cooldown"
+    return None
+
+
+async def release_stuck_events() -> int:
+    """Return events whose worker died to the queue; finished actions are skipped when they resume."""
+    now = datetime.now(timezone.utc)
+    rows = (await aexec(_sb().table("automation_events").select("id,attempts").eq("status", "processing")
+            .lte("locked_at", (now - STUCK_AFTER).isoformat()).limit(200))).data or []
+    for row in rows:
+        await aexec(_sb().table("automation_events").update({
+            "status": "failed" if int(row.get("attempts") or 0) >= MAX_ATTEMPTS else "queued", "error": "worker_lost",
+            "available_at": now.isoformat(), "locked_at": None, "locked_by": None,
+        }).eq("id", row["id"]).eq("status", "processing"))
+    return len(rows)
+
+
+async def process_events(limit: int = 100, event_id: str | None = None) -> dict:
+    """Process queued events, or only ``event_id`` when a durable job owns that event."""
     limit=max(1,min(int(limit or 100),500))
-    rows=(await aexec(_sb().table("automation_events").select("*").eq("status","queued").lte("available_at",datetime.now(timezone.utc).isoformat()).order("created_at").limit(limit))).data or []
+    q=_sb().table("automation_events").select("*").eq("status","queued").lte("available_at",datetime.now(timezone.utc).isoformat())
+    if event_id: q=q.eq("id",event_id)
+    rows=(await aexec(q.order("created_at").limit(limit))).data or []
     processed=0; matched=0; failed=0
     for event in rows:
         execution_id = ""
-        claimed=(await aexec(_sb().table("automation_events").update({"status":"processing","locked_at":datetime.now(timezone.utc).isoformat(),"locked_by":WORKER,"attempts":int(event.get("attempts") or 0)+1}).eq("id",event["id"]).eq("status","queued"))).data or []
+        run_id = None
+        attempts = int(event.get("attempts") or 0) + 1
+        claimed=(await aexec(_sb().table("automation_events").update({"status":"processing","locked_at":datetime.now(timezone.utc).isoformat(),"locked_by":WORKER,"attempts":attempts}).eq("id",event["id"]).eq("status","queued"))).data or []
         if not claimed: continue
+        retry_later: datetime | None = None
         try:
+            if _is_positive_reply(event):
+                await _positive_reply_deal(event)
+                matched+=1
             workflows=(await aexec(_sb().table("workflow_definitions").select("*").eq("tenant_id",event["tenant_id"]).eq("enabled",True).eq("trigger_type",event["event_type"]).limit(100))).data or []
-            event_matched = False
             for wf in workflows:
                 graph=wf.get("graph") or {}
                 trigger=graph.get("trigger") or {"event":event["event_type"],"conditions":graph.get("conditions") or []}
                 if not _match(trigger,event): continue
                 matched+=1
-                event_matched = True
                 execution = await ensure_execution(event, wf)
                 if not execution.get("run", True):
                     continue
@@ -166,57 +238,44 @@ async def process_events(limit: int = 100) -> dict:
                 # Idempotency is enforced before executing actions. An upsert alone
                 # can return an already-completed row and accidentally replay every
                 # action on a retry/reconnect.
-                existing=(await aexec(_sb().table("workflow_runs").select("id,status").eq("workflow_id",wf["id"]).eq("idempotency_key",idem).limit(1))).data or []
+                existing=(await aexec(_sb().table("workflow_runs").select("id,status,current_node").eq("workflow_id",wf["id"]).eq("idempotency_key",idem).limit(1))).data or []
                 if existing and existing[0].get("status") == "completed":
                     continue
-                if existing and existing[0].get("status") in {"running","processing"}:
+                # This worker holds the event claim, so a run still marked running belongs to a worker that died: resume it.
+                wait = await _wait_until(wf, existing[0]["id"] if existing else None)
+                if wait:
+                    retry_later = min(retry_later or wait[0], wait[0])
+                    if existing: await aexec(_sb().table("workflow_runs").update({"status":"queued"}).eq("id",existing[0]["id"]))
+                    else: await aexec(_sb().table("workflow_runs").insert({"workflow_id":wf["id"],"tenant_id":event["tenant_id"],"event_id":event["id"],"idempotency_key":idem,"status":"queued","context":event.get("payload") or {},"current_node":wait[1]}))
                     continue
+                node = str(existing[0].get("current_node") or "") if existing else ""
+                done_actions = int(node[7:]) if node.startswith("action:") else 0
                 if existing:
                     run_id=existing[0]["id"]
-                    await aexec(_sb().table("workflow_runs").update({"status":"running","event_id":event["id"],"context":event.get("payload") or {},"current_node":"start","error":None}).eq("id",run_id))
+                    await aexec(_sb().table("workflow_runs").update({"status":"running","event_id":event["id"],"context":event.get("payload") or {},"error":None}).eq("id",run_id))
                 else:
                     run=(await aexec(_sb().table("workflow_runs").insert({"workflow_id":wf["id"],"tenant_id":event["tenant_id"],"event_id":event["id"],"idempotency_key":idem,"status":"running","context":event.get("payload") or {},"current_node":"start"}))).data or []
                     if not run: continue
                     run_id=run[0]["id"]
-                # Per-workflow concurrency/cooldown guard. These are soft guards;
-                # the durable idempotency key remains the hard duplicate boundary.
-                max_concurrency=max(1,min(int(wf.get("max_concurrency") or 10),100))
-                active=(await aexec(_sb().table("workflow_runs").select("id",count="exact").eq("workflow_id",wf["id"]).in_("status",["running","processing"]))).count or 0
-                if active > max_concurrency:
-                    await aexec(_sb().table("workflow_runs").update({"status":"queued","current_node":"waiting_for_capacity"}).eq("id",run_id))
-                    continue
-                cooldown=max(0,int(wf.get("cooldown_seconds") or 0))
-                if cooldown:
-                    cutoff=(datetime.now(timezone.utc)-timedelta(seconds=cooldown)).isoformat()
-                    recent=(await aexec(_sb().table("workflow_runs").select("id").eq("workflow_id",wf["id"]).gte("created_at",cutoff).neq("id",run_id).limit(1))).data or []
-                    if recent:
-                        await aexec(_sb().table("workflow_runs").update({"status":"queued","current_node":"cooldown"}).eq("id",run_id))
-                        continue
-                for action in (graph.get("actions") or [])[:25]:
+                for index, action in enumerate((graph.get("actions") or [])[:25]):
+                    if index < done_actions: continue  # finished before a retry
                     res=await _action(event["tenant_id"],action,event)
                     if not res.get("ok") and action.get("required",True): raise RuntimeError(res.get("error") or "automation_action_failed")
+                    await aexec(_sb().table("workflow_runs").update({"current_node":f"action:{index+1}"}).eq("id",run_id))
                 await aexec(_sb().table("workflow_runs").update({"status":"completed","current_node":"done","completed_at":datetime.now(timezone.utc).isoformat()}).eq("id",run_id))
                 if execution_id:
                     await update_execution(execution_id, status="completed")
-            # Unified growth fallback: a positive reply always becomes an
-            # opportunity and owner task even when the tenant has not created a
-            # custom workflow. Custom workflows remain the extension point.
-            payload = event.get("payload") or {}
-            if (event.get("event_type") == "email.reply_received"
-                    and payload.get("assignment_id")
-                    and (payload.get("category") == "positive" or int(payload.get("reply_score") or 0) >= 70)):
-                deal = await _action(event["tenant_id"], {"type": "create_deal", "params": payload}, event)
-                if deal.get("ok"):
-                    await _action(event["tenant_id"], {"type": "advance_deal_stage", "params": {**payload, **deal, "stage_slug": "qualified"}}, event)
-                    await _action(event["tenant_id"], {"type": "create_task", "params": {**payload, **deal, "priority": "high", "title": "Follow up on positive reply"}}, event)
-                    matched += 1
+            if retry_later:  # waiting is not a failed attempt
+                await aexec(_sb().table("automation_events").update({"status":"queued","attempts":attempts-1,"available_at":retry_later.isoformat(),"locked_at":None,"locked_by":None}).eq("id",event["id"]))
+                continue
             await aexec(_sb().table("automation_events").update({"status":"done","processed_at":datetime.now(timezone.utc).isoformat(),"locked_at":None,"locked_by":None}).eq("id",event["id"]))
             processed+=1
         except Exception as exc:
             failed+=1
-            attempts=int(event.get("attempts") or 0)+1
-            status="failed" if attempts>=5 else "queued"
+            status="failed" if attempts>=MAX_ATTEMPTS else "queued"
             await aexec(_sb().table("automation_events").update({"status":status,"error":str(exc)[:1000],"available_at":(datetime.now(timezone.utc)+timedelta(minutes=min(60,2**attempts))).isoformat(),"locked_at":None,"locked_by":None}).eq("id",event["id"]))
+            if run_id:  # a failed run must not count as running
+                await aexec(_sb().table("workflow_runs").update({"status":status,"error":str(exc)[:1000]}).eq("id",run_id).eq("status","running"))
             if execution_id:
                 retry_at = (datetime.now(timezone.utc) + timedelta(minutes=min(60, 2 ** attempts))).isoformat()
                 await update_execution(
@@ -284,6 +343,7 @@ async def update_execution(execution_id: str, *, status: str, error: str | None 
 async def dispatch_due_events(limit: int = 100) -> dict:
     """Turn due source events into one durable job handoff per event."""
     limit = max(1, min(int(limit or 100), 500))
+    await release_stuck_events()
     now = datetime.now(timezone.utc).isoformat()
     rows = (await aexec(_sb().table("automation_events").select("*").eq("status", "queued")
             .lte("available_at", now).order("created_at").limit(limit))).data or []
@@ -302,12 +362,13 @@ async def dispatch_due_events(limit: int = 100) -> dict:
             execution = await ensure_execution(event, workflow)
             if execution.get("run", True):
                 executions.append(execution)
-        if not executions:
+        if not executions and not _is_positive_reply(event):
             await aexec(_sb().table("automation_events").update({
                 "status": "done", "processed_at": now,
             }).eq("id", event["id"]).eq("status", "queued"))
             continue
-        key = f"automation-event:{event['tenant_id']}:{event['id']}"
+        # available_at changes on every retry, so a retry gets a new job instead of replaying the finished one.
+        key = f"automation-event:{event['tenant_id']}:{event['id']}:{event.get('available_at')}"
         payload = {"tenant_id": event["tenant_id"], "source_event_id": str(event["id"]),
                    "source_event_key": key}
         try:

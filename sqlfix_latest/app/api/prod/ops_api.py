@@ -722,6 +722,52 @@ def admin_replies(
     return {"ok": True, "count": len(replies), "replies": replies}
 
 
+class ResolveReplyRequest(BaseModel):
+    tenant_id: Optional[str] = None  # None dismisses the reply
+
+
+@router.get("/admin/replies/unmatched")
+def unmatched_replies(limit: int = Query(100, ge=1, le=300)):
+    """Replies that several clients could own, waiting for a person to choose."""
+    from app.memory.supabase_client import get_supabase
+
+    sb = get_supabase()
+    rows = (sb.table("unmatched_replies").select("id,from_email,subject,body_text,candidate_tenants,created_at")
+            .eq("status", "open").order("created_at", desc=True).limit(limit).execute().data or [])
+    ids = sorted({t for r in rows for t in r.get("candidate_tenants") or []})
+    names = {t["id"]: t["name"] for t in (sb.table("tenants").select("id,name").in_("id", ids).execute().data or [])} if ids else {}
+    for r in rows:
+        r["candidates"] = [{"id": t, "name": names.get(t, t)} for t in r.pop("candidate_tenants") or []]
+    return {"ok": True, "count": len(rows), "replies": rows}
+
+
+@router.post("/admin/replies/unmatched/{reply_id}/resolve")
+async def resolve_unmatched_reply(reply_id: str, req: ResolveReplyRequest):
+    """Give a held reply to one of its candidate clients, or dismiss it."""
+    from datetime import datetime, timezone
+
+    from app.integrations.prod.inbound_email import handle_reply
+    from app.memory.supabase_client import get_supabase
+    from app.services.aio import aexec
+
+    sb = get_supabase()
+    rows = (await aexec(sb.table("unmatched_replies").select("*").eq("id", reply_id).eq("status", "open").limit(1))).data or []
+    if not rows:
+        raise HTTPException(404, "Reply not found or already handled")
+    result: dict = {}
+    if req.tenant_id:
+        if req.tenant_id not in (rows[0].get("candidate_tenants") or []):
+            raise HTTPException(422, "This client never emailed that address")
+        result = await handle_reply(rows[0]["raw_mime"], tenant_id=req.tenant_id)
+        if not result.get("ok"):
+            raise HTTPException(503, "The reply could not be processed. Try again.")
+    await aexec(sb.table("unmatched_replies").update({
+        "status": "assigned" if req.tenant_id else "dismissed", "assigned_tenant_id": req.tenant_id,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", reply_id))
+    return {"ok": True, **{k: result[k] for k in ("category", "assignment_id") if k in result}}
+
+
 # ---------------------------------------------------------------- own prospecting
 
 

@@ -41,6 +41,9 @@ class _InsertConflictStore(FakeSupabase):
         super().__init__(seed)
         self.error = error
 
+    def rpc(self, fn, params=None):
+        raise RuntimeError(f"{fn} is unavailable")  # these tests cover the table fallback
+
     def table(self, name):
         query = super().table(name)
         if name in {"jobs", "operation_idempotency"}:

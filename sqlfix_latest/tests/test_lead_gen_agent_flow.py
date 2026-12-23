@@ -324,6 +324,7 @@ def test_handle_reply_records_evidence_and_keeps_result(monkeypatch):
     monkeypatch.setattr("app.integrations.prod.unsubscribe.process_unsubscribe", noop)
     monkeypatch.setattr("app.integrations.prod.unsubscribe.notify_tenant", noop)
     monkeypatch.setattr("app.integrations.prod.agent_run_evidence.record_outcomes", fake_record)
+    monkeypatch.setattr("app.integrations.prod.automation_engine.enqueue_event", lambda *a: {"ok": True})
     raw = "From: a@b.test\nTo: x+t1@r.test\nSubject: re\nMessage-ID: <m1>\n\nunsubscribe me please, remove me"
     out = asyncio.run(inbound_email.handle_reply(raw, "t1"))
     assert out == {"ok": True, "tenant_id": "t1", "assignment_id": "asg-1", "category": "opt_out"}
