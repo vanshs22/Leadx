@@ -1843,23 +1843,46 @@ def set_key_status(key_id: str, status: str = Query(..., pattern="^(active|disab
     return {"ok": True}
 
 
+@router.post("/admin/keys/{key_id}/test")
+def test_key(key_id: str):
+    from app.integrations.prod.data_keys import check_key
+    from app.memory.supabase_client import get_supabase
+    rows = get_supabase().table("api_key_pool").select("provider,key_value").eq("id", key_id).limit(1).execute().data or []
+    if not rows:
+        raise HTTPException(404, "key_not_found")
+    return check_key(rows[0]["provider"], rows[0]["key_value"])
+
+
+class KeyCapRequest(BaseModel):
+    monthly_limit: Optional[int] = Field(default=None, ge=0)
+    cost_per_call_usd: Optional[float] = Field(default=None, ge=0, le=1000)
+
+
+@router.post("/admin/keys/{key_id}/cap")
+def set_key_cap(key_id: str, req: KeyCapRequest):
+    from app.integrations.prod.data_keys import sync_env
+    from app.memory.supabase_client import get_supabase
+    get_supabase().table("api_key_pool").update({"monthly_limit": req.monthly_limit, "cost_per_call_usd": req.cost_per_call_usd}).eq("id", key_id).execute()
+    sync_env()
+    return {"ok": True}
+
+
 @router.get("/admin/keys")
 def list_keys():
     from app.memory.supabase_client import get_supabase
     rows = (
         get_supabase()
         .table("api_key_pool")
-        .select(
-            "id, provider, label, status, credits_used, credits_limit, "
-            "last_error, last_used_at, cooldown_until, created_at"
-        )
+        .select("*")  # the monthly columns exist only once their database file is applied
         .order("provider")
         .execute()
         .data
         or []
     )
     # Never return key_value
-    return {"keys": rows}
+    shown = ("id", "provider", "label", "status", "credits_used", "credits_limit", "monthly_limit", "month_used", "usage_month",
+             "cost_per_call_usd", "last_error", "last_used_at", "cooldown_until", "created_at")
+    return {"keys": [{k: r[k] for k in shown if k in r} for r in rows]}
 
 
 # ─── Beat ZoomInfo/Apollo layer: sample packs, QA, territories, sequences ────

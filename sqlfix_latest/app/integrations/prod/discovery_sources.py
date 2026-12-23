@@ -164,7 +164,48 @@ async def crunchbase(industry: str, location: str, query: str | None = None, pag
     return [x for x in (normalize_external(r, "crunchbase", industry, location) for r in rows if isinstance(r, dict)) if x]
 
 
+async def outscraper(industry: str, location: str, query: str | None = None, page: int = 1) -> list[dict]:
+    """Google Maps results through Outscraper. Request shape from their Python client; answers not seen live."""
+    key = os.getenv("OUTSCRAPER_API_KEY")
+    if not key: return []
+    size = min(100, int(os.getenv("OUTSCRAPER_PER_PAGE", "100")))
+    data = await _request("POST", "https://api.app.outscraper.com/google-maps-search", headers={"X-API-KEY": key}, timeout=300,
+                          json={"query": [f"{query or industry}, {location}"], "organizationsPerQueryLimit": size, "skipPlaces": (page - 1) * size,
+                                "language": "en", "async": False})
+    from app.integrations.prod import data_keys
+    await asyncio.to_thread(data_keys.used, "outscraper")
+    rows = [r for group in data.get("data") or [] for r in (group if isinstance(group, list) else [group]) if isinstance(r, dict)]
+    renamed = ({**r, "website": r.get("website") or r.get("site"), "address": r.get("full_address") or r.get("address"),
+                "country": r.get("country_code") or r.get("country"), "id": r.get("place_id"), "category": r.get("type") or r.get("category")} for r in rows)
+    return [x for x in (normalize_external(r, "outscraper", industry, location) for r in renamed) if x]
+
+
+async def dataforseo(industry: str, location: str, query: str | None = None, page: int = 1) -> list[dict]:
+    """DataForSEO business listings (POST /v3/business_data/business_listings/search/live); answers not seen live."""
+    login, _, password = os.getenv("DATAFORSEO_AUTH", "").partition(":")
+    if not password: return []
+    city = _loc_parts(location)["city"]
+    body: dict[str, Any] = {"categories": [(query or industry).strip().lower().replace(" ", "_")], "limit": 100, "offset": (page - 1) * 100}
+    if city: body["filters"] = [["address_info.city", "=", city]]
+    from app.integrations.prod.discovery_runtime import assert_provider_allowed
+    assert_provider_allowed("external_lead_generation")
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post("https://api.dataforseo.com/v3/business_data/business_listings/search/live", auth=(login, password), json=[body])
+    r.raise_for_status()
+    from app.integrations.prod import data_keys
+    await asyncio.to_thread(data_keys.used, "dataforseo")
+    task = (r.json().get("tasks") or [{}])[0]
+    if int(task.get("status_code") or 0) != 20000:  # a refused request still answers HTTP 200
+        raise RuntimeError(f"dataforseo_{task.get('status_code')}")
+    items = [i for res in task.get("result") or [] for i in res.get("items") or []]
+    rows = ({**(i.get("address_info") or {}), "name": i.get("title"), "phone": i.get("phone"), "website": i.get("url") or i.get("domain"),
+             "id": i.get("place_id") or i.get("cid"), "category": i.get("category"), "state": (i.get("address_info") or {}).get("region"),
+             "country": (i.get("address_info") or {}).get("country_code")} for i in items)
+    return [x for x in (normalize_external(r, "dataforseo", industry, location) for r in rows) if x]
+
+
 DISCOVERY_ADAPTERS = {
+    "outscraper": outscraper, "dataforseo": dataforseo,
     "apollo": apollo, "hunter": hunter, "prospeo": prospeo, "snov": snov,
     "lusha": lusha, "coresignal": coresignal, "crunchbase": crunchbase,
 }

@@ -428,6 +428,18 @@
           "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce') GROUP BY provider;"
         }
       ]
+    },
+    "20261224000500_leadx_key_caps.sql": {
+      "existing_data": "the new list only adds names; a row with any other provider name (possible only if the old constraint was absent) would make the statement fail, so the probe must return 0 rows",
+      "validation": "not yet applied to a real Postgres; run the probe before applying",
+      "recovery": "the migration runs in one transaction, so a failure leaves the old constraint in place; fix or remove the offending rows and re-run",
+      "rollback": "delete rows of the two new providers, then re-create the constraint with the previous list",
+      "probes": [
+        {
+          "statement": "ADD CONSTRAINT api_key_pool_provider_check",
+          "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce','outscraper','dataforseo') GROUP BY provider;"
+        }
+      ]
     }
   },
   "limitations": [

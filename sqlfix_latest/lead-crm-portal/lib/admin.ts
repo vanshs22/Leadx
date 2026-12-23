@@ -183,6 +183,8 @@ export const admin = {
   keys: () => adminApi("/leads/v2/admin/keys"),
   addKey: (body: Record<string, unknown>) =>
     adminApi("/leads/v2/keys/add", { method: "POST", body: JSON.stringify(body) }),
+  testKey: (id: string): Promise<{ ok: boolean; detail: string }> => adminApi(`/leads/v2/admin/keys/${id}/test`, { method: "POST" }),
+  setKeyCap: (id: string, monthly_limit: number | null, cost_per_call_usd: number | null) => adminApi(`/leads/v2/admin/keys/${id}/cap`, { method: "POST", body: JSON.stringify({ monthly_limit, cost_per_call_usd }) }),
   setKeyStatus: (id: string, status: "active" | "disabled") => adminApi(`/leads/v2/admin/keys/${id}/status?status=${status}`, { method: "POST" }),
   keysHealth: () => adminApi("/leads/v2/keys/health"),
 
