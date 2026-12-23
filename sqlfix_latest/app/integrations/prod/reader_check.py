@@ -13,7 +13,9 @@ import time
 
 logger = logging.getLogger("lead_engine.reader_check")
 _STATIC, _RENDERED = "plain-reader-ok", "script-reader-ok"
-_PAGE = f"<html><body><p>{_STATIC}</p><p id=x></p><script>document.getElementById('x').textContent=['script','reader','ok'].join('-')</script></body></html>"
+# Normal page length and structure: Crawl4AI reports a very small page as a block page.
+_TEXT = "".join(f"<h2>Section {n}</h2><p>This page is written by LeadX to prove that a reader can open a page and return its text.</p>" for n in range(40))
+_PAGE = f"<html><head><title>LeadX reader check</title></head><body><main><h1>Reader check</h1>{_TEXT}</main><p>{_STATIC}</p><p id=x></p><script>document.getElementById('x').textContent=['script','reader','ok'].join('-')</script></body></html>"
 
 
 async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
