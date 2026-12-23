@@ -61,21 +61,35 @@ async def linkedin_lookup(lead: dict, fld: str) -> Optional[dict]:
     return None
 
 
+# how a company writes addresses, from (first, last)
+_PATTERNS = (lambda f, l: f"{f}.{l}", lambda f, l: f"{f}{l}", lambda f, l: f"{f}_{l}", lambda f, l: f"{f[0]}{l}",
+             lambda f, l: f"{f[0]}.{l}", lambda f, l: f"{f}{l[0]}", lambda f, l: f, lambda f, l: l)
+
+
+def _first_last(name: str) -> Optional[tuple[str, str]]:
+    parts = [re.sub(r"[^a-z]", "", x) for x in str(name or "").lower().split()]
+    parts = [x for x in parts if x and x != "dr"]
+    return (parts[0], parts[-1]) if len(parts) >= 2 else None
+
+
 async def email_pattern_guess(lead: dict, fld: str) -> Optional[dict]:
-    """Guess first@/first.last@ on the company's own domain, only if the domain has working mail.
-    Deliberately LOW confidence (0.4): it can never auto-accept alone, only rank/flag for verification."""
-    name = str(lead.get("owner_name") or "").strip().lower().split()
-    dom = _domain(lead)
-    if fld != "email" or len(name) < 2 or not dom:
+    """The owner's address in the format a colleague's address on this domain already uses, else first.last.
+    Only if the domain has working mail. LOW confidence: it never auto-accepts, only ranks or flags for verification."""
+    name, dom = _first_last(lead.get("owner_name")), _domain(lead)
+    if fld != "email" or not name or not dom:
         return None
-    first, last = re.sub(r"[^a-z]", "", name[0]), re.sub(r"[^a-z]", "", name[-1])
-    if not first or not last:
-        return None
-    cand = f"{first}.{last}@{dom}"
+    pattern, confidence = _PATTERNS[0], 0.4
+    for p in (lead.get("raw_extraction") or {}).get("people") or []:
+        other, (local, _, host) = _first_last(p.get("name")), str(p.get("email") or "").lower().partition("@")
+        match = next((rule for rule in _PATTERNS if other and host == dom and rule(*other) == local), None)
+        if match:
+            pattern, confidence = match, 0.55
+            break
+    cand = f"{pattern(*name)}@{dom}"
     from app.integrations.prod.verify import email_has_mx
     if not await email_has_mx(cand):
         return None
-    return {"value": cand, "confidence": 0.4}
+    return {"value": cand, "confidence": confidence}
 
 
 def build_providers() -> list[Provider]:
