@@ -10,7 +10,7 @@ import { useLiveLoader } from "@/lib/live";
 import { PageHeader, Panel, StatCard, StatGrid, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
-type Step = { subject: string; body_html: string; delay_days: number };
+type Step = { subject: string; body_html: string; delay_days: number; subject_b?: string };
 
 /** Inline "unavailable" marker for table cells (UnavailableNote is a block). */
 function Missing({ label }: { label: string }) {
@@ -43,6 +43,14 @@ export default function SequencesPage() {
   }, []);
   useLiveLoader(load, 30_000, [refreshKey], { onDeadline: () => setPollingExpired(true) });
   useCrmChange(load, { tables: ["email_sequences", "email_sequence_steps", "email_sequence_enrollments", "email_sequence_sends"] });
+
+  const [bookingUrl, setBookingUrl] = useState("");
+  useEffect(() => { crm.bookingLink(getTenantId()).then((r) => setBookingUrl(r.url || "")).catch(() => {}); }, []);
+  async function saveBookingLink() {
+    setMsg("");
+    try { await crm.saveBookingLink(getTenantId(), bookingUrl.trim()); setMsg("Booking link saved"); }
+    catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not save the link"); }
+  }
 
   function updateStep(i: number, patch: Partial<Step>) {
     setSteps((s) => s.map((st, idx) => (idx === i ? { ...st, ...patch } : st)));
@@ -184,7 +192,7 @@ export default function SequencesPage() {
           actions={<span className="badge-neutral tabular-nums">{steps.length} {steps.length === 1 ? "step" : "steps"}</span>}
           footer={
             <>
-              <span>Merge tags: <code className="font-mono">{"{{name}} {{company}} {{owner}} {{city}} {{pitch}} {{tier}}"}</code></span>
+              <span>Merge tags: <code className="font-mono">{"{{name}} {{company}} {{owner}} {{city}} {{pitch}} {{tier}} {{booking_link}}"}</code></span>
               <span className="tabular-nums">Total span {cumulativeDay(steps.length - 1)} days</span>
             </>
           }
@@ -258,13 +266,21 @@ export default function SequencesPage() {
                           value={s.subject}
                           onChange={(e) => updateStep(i, { subject: e.target.value })}
                         />
+                        <label className="sr-only" htmlFor={`seq-subject-b-${i}`}>Step {i + 1} second subject</label>
+                        <input
+                          id={`seq-subject-b-${i}`}
+                          className="input mt-2"
+                          placeholder="Second subject to test (optional)"
+                          value={s.subject_b || ""}
+                          onChange={(e) => updateStep(i, { subject_b: e.target.value })}
+                        />
                       </div>
                       <div>
                         <label className="sr-only" htmlFor={`seq-body-${i}`}>Step {i + 1} body HTML</label>
                         <textarea
                           id={`seq-body-${i}`}
                           className="textarea min-h-[120px] font-mono text-xs"
-                          placeholder="Body HTML — merge tags: {{name}} {{company}} {{owner}} {{city}} {{pitch}} {{tier}}"
+                          placeholder="Body HTML — merge tags: {{name}} {{company}} {{owner}} {{city}} {{pitch}} {{tier}} {{booking_link}}"
                           value={s.body_html}
                           onChange={(e) => updateStep(i, { body_html: e.target.value })}
                         />
@@ -327,6 +343,13 @@ export default function SequencesPage() {
         </div>
       </div>
 
+      <div className="card-pad flex flex-wrap items-center gap-2">
+          <label htmlFor="booking-link" className="text-sm font-medium text-ink">Booking link</label>
+          <input id="booking-link" type="url" className="input max-w-md" placeholder="https://cal.com/you" value={bookingUrl} onChange={(e) => setBookingUrl(e.target.value)} />
+          <button type="button" className="btn-secondary btn-sm" onClick={() => void saveBookingLink()}>Save link</button>
+          <span className="text-xs text-ink-muted">Write {"{{booking_link}}"} in an email to include it.</span>
+        </div>
+
       <Panel title="All sequences" description="Enrollment outcomes per sequence." bodyClassName="p-0">
         {loading ? <LoadingRows rows={4} cols={5} /> : loadError ? <div className="p-4"><ErrorState error={loadError} onRetry={load} /></div> : (
         <div className="overflow-x-auto">
@@ -348,7 +371,7 @@ export default function SequencesPage() {
             <tbody>
               {sequences.map((s) => (
                 <tr key={s.id}>
-                  <td className="font-medium text-ink">{s.name}</td>
+                  <td className="font-medium text-ink">{s.name}{s.steps?.some((x: any) => x.subject_b) && s.stats?.subjects?.length ? <details className="mt-1 text-xs font-normal text-ink-muted"><summary className="cursor-pointer">Subject test</summary><ul>{s.stats.subjects.map((x: any) => <li key={`${x.step}-${x.subject}`}>Step {x.step}, “{x.subject}”: {x.replied} of {x.sent} replied</li>)}</ul></details> : null}</td>
                   <td><div className="flex flex-wrap items-center justify-end gap-2"><StatusBadge status={s.status || "unknown"} />{s.status === "active" ? <button type="button" className="btn-ghost btn-sm" onClick={() => void transition(s, "pause")}>Pause</button> : s.status === "paused" ? <button type="button" className="btn-secondary btn-sm" onClick={() => void transition(s, "resume")}>Resume</button> : null}<button type="button" className="btn-ghost btn-sm" onClick={() => void transition(s, "complete")}>Complete</button><button type="button" className="btn-ghost btn-sm text-rust-700 dark:text-rust-300" onClick={() => void removeSequence(s)}>Delete</button></div></td>
                   <td className="text-right tabular-nums">{s.step_count ?? s.steps?.length ?? "—"}</td>
                   <td className="text-right tabular-nums">{s.enrollment_counts?.active ?? <Missing label="Active" />}</td>

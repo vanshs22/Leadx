@@ -10,7 +10,7 @@ existing inbound-reply webhook it mirrors.
 """
 from __future__ import annotations
 
-from app.services.aio import aexec
+from app.services.aio import aexec, offload
 import logging
 import base64
 import hashlib
@@ -667,6 +667,11 @@ async def integration_oauth_callback(provider: str, code: str, state: str):
     if r.status_code >= 400:
         raise HTTPException(400, f"OAuth token exchange failed: {r.text[:300]}")
     token = r.json()
+    if provider in ("gmail", "outlook"):
+        from app.integrations.prod import mailboxes
+        address = await offload(mailboxes.address_of, provider, token.get("access_token") or "")
+        if address:
+            token["from_email"] = address
     save_connection(str(payload["tenant_id"]), provider, token, {"oauth": True, "scope": cfg["scope"]}, owner_user_id=payload.get("user_id") or None, auth_mode="platform", scopes=cfg["scope"].split())
     # Browser can land back in the integrations UI without exposing tokens.
     frontend = os.getenv("FRONTEND_URL", "").rstrip("/")

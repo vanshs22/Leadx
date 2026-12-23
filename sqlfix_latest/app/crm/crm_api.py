@@ -13,7 +13,7 @@ of the tenant — it only needs a valid logged-in user, not tenant membership.
 """
 from __future__ import annotations
 
-from app.services.aio import aexec, to_async
+from app.services.aio import aexec, offload, to_async
 import logging
 import asyncio
 import re
@@ -99,6 +99,7 @@ class LeadUpdate(BaseModel):
     value_estimate: Optional[float] = None
     tags: Optional[list[str]] = None
     custom_fields: Optional[dict] = None
+    expected_custom_fields: Optional[dict] = None  # what the editor loaded; a mismatch means someone else saved first
     status: Optional[str] = None
 
 
@@ -880,13 +881,14 @@ async def update_lead(tenant_id: UUID, assignment_id: UUID, body: LeadUpdate, ct
     sb = _sb()
     tid, aid = str(tenant_id), str(assignment_id)
     payload = {k: v for k, v in body.model_dump().items() if v is not None}
+    expected = payload.pop("expected_custom_fields", None)
     if not payload:
         raise HTTPException(400, "No fields to update")
 
     # Fetch lead_id for activity
     row = (
         (await aexec(sb.table("lead_assignments")
-        .select("lead_id")
+        .select("lead_id,custom_fields")
         .eq("id", aid)
         .eq("tenant_id", tid)
         .limit(1)))
@@ -894,6 +896,9 @@ async def update_lead(tenant_id: UUID, assignment_id: UUID, body: LeadUpdate, ct
     )
     if not row:
         raise HTTPException(404, "Lead not found")
+    # shortcut: two saves in the same instant can both pass; compare inside the database if teams get large.
+    if expected is not None and (row[0].get("custom_fields") or {}) != expected:
+        raise HTTPException(409, "Someone else changed these fields. Reload the page and try again.")
 
     (await aexec(sb.table("lead_assignments").update(payload).eq("id", aid).eq("tenant_id", tid)))
     await _log_activity(
@@ -1878,6 +1883,7 @@ class SequenceStepBody(BaseModel):
     body_html: str
     body_text: Optional[str] = ""
     delay_days: int = 0
+    subject_b: Optional[str] = None
 
 
 class CreateSequenceBody(BaseModel):
@@ -2400,7 +2406,7 @@ def get_email_settings(tenant_id: str, ctx: TenantContext = Depends(require_tena
         sb = _sb()
         r = sb.table("tenant_email_settings").select("*").eq("tenant_id", tid).limit(1).execute()
         row = (r.data or [None])[0]
-        if not row:
+        if not row or not (row.get("domain") or row.get("from_email")):
             return {
                 "ok": True,
                 "configured": False,
@@ -2425,6 +2431,27 @@ def get_email_settings(tenant_id: str, ctx: TenantContext = Depends(require_tena
         }
     except Exception:
         return {"ok": False, "error": "email_settings_unavailable", "ses_status": public_st}
+
+
+class BookingLinkBody(BaseModel):
+    url: str = Field(default="", max_length=500)
+
+
+@router.get("/{tenant_id}/booking-link")
+async def get_booking_link(tenant_id: UUID, ctx: TenantContext = Depends(require_tenant)):
+    from app.integrations.prod.email_outreach import booking_link
+    assert_tenant_match(ctx, tenant_id)
+    return {"url": await offload(booking_link, str(tenant_id))}
+
+
+@router.put("/{tenant_id}/booking-link")
+async def set_booking_link(tenant_id: UUID, body: BookingLinkBody, ctx: TenantContext = Depends(require_admin)):
+    assert_tenant_match(ctx, tenant_id)
+    url = body.url.strip()
+    if url and not url.startswith("https://"):
+        raise HTTPException(400, "The booking link must start with https://")
+    (await aexec(_sb().table("tenant_email_settings").upsert({"tenant_id": str(tenant_id), "booking_url": url or None}, on_conflict="tenant_id")))
+    return {"url": url}
 
 
 @router.post("/{tenant_id}/email-settings/domain")

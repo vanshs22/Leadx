@@ -8,6 +8,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { crm, crmIntelligence, LeadDetail, Stage } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
+import { CustomFields } from "@/components/ui/CustomFields";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { TierBadge, ScoreBar } from "@/components/leads/TierBadge";
 import { QualityChips } from "@/components/leads/QualityChips";
@@ -396,6 +397,8 @@ export default function LeadDetailPage() {
           </Panel>
 
           {data.facts ? <LeadFactsPanel facts={data.facts} /> : null}
+
+          <CustomFields key={String(id)} assignmentId={String(id)} fields={l.custom_fields || {}} />
 
           <Panel title="Intelligence" description="Data quality with a free-first recovery plan, evidence-led outreach drafts, and website change detection." id="lead-intel">
             <LeadIntel assignmentId={String(id)} />

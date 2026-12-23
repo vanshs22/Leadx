@@ -13,6 +13,7 @@ import imaplib
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 
 from app.memory.supabase_client import get_supabase
@@ -39,9 +40,15 @@ def _fetch_unseen(limit: int, client=None, box: dict | None = None) -> list[tupl
     imap = client or _open(box)
     try:
         imap.select(os.getenv("IMAP_FOLDER", "INBOX"))
-        _, data = imap.search(None, "UNSEEN")
+        if box:  # a customer's inbox: recent mail, read or not, newest first; its flags are never changed
+            since = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%d-%b-%Y")
+            _, data = imap.search(None, "SINCE", since)
+            nums = (data[0].split() if data and data[0] else [])[::-1]
+        else:
+            _, data = imap.search(None, "UNSEEN")
+            nums = data[0].split() if data and data[0] else []
         out = []
-        for num in (data[0].split() if data and data[0] else [])[:limit]:
+        for num in nums[:limit]:
             _, parts = imap.fetch(num, "(BODY.PEEK[])")
             raw = next((p[1] for p in parts if isinstance(p, tuple)), b"")
             out.append((num, raw))
@@ -114,6 +121,15 @@ async def _tenants_for(msg: email.message.Message, from_email: str) -> list[str]
     return sorted({r["tenant_id"] for r in rows}) or ([fallback] if fallback else [])
 
 
+async def _answers_us(msg: email.message.Message, from_email: str, tenant: str) -> bool:
+    from app.integrations.prod.inbound_email import referenced_ids
+    sb = get_supabase()
+    ids = referenced_ids(msg)
+    if ids and (await aexec(sb.table("email_sends").select("tenant_id").eq("tenant_id", tenant).in_("provider_id", ids).limit(1))).data:
+        return True
+    return bool((await aexec(sb.table("email_sends").select("tenant_id").eq("tenant_id", tenant).eq("to_email", from_email).limit(1))).data)
+
+
 async def _hold_for_admin(raw: str, msg: email.message.Message, from_email: str, tenants: list[str]) -> None:
     """Keep a reply that several tenants could own until an admin picks one. An opt-out is honoured for all of them at once."""
     from app.integrations.prod.inbound_email import _extract_text, keyword_category
@@ -133,7 +149,7 @@ async def poll(limit: int = 50, client=None) -> dict:
     if client is not None:
         return await _poll_one(limit, client)
     from app.integrations.prod import mailboxes
-    boxes = [(r["tenant_id"], c) for r, c in await offload(mailboxes.saved) if c.get("imap_host")]
+    boxes = [(r["tenant_id"], c) for r, c in await offload(mailboxes.saved) if c.get("imap_host") or c.get("api")]
     if configured():
         boxes.insert(0, (None, None))
     if not boxes:
@@ -156,7 +172,12 @@ async def _poll_one(limit: int, client=None, box: dict | None = None, owner: str
     from app.integrations.prod.inbound_email import handle_reply
     from app.integrations.prod.unsubscribe import process_unsubscribe
 
-    fetched = await asyncio.to_thread(_fetch_unseen, max(1, min(int(limit), 200)), client, box)
+    size = max(1, min(int(limit), 200))
+    if box and box.get("api"):
+        from app.integrations.prod import mailboxes
+        fetched = await asyncio.to_thread(mailboxes.fetch_api, box, size)
+    else:
+        fetched = await asyncio.to_thread(_fetch_unseen, size, client, box)
     done: list[bytes] = []
     stats = {"fetched": len(fetched), "replies": 0, "bounces": 0, "ignored": 0, "unmatched": 0, "held": 0, "errors": 0}
     for num, raw in fetched:
@@ -164,6 +185,10 @@ async def _poll_one(limit: int, client=None, box: dict | None = None, owner: str
             msg = email.message_from_bytes(raw)
             from_email = parseaddr(msg.get("From", ""))[1].strip().lower()
             ok = True
+            # A customer's mailbox also holds private mail: touch only what answers something we sent.
+            if owner and not _is_dsn(msg) and not await _answers_us(msg, from_email, owner):
+                stats["ignored"] += 1
+                continue
             if _is_dsn(msg):
                 text = raw.decode("utf-8", "replace")
                 m = _FAILED.search(text)
@@ -202,5 +227,6 @@ async def _poll_one(limit: int, client=None, box: dict | None = None, owner: str
         except Exception:
             logger.warning("imap message failed", exc_info=True)
             stats["errors"] += 1
-    await asyncio.to_thread(_mark_seen, done, client, box)
+    if not owner:
+        await asyncio.to_thread(_mark_seen, done, client, box)
     return {"ok": True, **stats}

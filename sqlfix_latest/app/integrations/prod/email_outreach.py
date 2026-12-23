@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import smtplib
+import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import make_msgid
@@ -101,6 +102,12 @@ def _cold_provider_error() -> str | None:
 
 def _sb():
     return get_supabase()
+
+
+def booking_link(tenant_id: str) -> str:
+    """The customer's meeting booking page, or "" when none is saved."""
+    rows = _sb().table("tenant_email_settings").select("booking_url").eq("tenant_id", tenant_id).limit(1).execute().data or []
+    return str((rows[0] if rows else {}).get("booking_url") or "")
 
 
 def render_merge(text: str, lead: dict[str, Any], extra: Optional[dict] = None) -> str:
@@ -259,7 +266,10 @@ def send_via_smtp_sync(
     box: Optional[dict] = None,
 ) -> dict:
     """``box`` is a customer's mailbox settings; without it the platform mailbox from the environment sends."""
-    if box:
+    if box and box.get("api"):
+        host, port, user, password, use_tls = box["api"], 0, None, None, False
+        from_addr = box["from_email"]
+    elif box:
         host, port, user, password = box["host"], int(box.get("port") or 587), box["user"], box["password"]
         from_addr = box["from_email"]
         use_tls = port != 465
@@ -288,18 +298,25 @@ def send_via_smtp_sync(
         msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html or text or "", "html", "utf-8"))
     handed_over = sent = False
+    # a customer's server must prove who it is
+    verify = {"context": ssl.create_default_context()} if box else {}
     try:
-        if use_tls:
+        if box and box.get("api"):
+            from app.integrations.prod import mailboxes
+            handed_over = True
+            mailboxes.send_api(box, msg.as_bytes())
+            sent = True
+        elif use_tls:
             with smtplib.SMTP(host, port, timeout=30) as s:
                 s.ehlo()
-                s.starttls()
+                s.starttls(**verify)
                 if user and password:
                     s.login(user, password)
                 handed_over = True
                 s.sendmail(from_addr, [to], msg.as_string())
                 sent = True
         else:
-            with smtplib.SMTP_SSL(host, port, timeout=30) as s:
+            with smtplib.SMTP_SSL(host, port, timeout=30, **verify) as s:
                 if user and password:
                     s.login(user, password)
                 handed_over = True
@@ -309,7 +326,7 @@ def send_via_smtp_sync(
     except Exception as e:
         if sent:
             return {"ok": True, "provider": "smtp", "provider_id": message_id}
-        refused = isinstance(e, (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused))
+        refused = isinstance(e, (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused)) or 400 <= getattr(getattr(e, "response", None), "status_code", 0) < 500
         # No answer after handing the mail over: it may have gone out, so the caller must not send it again.
         return {"ok": False, "error": str(e), "provider": "smtp", "provider_id": message_id, "uncertain": handed_over and not refused}
 
@@ -726,9 +743,12 @@ async def send_to_lead(
     from app.integrations.prod.unsubscribe import unsubscribe_url
     lead["_unsubscribe_url"] = unsubscribe_url(tenant_id, to)
 
-    subj = render_merge(subject, lead)
-    html = render_merge(body_html, lead)
-    text = render_merge(body_text or re.sub(r"<[^>]+>", " ", body_html), lead)
+    extra = {}
+    if "booking_link" in f"{subject}{body_html}{body_text}":
+        extra["booking_link"] = await offload(booking_link, tenant_id)
+    subj = render_merge(subject, lead, extra)
+    html = render_merge(body_html, lead, extra)
+    text = render_merge(body_text or re.sub(r"<[^>]+>", " ", body_html), lead, extra)
     # Always append, regardless of whether the template author remembered
     # {{unsubscribe_url}} — CAN-SPAM requires this on every commercial send,
     # so it shouldn't depend on template authoring discipline.

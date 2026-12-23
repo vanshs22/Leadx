@@ -7,13 +7,18 @@ surface extensible without requiring a bespoke adapter for every SaaS tool.
 """
 from __future__ import annotations
 
+import logging
 import os
+import ssl
+import time
 from datetime import datetime, timezone
 from typing import Any
 import asyncio
 import httpx
 from app.integrations.prod.crypto_config import encrypt_config, decrypt_config
 from app.memory.supabase_client import get_supabase
+
+logger = logging.getLogger("lead_engine.connectors")
 
 # Native connectors + broad catalog. Provider adapters are deliberately explicit;
 # generic_http/webhook cover tools without a native adapter.
@@ -99,6 +104,8 @@ def save_connection(
     auth_mode = auth_mode or ("byok" if any(k in config for k in ("api_key", "access_token", "client_secret")) else "platform")
     if auth_mode not in {"platform", "byok"}:
         raise ValueError("invalid auth mode")
+    if config.get("refresh_token") and not config.get("expires_at"):
+        config = {**config, "expires_at": time.time() + float(config.get("expires_in") or 3600)}
     blob = encrypt_config(config)
     q = _sb().table("integration_connections").select("id") .eq("tenant_id", tenant_id).eq("provider", provider)
     if external_account_id:
@@ -158,7 +165,29 @@ def _config(row: dict) -> dict:
     blob = row.get("secret_ref")
     if not blob:
         return {}
-    return decrypt_config(blob)
+    cfg = decrypt_config(blob)
+    if cfg.get("refresh_token") and time.time() > float(cfg.get("expires_at") or 0) - 120:
+        cfg = _refresh(row, cfg)
+    return cfg
+
+
+def _refresh(row: dict, cfg: dict) -> dict:
+    """A new access token from the refresh token, saved. On failure the old settings are returned and the call fails visibly."""
+    # shortcut: a blocking call a few times an hour per connection; move to a background job with hundreds of them.
+    provider = row.get("provider")
+    try:
+        app = oauth_config(provider)
+        r = httpx.post(app["token"], timeout=15, headers={"Accept": "application/json"}, data={
+            "grant_type": "refresh_token", "refresh_token": cfg["refresh_token"],
+            "client_id": app["client_id"], "client_secret": app["client_secret"]})
+        r.raise_for_status()
+        new = {**cfg, **r.json()}  # keeps the old refresh token when the provider does not send a new one
+        new["expires_at"] = time.time() + float(new.get("expires_in") or 3600)
+        _sb().table("integration_connections").update({"secret_ref": encrypt_config(new)}).eq("id", row["id"]).execute()
+        return new
+    except Exception as exc:
+        logger.warning("token refresh failed provider=%s: %s", provider, type(exc).__name__)
+        return cfg
 
 
 async def test_connection(row: dict) -> dict:
@@ -169,9 +198,10 @@ async def test_connection(row: dict) -> dict:
             import smtplib
             def login() -> None:
                 port = int(cfg.get("port") or 587)
-                with (smtplib.SMTP_SSL if port == 465 else smtplib.SMTP)(cfg["host"], port, timeout=15) as s:
+                context = ssl.create_default_context()
+                with (smtplib.SMTP_SSL(cfg["host"], port, timeout=15, context=context) if port == 465 else smtplib.SMTP(cfg["host"], port, timeout=15)) as s:
                     if port != 465:
-                        s.starttls()
+                        s.starttls(context=context)
                     s.login(cfg["user"], cfg["password"])
             await asyncio.to_thread(login)
             return {"ok": True, "message": "Signed in to the mailbox"}
@@ -242,7 +272,7 @@ OAUTH_PROVIDERS = {
     "gmail": {"authorize":"https://accounts.google.com/o/oauth2/v2/auth","token":"https://oauth2.googleapis.com/token","client_id_env":"GOOGLE_OAUTH_CLIENT_ID","client_secret_env":"GOOGLE_OAUTH_CLIENT_SECRET","redirect_env":"GOOGLE_OAUTH_REDIRECT_URI","scope":"https://www.googleapis.com/auth/gmail.modify","access_type":"offline","prompt":"consent"},
     "google_drive": {"authorize":"https://accounts.google.com/o/oauth2/v2/auth","token":"https://oauth2.googleapis.com/token","client_id_env":"GOOGLE_OAUTH_CLIENT_ID","client_secret_env":"GOOGLE_OAUTH_CLIENT_SECRET","redirect_env":"GOOGLE_OAUTH_REDIRECT_URI","scope":"https://www.googleapis.com/auth/drive.readonly","access_type":"offline","prompt":"consent"},
     "google_sheets": {"authorize":"https://accounts.google.com/o/oauth2/v2/auth","token":"https://oauth2.googleapis.com/token","client_id_env":"GOOGLE_OAUTH_CLIENT_ID","client_secret_env":"GOOGLE_OAUTH_CLIENT_SECRET","redirect_env":"GOOGLE_OAUTH_REDIRECT_URI","scope":"https://www.googleapis.com/auth/spreadsheets","access_type":"offline","prompt":"consent"},
-    "outlook": {"authorize":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize","token":"https://login.microsoftonline.com/common/oauth2/v2.0/token","client_id_env":"MICROSOFT_CLIENT_ID","client_secret_env":"MICROSOFT_CLIENT_SECRET","redirect_env":"MICROSOFT_OAUTH_REDIRECT_URI","scope":"offline_access openid profile email Mail.ReadWrite Calendars.ReadWrite","response_mode":"query"},
+    "outlook": {"authorize":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize","token":"https://login.microsoftonline.com/common/oauth2/v2.0/token","client_id_env":"MICROSOFT_CLIENT_ID","client_secret_env":"MICROSOFT_CLIENT_SECRET","redirect_env":"MICROSOFT_OAUTH_REDIRECT_URI","scope":"offline_access openid profile email User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite","response_mode":"query"},
     "microsoft_calendar": {"authorize":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize","token":"https://login.microsoftonline.com/common/oauth2/v2.0/token","client_id_env":"MICROSOFT_CLIENT_ID","client_secret_env":"MICROSOFT_CLIENT_SECRET","redirect_env":"MICROSOFT_OAUTH_REDIRECT_URI","scope":"offline_access openid profile email Calendars.ReadWrite","response_mode":"query"},
     "microsoft_teams": {"authorize":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize","token":"https://login.microsoftonline.com/common/oauth2/v2.0/token","client_id_env":"MICROSOFT_CLIENT_ID","client_secret_env":"MICROSOFT_CLIENT_SECRET","redirect_env":"MICROSOFT_OAUTH_REDIRECT_URI","scope":"offline_access openid profile email Team.ReadBasic.All","response_mode":"query"},
     "hubspot": {"authorize":"https://app.hubspot.com/oauth/authorize","token":"https://api.hubapi.com/oauth/v1/token","client_id_env":"HUBSPOT_CLIENT_ID","client_secret_env":"HUBSPOT_CLIENT_SECRET","redirect_env":"HUBSPOT_OAUTH_REDIRECT_URI","scope":"crm.objects.contacts.read crm.objects.contacts.write crm.objects.companies.read crm.objects.companies.write crm.objects.deals.read crm.objects.deals.write"},

@@ -12874,4 +12874,12 @@ ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK
   'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram',
   'twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce'));
 
+-- ============================================================================
+-- CANONICAL MIGRATION 56: 20261224000400_leadx_ab_and_booking.sql
+-- ============================================================================
+
+-- A second subject line per sequence step (A/B test), and each customer's booking link for {{booking_link}}.
+ALTER TABLE public.email_sequence_steps ADD COLUMN IF NOT EXISTS subject_b text;
+ALTER TABLE public.tenant_email_settings ADD COLUMN IF NOT EXISTS booking_url text;
+
 COMMIT;

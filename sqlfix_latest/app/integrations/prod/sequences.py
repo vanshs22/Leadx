@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from app.services.aio import aexec, offload, to_async
 import asyncio
+import hashlib
 import logging
 import os
 import socket
@@ -65,6 +66,7 @@ def create_sequence(tenant_id: str, name: str, steps: list[dict]) -> dict:
             "body_text": str(step.get("body_text") or ""),
         })
 
+    _add_second_subjects(normalized, steps)
     sb = _sb()
     seq_rows = sb.table("email_sequences").insert({
         "tenant_id": tenant_id, "name": name, "status": "active",
@@ -84,6 +86,21 @@ def create_sequence(tenant_id: str, name: str, steps: list[dict]) -> dict:
             logger.exception("sequence rollback failed")
         raise
     return {"ok": True, **seq, "steps": normalized}
+
+
+def _add_second_subjects(rows: list[dict], steps: list[dict]) -> None:
+    """Give every row the column only when some step uses it, so sequences still save before the database file is applied."""
+    second = [str(step.get("subject_b") or "").strip() or None for step in steps]
+    if any(second):
+        for row, subject_b in zip(rows, second):
+            row["subject_b"] = subject_b
+
+
+def _variant(step: dict, enrollment_id: str) -> dict:
+    """Half of the enrollments get the second subject; the same enrollment always gets the same one."""
+    if step.get("subject_b") and hashlib.sha256(f"{enrollment_id}:{step.get('step_number')}".encode()).digest()[0] % 2:
+        return {**step, "subject": step["subject_b"]}
+    return step
 
 
 @to_async
@@ -106,6 +123,7 @@ def update_sequence(tenant_id: str, sequence_id: str, name: str, steps: list[dic
         if delay < 0 or delay > 365:
             return {"ok": False, "error": f"invalid_delay_step_{i}"}
         normalized.append({"step_number": i, "delay_days": delay, "subject": subject, "body_html": body_html, "body_text": str(step.get("body_text") or "")})
+    _add_second_subjects(normalized, steps)
     sb = _sb()
     existing = sb.table("email_sequences").select("*").eq("id", sequence_id).eq("tenant_id", tenant_id).limit(1).execute().data or []
     if not existing:
@@ -116,6 +134,11 @@ def update_sequence(tenant_id: str, sequence_id: str, name: str, steps: list[dic
     # Overwrite first, then drop the extra tail: a failure in between never leaves a live sequence without steps.
     sb.table("email_sequence_steps").upsert([{"sequence_id": sequence_id, **row} for row in normalized], on_conflict="sequence_id,step_number").execute()
     sb.table("email_sequence_steps").delete().eq("sequence_id", sequence_id).gt("step_number", len(normalized)).execute()
+    if "subject_b" not in normalized[0]:
+        try:  # clear second subjects that were removed; the column is missing until its database file is applied
+            sb.table("email_sequence_steps").update({"subject_b": None}).eq("sequence_id", sequence_id).execute()
+        except Exception as exc:
+            logger.debug("subject_b not cleared: %s", type(exc).__name__)
     return {"ok": True, **updated[0], "steps": normalized, "authoritative": True}
 
 
@@ -230,7 +253,7 @@ def _reply_requires_stop(tenant_id: str, assignment_id: str, stop_on_reply: bool
 def sequence_stats(sb, tenant_id: str, enrollments: list[dict]) -> dict:
     """Outcome rates per sequence, judged on contacted leads: replies are the signal that matters (opens are unreliable)."""
     ids = [e["id"] for e in enrollments if e.get("id")]
-    sends = (sb.table("email_sequence_sends").select("enrollment_id").in_("enrollment_id", ids).eq("status", "sent").execute().data or []) if ids else []
+    sends = (sb.table("email_sequence_sends").select("enrollment_id,step_number,subject").in_("enrollment_id", ids).eq("status", "sent").execute().data or []) if ids else []
     contacted = {r["enrollment_id"] for r in sends}
     assignments = {e["assignment_id"] for e in enrollments if e.get("id") in contacted and e.get("assignment_id")}
     replies = (sb.table("email_replies").select("assignment_id,category").eq("tenant_id", tenant_id)
@@ -241,7 +264,14 @@ def sequence_stats(sb, tenant_id: str, enrollments: list[dict]) -> dict:
     bounced = sum(1 for e in enrollments if e.get("status") == "stopped_bounce")
     n = len(contacted)
     pct = lambda x: round(100 * x / n, 1) if n else None  # noqa: E731
-    return {"sent": len(sends), "contacted": n, "replied": len(replied), "positive": len(positive), "bounced": bounced,
+    who = {e["id"]: e.get("assignment_id") for e in enrollments if e.get("id")}
+    subjects: dict[tuple, list] = {}
+    for send in sends:
+        row = subjects.setdefault((send.get("step_number") or 0, send.get("subject") or ""), [0, 0])
+        row[0] += 1
+        row[1] += who.get(send.get("enrollment_id")) in replied
+    return {"subjects": [{"step": k[0], "subject": k[1], "sent": v[0], "replied": v[1]} for k, v in sorted(subjects.items())],
+            "sent": len(sends), "contacted": n, "replied": len(replied), "positive": len(positive), "bounced": bounced,
             "reply_rate": pct(len(replied)), "positive_rate": pct(len(positive)), "bounce_rate": pct(bounced)}
 
 
@@ -459,6 +489,7 @@ async def process_due_sends(limit: int = 200) -> dict:
             if not step or (enr.get("campaign_id") and step_no > MAX_CAMPAIGN_STEPS):
                 (await aexec(_sb().table("email_sequence_enrollments").update({"status": "completed", "next_send_at": None, "locked_at": None, "locked_by": None}).eq("id", enr["id"]).eq("status", "sending")))
                 continue
+            step = _variant(step, enr["id"])
 
             lead = await _lead_for_assignment(enr["assignment_id"])
             if enr.get("campaign_id") and bool(campaign_policy.get("require_verified_email", True)):

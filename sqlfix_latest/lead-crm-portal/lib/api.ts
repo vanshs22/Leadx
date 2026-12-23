@@ -719,6 +719,8 @@ export const crm = {
       body: JSON.stringify(body),
     }),
 
+  bookingLink: (tenantId: string) => api<{ url: string }>(`/crm/${tenantId}/booking-link`, { cache: "no-store" }),
+  saveBookingLink: (tenantId: string, url: string) => api(`/crm/${tenantId}/booking-link`, { method: "PUT", body: JSON.stringify({ url }) }),
   createSequence: (tenantId: string, body: Record<string, unknown>) =>
     api(`/crm/${tenantId}/sequences`, { method: "POST", body: JSON.stringify(body) }),
   updateSequence: (tenantId: string, sequenceId: string, body: Record<string, unknown>) =>
