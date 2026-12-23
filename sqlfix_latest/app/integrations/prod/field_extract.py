@@ -564,8 +564,9 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
             rejected.append({"field": "social", "value": url[:80], "reason": "not_a_profile_url"})
     # Block by block as well as joined: "MA 02108<br>617-477-0543" reads as one bad number once joined.
     for part in [*p.text, text]:
-        for m in PHONE_EXTRACT_RE.findall(part):
-            add_phone(m.strip(), "text", 0.6)
+        for m in PHONE_EXTRACT_RE.finditer(part):
+            if not re.search(r"\bfax\b\W{0,4}$", part[max(0, m.start() - 12):m.start()], re.I):  # a fax is not a phone
+                add_phone(m.group(0).strip(), "text", 0.6)
 
     address = ld.get("address")
     if not address:

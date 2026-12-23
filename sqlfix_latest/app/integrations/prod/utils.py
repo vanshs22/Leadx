@@ -124,8 +124,10 @@ def normalize_phone(phone: Optional[str]) -> Optional[str]:
     """Return validated E.164 digits without '+'. Defaults to US for bare numbers."""
     parsed, lib = _parse_phone(phone, "US")
     if parsed is not None:
-        return str(lib.national_significant_number(parsed) if parsed.country_code == 1 else lib.format_number(parsed, lib.PhoneNumberFormat.E164).lstrip("+"))
-    return _fallback_phone(phone, "1")
+        found = str(lib.national_significant_number(parsed) if parsed.country_code == 1 else lib.format_number(parsed, lib.PhoneNumberFormat.E164).lstrip("+"))
+    else:
+        found = _fallback_phone(phone, "1")
+    return None if found and len(set(found[-10:])) == 1 else found  # 999-999-9999 and the like
 
 
 def to_e164(phone: Optional[str], default_country: str = "1") -> Optional[str]:
