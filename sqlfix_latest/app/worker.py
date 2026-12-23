@@ -415,6 +415,9 @@ async def _housekeeping() -> None:
                     from app.memory.supabase_client import get_supabase
                     from app.services.aio import aexec
                     await aexec(get_supabase().rpc("cleanup_operation_idempotency", {"p_retention_days": 30}))
+                    days = int(os.getenv("LEADX_ARCHIVE_DAYS", "0") or 0)  # off unless set; the database refuses under 30
+                    if days:
+                        await aexec(get_supabase().rpc("leadx_archive_jobs", {"p_days": days}))
                 except Exception:
                     emit_telemetry(
                         logger, logging.DEBUG, "idempotency.cleanup_skipped",

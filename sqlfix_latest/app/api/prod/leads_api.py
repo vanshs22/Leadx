@@ -1873,6 +1873,19 @@ def list_sources():
     return {"sources": CATALOG}
 
 
+@router.get("/admin/customer-health")
+def customer_health():
+    from app.memory.supabase_client import get_supabase
+    sb = get_supabase()
+    customers = sb.rpc("leadx_customer_health", {"p_limit": 5000}).execute().data or []
+    keys = sb.table("api_key_pool").select("*").execute().data or []  # the month columns exist once their database file is applied
+    spend = sum(float(k.get("cost_per_call_usd") or 0) * int(k.get("month_used") or 0) for k in keys)
+    delivered = sum(int(c.get("month_delivered") or 0) for c in customers)
+    return {"customers": customers, "week_good_leads": sum(int(c.get("week_good") or 0) for c in customers),
+            "month_delivered": delivered, "month_provider_spend_usd": round(spend, 2),
+            "cost_per_lead_usd": round(spend / delivered, 4) if delivered else None}
+
+
 @router.get("/admin/keys")
 def list_keys():
     from app.memory.supabase_client import get_supabase

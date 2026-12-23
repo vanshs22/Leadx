@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **58 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **59 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -38,3 +38,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261224000400_leadx_ab_and_booking.sql` — adds `email_sequence_steps.subject_b` and `tenant_email_settings.booking_url`, both empty.
 - `20261224000500_leadx_key_caps.sql` — adds monthly cap, month counter and cost per call to `api_key_pool`, and allows Outscraper and DataForSEO keys.
 - `20261224000600_leadx_close_open_functions.sql` — the dashboard and default-stage functions can be run by the server only.
+- `20261224000700_leadx_scale_and_api.sql` — fair job claim, customer API keys, job archive, optional shared-lead limit and the customer health query. Additive.
