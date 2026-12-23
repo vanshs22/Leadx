@@ -15,3 +15,7 @@ htmlcov/
 
 # live QA harness state (contains test credentials)
 scripts/live_qa/.state/
+
+# local_stack test output
+e2e_results.json
+pipeline_results.json
