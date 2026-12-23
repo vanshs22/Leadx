@@ -31,3 +31,18 @@ async def test_permit_and_news_signals(monkeypatch):
     signals = {s["signal_type"]: s for s in b.build_signals([permit, news])}
     assert signals["permit_or_expansion"]["source"] == "city_permit_record" and signals["permit_or_expansion"]["evidence"]["source_url"]
     assert "Girl & The Goat expands" in signals["news_mention"]["text"]
+
+
+@pytest.mark.parametrize("html", [
+    "<h3>Give Kids</h3><p>Dentist</p>", "<p>Crooked Teeth</p><p>Fear of the Dentist</p>",
+    "<p>Our clients say it best. Erica Lugo, Owner | EricaFitLove.com</p>",
+    "<p>The firm was founded by Lewis Gunckel in 1853.</p>"])
+def test_names_that_are_not_the_owner_are_left_out(html):
+    from app.integrations.prod.field_extract import extract_all
+    assert extract_all(html, "https://acmelaw.com")["people"] == []
+
+
+def test_a_job_word_stuck_to_a_name_is_removed():
+    from app.integrations.prod.field_extract import extract_all
+    people = extract_all("<p>President: Bartholomew Freeze Vice President: Bryan Mahoney</p>", "https://acmelaw.com")["people"]
+    assert [p["name"] for p in people if "Vice" in p["name"]] == [] and any(p["name"] == "Bartholomew Freeze" for p in people)

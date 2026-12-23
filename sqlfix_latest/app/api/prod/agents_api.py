@@ -27,6 +27,13 @@ async def runs(tenant_id: str, limit: int = Query(50, ge=1, le=200), ctx: Tenant
     from app.integrations.prod.agents import list_runs
     return {"ok": True, "runs": list_runs(tenant_id, limit)}
 
+@router.get("/{tenant_id}/agents/team")
+def team(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.agent_team import overview
+    from app.integrations.prod.agents import list_runs
+    return {"ok": True, "team": overview(list_runs(tenant_id, 200))}
+
 @router.post("/{tenant_id}/agents/run")
 def run_agent(tenant_id: str, req: RunRequest, ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)

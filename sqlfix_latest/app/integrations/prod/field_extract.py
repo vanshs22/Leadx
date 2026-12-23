@@ -323,6 +323,7 @@ _NOT_NAME = {
     "results", "reviews", "gallery", "blog", "news", "careers", "financing", "insurance", "privacy", "policy", "terms", "patient", "patients", "client", "clients",
     "heights", "firm", "attorneys", "attorney", "lawyers", "lawyer", "office", "studio", "salon", "restaurant", "agency", "management", "insurance", "realty",
     "chief", "executive", "officer", "president", "comprehensive", "select", "one", "help", "orthodontist", "know", "button", "magazine", "land", "chapel", "meadows", "happy", "people", "elect", "liability", "environmental", "day", "spa",
+    "give", "kids", "crooked", "teeth", "fear", "missing", "vice", "shareholder", "treasurer", "secretary",
     "memphis", "knoxville", "raleigh", "durham", "charlotte", "greensboro", "chattanooga", "houston", "dallas", "atlanta", "florida",
 }
 _PLACE_TAIL = {"magazine", "chapel", "city", "county", "springs", "beach", "valley", "lake", "park", "heights", "hill", "land", "meadows"}
@@ -389,12 +390,23 @@ def is_plausible_person(name: str) -> bool:
 
 def _other_company(after: str, site: str) -> bool:
     """"Founder of MixAula" under a customer quote is the founder of another company. "CEO of Acme" on acme.com is ours."""
+    label = re.sub(r"[^a-z0-9]", "", (site or "").rsplit(".", 1)[0])
+    web = re.match(r"\s*[|,–—-]\s*(?:www\.)?([\w-]+)\.(?:com|net|org|io|co)\b", after or "", re.I)  # "Erica Lugo, Owner | EricaFitLove.com"
+    if web and re.sub(r"[^a-z0-9]", "", web.group(1).lower()) not in label:
+        return True
     m = re.match(r"\s*(?:of|at)\b\s*(?:the\s+)?(.{0,60})", after or "")
     if not m:
         return False
     org = re.match(rf"(?:[{_UP}][\w'’&.-]*\s*)+", m.group(1))
-    label = re.sub(r"[^a-z0-9]", "", (site or "").rsplit(".", 1)[0])
     return bool(org or not m.group(1).strip()) and not any(w in label for w in re.findall(r"[a-z0-9]{4,}", (org.group(0) if org else "").lower()))
+
+
+def _long_gone(person: dict, text: str) -> bool:
+    """A founder named beside a year before 1950 is the firm's history, not someone to write to."""
+    if not re.search(r"(?i)found", str(person.get("title") or "")):
+        return False
+    spots = [m.start() for m in re.finditer(re.escape(person["name"]), text)]
+    return any(re.search(r"\b(?:1[78]\d\d|19[0-4]\d)\b(?![-.]\d)", text[max(0, i - 120):i + 160]) for i in spots)
 
 
 def people_from_text(text: str, site: str = "") -> list[dict]:
@@ -589,6 +601,7 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
             continue
         if name.lower().split()[0] not in {"our", "the", "meet", "contact", "about"} and not (set(re.findall(r"[a-z]+", name.lower())) & _NOT_A_NAME) and is_plausible_person(name) and not any(q["name"].lower() == name.lower().removeprefix("dr. ") for q in people):
             people.append({"name": name, "title": m.group(2), "source": "text"})
+    people = [q for q in people if not _long_gone(q, text)]
     if site in _BOOKING_HOSTS:
         people = []
     for q in people:
