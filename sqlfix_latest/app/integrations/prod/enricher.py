@@ -13,6 +13,7 @@ import time
 import html as html_lib
 import json
 import logging
+from io import BytesIO
 import os
 import re
 from typing import Optional
@@ -717,7 +718,40 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
             chunks.append(content); used.append(url)
             stats["parsed"].append((url, facts))
     stats["failed"] += [u for u in tried if u not in used and u in asked]
+    if not guessed:  # price lists and brochures, only while a contact is still missing
+        known = [await asyncio.to_thread(_parse_content, html or "", base_url), *(facts for _, _, facts in done_rows() if facts)]
+        if not (any(k.get("email") for k in known) and any(k.get("phone_from_web") for k in known)):
+            for url, content in await _read_pdfs(base_url, [(base_url, html or ""), *zip(used, chunks)], allowed):
+                chunks.append(content); used.append(url)
+                stats["parsed"].append((url, await asyncio.to_thread(_parse_content, content, url)))
     return '\n'.join(chunks), used
+
+
+PDF_MAX_FILES, PDF_MAX_PAGES = 2, 10
+
+
+def _pdf_text(data: bytes) -> str:
+    from pypdf import PdfReader
+    return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(data)).pages[:PDF_MAX_PAGES])
+
+
+async def _read_pdfs(base_url: str, pages: list[tuple[str, str]], allowed) -> list[tuple[str, str]]:
+    """(url, text as simple HTML) for PDFs the site links to on its own domain. A broken or huge file is skipped."""
+    from app.integrations.prod.net_safety import safe_get
+    host = urlparse(base_url).netloc.lower().removeprefix("www.")
+    links = [urljoin(url, html_lib.unescape(h)) for url, content in pages for h in re.findall(r"""href=["']([^"'#]+\.pdf(?:\?[^"'#]*)?)["'#]""", content, re.I)]
+    out = []
+    for url in [u for u in dict.fromkeys(links) if urlparse(u).netloc.lower().removeprefix("www.") == host and allowed(u)][:PDF_MAX_FILES]:
+        response, error = await safe_get(url, timeout=12)
+        if error or response.status_code != 200 or not response.content.startswith(b"%PDF"):
+            continue
+        try:
+            text = await asyncio.wait_for(asyncio.to_thread(_pdf_text, response.content), timeout=10)
+        except Exception as exc:
+            logger.debug("pdf unreadable: %s", type(exc).__name__)
+            continue
+        out.append((url, "".join(f"<p>{html_lib.escape(line)}</p>" for line in text.splitlines() if line.strip())[:_MAX_PAGE_CHARS]))
+    return out
 
 
 _FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "dr.com", "live.com", "msn.com"}

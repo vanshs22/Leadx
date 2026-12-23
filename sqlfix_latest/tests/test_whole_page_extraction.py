@@ -153,3 +153,25 @@ def test_only_real_phone_numbers_are_kept_and_none_are_crowded_out():
     page = ('<svg><path d="M4.6-1.9.4-.2.7-.3.9-.3"/></svg><style>u{unicode-range:U+0102-0103}</style><time datetime="2026-12-23 03">x</time>'
             '<div data-pos="35.276 35.851"></div><p>A 267.214.7755</p><p>B 267.409.7804</p><p>C 332.230.5545</p><p>Boston, MA 02108<br>617-477-0543</p>')
     assert sorted(_parse_content(page, "https://a.com/")["phones"]) == ["+12672147755", "+12674097804", "+13322305545", "+16174770543"]
+
+
+def _pdf(text):
+    stream = f"BT /F1 12 Tf 20 700 Td ({text}) Tj ET".encode()
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
+            b"<</Length %d>>stream\n%s\nendstream" % (len(stream), stream), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    return b"%PDF-1.4\n" + b"".join(b"%d 0 obj%sendobj\n" % (i, o) for i, o in enumerate(objs, 1)) + b"trailer<</Root 1 0 R>>\nstartxref\n0\n%%EOF"
+
+
+async def test_contacts_only_in_a_pdf_are_found_on_the_same_site_only(monkeypatch):
+    from app.integrations.prod import net_safety
+    got = []
+
+    async def get(url, **_):
+        got.append(url)
+        return type("R", (), {"status_code": 200, "content": _pdf("Email office@brittanlaw.com or call 617-477-0543")})(), None
+    monkeypatch.setattr(net_safety, "safe_get", get)
+    home = '<a href="/price-list.pdf">Prices</a><a href="https://elsewhere.com/x.pdf">Other</a>'
+    merged, _ = await _crawl(monkeypatch, {}, home)
+    assert got == [SITE + "/price-list.pdf"]
+    assert merged["email"] == "office@brittanlaw.com" and merged["phones"] == ["+16174770543"]

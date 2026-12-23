@@ -40,6 +40,9 @@ duckdb==2.0.0
 scrapling==0.2.9
 browserforge==1.2.4
 
+# Price lists and brochures: businesses often put staff and contact details only in a PDF
+pypdf==7.4.2
+
 # Security floors for transitive packages (known CVEs at the previous pins; pip-audit --strict gates CI).
 starlette==1.3.1
 python-multipart==0.0.34
