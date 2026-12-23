@@ -1,0 +1,139 @@
+"""State and national registers that add to a bulk order when map data runs short (free, no key).
+
+Each row has the shape of ``open_data.country_places`` plus ``source``, ``source_url`` and, where the register names one,
+``owner_name``. A register is only asked for the places and industries it covers.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from typing import Any, Optional
+
+import httpx
+
+from app.integrations.prod.city_records import NAICS, _pick, _quote, _title, person
+
+logger = logging.getLogger("lead_engine.public_registers")
+
+MAX_ROWS = 50_000
+# words in the requested industry -> part of the Washington contractor specialty ("" = every contractor)
+WA_TRADES = {"contractor": "", "remodel": "", "plumb": "PLUMB", "hvac": "HVAC", "heating": "HVAC", "electric": "ELECTRIC", "roof": "ROOF",
+             "landscap": "LANDSCAP", "paint": "PAINT", "floor": "FLOOR", "fenc": "FENC", "concrete": "CONCRETE", "mason": "MASONRY",
+             "handyman": "HANDYMAN", "tree": "TREE", "drywall": "DRY WALL", "glaz": "GLAZ"}
+CHILDCARE = {"daycare": 1, "day care": 1, "child care": 1, "childcare": 1, "preschool": 1, "nursery": 1}
+# words in the requested industry -> Norwegian industry codes (NACE)
+NORWAY = {"dent": "86.230", "plumb": "43.221", "electric": "43.210", "hair": "96.210", "salon": "96.210", "barber": "96.210",
+          "restaurant": "56.110", "software": "62.100", "saas": "62.100", "account": "69.201", "law": "69.100", "attorney": "69.100",
+          "real estate": "68.310", "realtor": "68.310", "architect": "71.110", "hotel": "55.100", "gym": "93.130", "fitness": "93.130"}
+
+
+def _row(source: str, key: Any, page: str, name: Any, *, street: Any = None, city: Any = None, region: str = "", postcode: Any = None,
+         phone: Any = None, email: Any = None, website: Any = None, owner: Optional[str] = None, category: Any = None) -> dict:
+    return {"id": str(key), "source": source, "source_url": page, "name": _title(name), "street": _title(street) or None,
+            "city": _title(city) or None, "region": region, "postcode": str(postcode or "")[:10] or None, "phone": phone,
+            "email": email, "website": website, "socials": [], "owner_name": owner, "category": category, "confidence": None}
+
+
+async def _socrata(c: httpx.AsyncClient, host: str, dataset: str, where: str, order: str, limit: int) -> list[dict]:
+    r = await c.get(f"https://{host}/resource/{dataset}.json", params={"$where": where, "$order": order, "$limit": str(limit)})
+    r.raise_for_status()
+    return r.json()
+
+
+async def _washington_contractors(c, industry, city, limit):
+    trade = _pick(WA_TRADES, industry)
+    if trade is None:
+        return []
+    where = "contractorlicensestatus='ACTIVE'"
+    if trade:
+        where += f" and upper(specialtycode1desc) like {_quote('%' + trade + '%')}"
+    if city:
+        where += f" and upper(city)={_quote(city.upper())}"
+    rows = await _socrata(c, "data.wa.gov", "m8qx-ubtq", where, "contractorlicensenumber", limit)
+    return [_row("wa_contractors", r.get("contractorlicensenumber"), "https://data.wa.gov/d/m8qx-ubtq", r.get("businessname"), street=r.get("address1"),
+                 city=r.get("city"), region="WA", postcode=r.get("zip"), phone=r.get("phonenumber"),
+                 owner=person(r.get("primaryprincipalname"), r.get("businessname") or ""), category=r.get("specialtycode1desc")) for r in rows]
+
+
+async def _seattle(c, industry, city, limit):
+    codes = _pick(NAICS, industry)
+    if not codes or (city and city.lower() != "seattle"):
+        return []
+    where = "city='SEATTLE' and (" + " or ".join(f"naics_code like {_quote(x + '%')}" for x in codes) + ")"
+    rows = await _socrata(c, "cos-data.seattle.gov", "wnbq-64tb", where, "city_account_number", limit)
+    return [_row("seattle", r.get("city_account_number"), "https://data.seattle.gov/d/wnbq-64tb", r.get("trade_name") or r.get("business_legal_name"),
+                 street=r.get("street_address"), city=r.get("city"), region="WA", postcode=r.get("zip"), phone=r.get("business_phone"),
+                 category=r.get("naics_description")) for r in rows]
+
+
+async def _pennsylvania_childcare(c, industry, city, limit):
+    if not _pick(CHILDCARE, industry):
+        return []
+    where = f"upper(facility_city)={_quote(city.upper())}" if city else "facility_name is not null"
+    rows = await _socrata(c, "data.pa.gov", "ajn5-kaxt", where, "mpi_id,mpi_location_id", limit)
+    return [_row("pa_childcare", f"{r.get('mpi_id')}-{r.get('mpi_location_id')}", "https://data.pa.gov/d/ajn5-kaxt", r.get("facility_name"),
+                 street=r.get("facility_address"), city=r.get("facility_city"), region="PA", postcode=r.get("facility_zip_code"),
+                 phone=r.get("facility_phone"), email=r.get("facility_email"), category=r.get("provider_type")) for r in rows]
+
+
+async def _new_york_childcare(c, industry, city, limit):
+    if not _pick(CHILDCARE, industry):
+        return []
+    where = "facility_status in ('License','Registration')" + (f" and upper(city)={_quote(city.upper())}" if city else "")
+    rows = await _socrata(c, "data.ny.gov", "cb42-qumz", where, "facility_id", limit)
+    out = []
+    for r in rows:
+        name, provider = r.get("facility_name") or "", str(r.get("provider_name") or "")
+        # "Carol L. Bishop-Bender" is a person; "Kids Club Inc" is not, and person() drops it.
+        owner = person(", ".join(reversed(provider.rsplit(" ", 1))), name) if " " in provider else None
+        out.append(_row("ny_childcare", r.get("facility_id"), "https://data.ny.gov/d/cb42-qumz", name, street=r.get("street_name"), city=r.get("city"),
+                        region="NY", postcode=r.get("zip_code"), phone=r.get("phone_number"), owner=owner, category=r.get("program_type")))
+    return out
+
+
+async def _norway(c, industry, city, limit):
+    code = _pick(NORWAY, industry)
+    if not code:
+        return []
+    out: list[dict] = []
+    # shortcut: the search returns at most 10,000 rows per query, split by municipality if a customer needs more.
+    for page in range(min(10, -(-limit // 1000))):
+        r = await c.get("https://data.brreg.no/enhetsregisteret/api/enheter", params={"naeringskode": code, "size": "1000", "page": str(page), "konkurs": "false"})
+        r.raise_for_status()
+        units = (r.json().get("_embedded") or {}).get("enheter") or []
+        for u in units:
+            at = u.get("forretningsadresse") or u.get("postadresse") or {}
+            if city and city.upper() not in {str(at.get("poststed") or "").upper(), str(at.get("kommune") or "").upper()}:
+                continue
+            number = u.get("organisasjonsnummer")
+            out.append(_row("brreg", number, f"https://virksomhet.brreg.no/nb/oppslag/enheter/{number}", u.get("navn"),
+                            street=", ".join(at.get("adresse") or []), city=at.get("poststed"), postcode=at.get("postnummer"),
+                            phone=u.get("mobil") or u.get("telefon"), email=u.get("epostadresse"), website=u.get("hjemmeside"), category=code))
+        if len(units) < 1000:
+            break
+    return out
+
+
+def _sources(country: str, region: Optional[str]) -> list:
+    if country == "NO":
+        return [_norway] if not region else []
+    if country != "US":
+        return []
+    by_state = {"WA": [_washington_contractors, _seattle], "PA": [_pennsylvania_childcare], "NY": [_new_york_childcare]}
+    return by_state.get(region.upper(), []) if region else [f for fs in by_state.values() for f in fs]
+
+
+async def register_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None, *, limit: int = MAX_ROWS) -> list[dict]:
+    """Rows from every register that covers the search. One that fails is logged and left out."""
+    sources = _sources(country, region)
+    if not sources:
+        return []
+    token = os.getenv("SOCRATA_APP_TOKEN", "").strip()
+    async with httpx.AsyncClient(timeout=60, headers={"X-App-Token": token} if token else {}) as client:
+        results = await asyncio.gather(*(f(client, industry, (city or "").strip(), limit) for f in sources), return_exceptions=True)
+    for f, got in zip(sources, results):
+        if isinstance(got, BaseException):
+            logger.warning("register %s failed: %s", f.__name__.lstrip("_"), type(got).__name__)
+    return [row for got in results if isinstance(got, list) for row in got if row["name"] and not re.match(r"^\W*$", row["name"])][:limit]

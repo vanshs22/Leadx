@@ -29,10 +29,17 @@ def business(n: int) -> dict:
 
 
 async def fake_source(vertical, country, region=None, city=None, contact="any", *, offset=0, limit=1000):
+    if region == "WA":  # no map data there, so the order comes from a register
+        return []
     return [business(n) for n in range(offset, min(offset + limit, SOURCE))]
 
 
-bo.country_places = fake_source
+async def fake_registers(vertical, country, region=None, city=None):
+    return [{"id": f"r{n}", "source": "wa_contractors", "source_url": "https://data.wa.gov/d/m8qx-ubtq", "name": f"Register Practice {n}",
+             "phone": f"+1509624{n:04d}", "owner_name": f"Alex Owner{n}", "region": "WA", "city": "Spokane"} for n in range(3)]
+
+
+bo.country_places, bo.register_places = fake_source, fake_registers
 
 if sys.argv[1:] == ["worker"]:
     SOURCE = int(os.environ["BULK_SOURCE"])
@@ -138,6 +145,13 @@ def main() -> None:
         r = bo.receipt(q)
         assert q["delivered"] == 2000 and r["adds_up"] and r["already_yours"] >= 50, r
         print("quota stop and resume: ok")
+
+        g = bo.create(tenant(10), key="register", created_by="test", vertical="dentist", country="US", region="WA", city=None, require_contact="phone", requested=3, fill_in=False)
+        assert wait(g, lambda r: r["status"] == "completed", 120)["delivered"] == 3
+        ids = [a["lead_id"] for a in sb.table("lead_assignments").select("lead_id").eq("tenant_id", g["tenant_id"]).execute().data]
+        owners = {e["owner_name"] for e in sb.table("enrichment").select("owner_name").in_("lead_id", ids).execute().data}
+        assert owners == {f"Alex Owner{n}" for n in range(3)}, owners
+        print("register top-up with owner names: ok")
     finally:
         w.kill()
     print("ALL PASSED")

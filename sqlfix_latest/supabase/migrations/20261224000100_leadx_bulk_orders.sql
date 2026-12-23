@@ -191,6 +191,11 @@ BEGIN
          website_domain = COALESCE(g.website_domain, p.domain), last_discovered_at = now()
     FROM _part p WHERE p.state IS NULL AND g.id = p.lead_id
      AND ((g.email IS NULL AND p.email IS NOT NULL) OR (g.website IS NULL AND p.lead->>'website' IS NOT NULL));
+  -- A register that names the owner. Website reading later keeps it unless the site names someone else.
+  INSERT INTO enrichment (lead_id, owner_name)
+  SELECT p.lead_id, p.lead->>'owner_name' FROM _part p
+   WHERE p.state IS NULL AND p.lead_id IS NOT NULL AND p.lead->>'owner_name' IS NOT NULL
+  ON CONFLICT (lead_id) DO NOTHING;
 
   UPDATE _part p SET state = 'rejected', reason = 'duplicate'
    WHERE p.state IS NULL AND EXISTS (SELECT 1 FROM _part q WHERE q.state IS NULL AND q.lead_id = p.lead_id AND q.seq < p.seq);

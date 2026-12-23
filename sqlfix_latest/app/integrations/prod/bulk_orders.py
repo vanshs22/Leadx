@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.integrations.prod.open_data import country_places
+from app.integrations.prod.public_registers import register_places
 from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
 from app.services.aio import to_async
 
@@ -85,10 +86,11 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
     lead = {
         "name": name, "phone_normalized": phone, "phone_e164": e164, "website": website, "website_domain": domain, "email": email,
         "address": ", ".join(x for x in (clean.get("street"), clean.get("city"), region, clean.get("postcode")) if x)[:500] or None,
-        "city": clean.get("city"), "state": region, "category": vertical, "source": "overture",
-        "source_url": f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}",
+        "city": clean.get("city"), "state": region, "category": vertical, "source": raw.get("source") or "overture",
+        "source_url": raw.get("source_url") or f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}",
+        "owner_name": raw.get("owner_name"),
         "fingerprint": fingerprint(name, e164, website),
-        "raw_data": {"overture_id": raw["id"], "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
+        "raw_data": {"source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
                      "social_links": {s["platform"]: s["url"] for s in map(classify_social, raw.get("socials") or []) if s}},
     }
     if not domain and not phone:
@@ -139,7 +141,7 @@ def _save_items(order: dict, raws: list[dict]) -> None:
     for n, raw in enumerate(raws):
         lead = to_lead(raw, order["vertical"], order["country"])
         reason = "no_usable_name" if lead is None else None if _has(lead, order["require_contact"]) else "contact_not_usable"
-        rows.append({"order_id": order_id, "source_id": f"overture:{raw['id']}", "seq": int(order["scanned"]) + n,
+        rows.append({"order_id": order_id, "source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "seq": int(order["scanned"]) + n,
                      "lead": lead or {"name": raw.get("name")}, "state": "rejected" if reason else "waiting", "reason": reason})
     for i in range(0, len(rows), 1000):
         _sb().table("bulk_order_items").upsert(rows[i:i + 1000], on_conflict="order_id,source_id", ignore_duplicates=True, returning="minimal").execute()
@@ -152,8 +154,11 @@ async def _find(order: dict) -> dict:
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
     raws = await country_places(order["vertical"], order["country"], order.get("region"), order.get("city"), order["require_contact"],
                                 offset=order["scanned"], limit=size)
+    done = len(raws) < size
+    if done:  # map data is used up, so top up from state and national registers
+        raws += await register_places(order["vertical"], order["country"], order.get("region"), order.get("city"))
     await asyncio.to_thread(_save_items, order, raws)
-    change = {"scanned": order["scanned"] + len(raws), "source_done": len(raws) < size, "status": "delivering", "updated_at": _now()}
+    change = {"scanned": order["scanned"] + len(raws), "source_done": done, "status": "delivering", "updated_at": _now()}
     # Only a still-running order moves on: the customer may have stopped it during the read.
     await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
     return {**order, **change}

@@ -42,3 +42,12 @@ def test_the_customer_only_pays_for_the_contact_they_asked_for():
 @pytest.mark.parametrize("value,safe", [("=HYPERLINK(1)", False), ("@cmd", False), ("-1+cmd", False), ("+15124739500", True), ("Oak Dental", True)])
 def test_export_cells_cannot_run_as_formulas(value, safe):
     assert (_cell(value) == value) is safe
+
+
+def test_a_register_row_keeps_its_source_and_owner():
+    from app.integrations.prod.public_registers import _row, _sources
+    row = _row("brreg", "927431416", "https://example.test/927431416", "A AFRIDI", phone="45632453", owner="Ada Afridi", city="OSLO")
+    lead = to_lead(row, "dentist", "NO")
+    assert (lead["source"], lead["owner_name"], lead["phone_e164"], lead["raw_data"]["source_id"]) == ("brreg", "Ada Afridi", "+4745632453", "brreg:927431416")
+    assert [f.__name__ for f in _sources("US", "PA")] == ["_pennsylvania_childcare"]
+    assert not _sources("US", "TX") and not _sources("GB", None)
