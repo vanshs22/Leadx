@@ -126,6 +126,20 @@ def _query(release: str, bbox: tuple[float, float, float, float], terms: list[st
     return [dict(zip(cols, r)) for r in rows]
 
 
+async def _query_all(release: str, bbox: tuple, terms: list[str], limit: int, min_conf: float, depth: int = 0) -> list[dict]:
+    """A dense city fills the row limit and the rest is silently lost: ask again per quarter (at most twice)."""
+    rows = await asyncio.to_thread(_query, release, bbox, terms, limit, min_conf)
+    if len(rows) < limit or depth >= 2:
+        return rows
+    south, west, north, east = bbox
+    lat, lon = (south + north) / 2, (west + east) / 2
+    quarters = ((south, west, lat, lon), (south, lon, lat, east), (lat, west, north, lon), (lat, lon, north, east))
+    found = {r["id"]: r for r in rows}
+    for part in quarters:  # one at a time: each query already runs 16 threads
+        found.update({r["id"]: r for r in await _query_all(release, part, terms, limit, min_conf, depth + 1)})
+    return list(found.values())
+
+
 async def overture_places(industry: str, location: str, *, bbox: Optional[tuple] = None) -> list[dict]:
     """Raw business dicts for _normalize(): name/phone/website/address/id plus email/socials/confidence."""
     terms = taxonomy_terms(industry)
@@ -143,7 +157,7 @@ async def overture_places(industry: str, location: str, *, bbox: Optional[tuple]
     if hit and time.time() - hit[0] < float(os.getenv("OVERTURE_CACHE_SECONDS", "3600")):
         return [dict(r) for r in hit[1]]
     min_conf = float(os.getenv("OVERTURE_MIN_CONFIDENCE", "0.5"))
-    rows = await asyncio.to_thread(_query, release, bbox, terms, limit, min_conf)
+    rows = await _query_all(release, bbox, terms, limit, min_conf)
     out: list[dict[str, Any]] = []
     for r in sorted(rows, key=lambda x: -(x.get("confidence") or 0)):
         if not r.get("name") or str(r.get("status") or "open").lower() in {"closed", "permanently_closed"}:
