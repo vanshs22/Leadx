@@ -307,6 +307,7 @@ _UP, _LOW = "A-ZÀ-ÖØ-ÞŁŚŻŽŠČ", "a-zß-öø-ÿāăąćčďđēęěğī�
 _NAME_WORD = rf"(?:Mc|Mac|De|Di|O['’]|D['’])?[{_UP}][{_LOW}]+(?:[-'’][{_UP}][{_LOW}]+)?"
 _NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD}){{0,2}}(?![\w'’])"
 _NOT_NAME = {
+    "with", "university", "school", "chiropractic", "award-winning",
     "pay", "online", "national", "reputation", "individual",
     "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
     "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",

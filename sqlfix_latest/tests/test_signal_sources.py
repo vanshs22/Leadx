@@ -74,3 +74,10 @@ def test_no_owner_is_guessed_from_a_long_list_of_doctors():
     assert _pick_owner(chain, "Dentalworks") is None
     assert _pick_owner(chain[:2], "Dentalworks") == "Hung Luong"
     assert _pick_owner(chain + [{"name": "Sam Glick", "title": "Owner"}], "Dentalworks") == "Sam Glick"
+
+
+@pytest.mark.parametrize("name", ["Vilija Hudson With", "Washburn University School", "Forefront Chiropractic", "Adam Award-Winning"])
+def test_page_words_are_not_a_persons_name(name):
+    from app.integrations.prod.field_extract import extract_all
+    html = f"<h4>{name}</h4><p>Founder</p>"
+    assert name not in [p["name"] for p in extract_all(html, "https://acmelaw.com")["people"]]
