@@ -66,3 +66,11 @@ def test_slogans_glued_titles_and_department_heads_are_not_owners(html):
     from app.integrations.prod.field_extract import extract_all
     owner = _pick_owner(extract_all(html, "https://acmelaw.com")["people"], "Acme Law")
     assert owner is None or owner == "Joseph Cordell"
+
+
+def test_no_owner_is_guessed_from_a_long_list_of_doctors():
+    from app.integrations.prod.enricher import _pick_owner
+    chain = [{"name": n, "title": "General Dentist"} for n in ("Hung Luong", "Juan Cabrera", "Amy Park")]
+    assert _pick_owner(chain, "Dentalworks") is None
+    assert _pick_owner(chain[:2], "Dentalworks") == "Hung Luong"
+    assert _pick_owner(chain + [{"name": "Sam Glick", "title": "Owner"}], "Dentalworks") == "Sam Glick"

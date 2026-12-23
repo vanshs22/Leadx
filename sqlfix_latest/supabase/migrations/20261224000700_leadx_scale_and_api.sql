@@ -221,8 +221,12 @@ BEGIN
   -- A branch without its own company row joins the company that has the same website.
   UPDATE lead_assignments a SET crm_company_id = c.id
     FROM _part p JOIN LATERAL (
-      SELECT x.id FROM companies x WHERE x.tenant_id = o.tenant_id AND (x.source_lead_id = p.lead_id OR lower(x.domain) = p.domain)
-       ORDER BY (x.source_lead_id = p.lead_id) DESC NULLS LAST LIMIT 1) c ON true
+      -- Two lookups, each with its own index: one OR query read every company of a large customer for every lead.
+      SELECT u.id FROM (
+        (SELECT x.id, 1 AS r FROM companies x WHERE x.source_lead_id = p.lead_id AND x.tenant_id = o.tenant_id LIMIT 1)
+        UNION ALL
+        (SELECT x.id, 2 AS r FROM companies x WHERE x.tenant_id = o.tenant_id AND lower(x.domain) = p.domain AND x.domain IS NOT NULL LIMIT 1)
+      ) u ORDER BY u.r LIMIT 1) c ON true
    WHERE p.state = 'delivered' AND a.id = p.assignment_id;
   WITH con AS (
     INSERT INTO contacts (tenant_id, company_id, email, phone, is_primary, status, source, source_lead_id, custom_fields)
@@ -265,6 +269,9 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.leadx_bulk_deliver(uuid, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.leadx_bulk_deliver(uuid, integer) TO service_role;
+
+-- Lets the duplicate check inside a large order look a website up instead of reading every delivered row.
+CREATE INDEX IF NOT EXISTS idx_bulk_items_delivered_domain ON public.bulk_order_items (order_id, (lead->>'website_domain')) WHERE state = 'delivered';
 
 -- One row per customer for the admin health screen: what they got this week and what went wrong.
 CREATE OR REPLACE FUNCTION public.leadx_customer_health(p_limit integer DEFAULT 500)

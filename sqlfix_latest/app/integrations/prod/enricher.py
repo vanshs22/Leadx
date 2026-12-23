@@ -450,6 +450,9 @@ def _pick_owner(people: list[dict], company: str = "") -> Optional[str]:
     ranked = sorted((p for p in people if p.get("name") and rank(p) < 9), key=rank)
     if not ranked:
         return None
+    # A page listing three or more doctors or partners and no owner is a chain or a large practice: picking one would be a guess.
+    if rank(ranked[0]) == 2 and len({str(p["name"]).split()[-1].lower() for p in ranked}) >= 3:
+        return None
     best = ranked[0]["name"]
     # "Barr McAuley" and "Sarah Barr McAuley" are one person: keep the full name
     return max((str(p["name"]) for p in people if str(p.get("name") or "").endswith(" " + best)), key=len, default=best)
