@@ -50,6 +50,10 @@ SIGNAL_CATALOG: dict[str, dict[str, Any]] = {
                       "text": "Entering peak season for {vertical} in {month}"},
     "permit_or_expansion": {"w": 0.80, "half_life": 60, "angle": "expansion_marketing",
                             "text": "Permit/expansion filing ({days}d ago) — growing the business"},
+    "tools_in_use": {"w": 0.25, "half_life": 180, "angle": "integration",
+                     "text": "Website uses {tools}"},
+    "news_mention": {"w": 0.45, "half_life": 30, "angle": "timely_opener",
+                     "text": "In the news ({days}d ago): {title}"},
     "tech_change": {"w": 0.50, "half_life": 45, "angle": "integration",
                     "text": "Recently changed booking/CRM tooling"},
 }

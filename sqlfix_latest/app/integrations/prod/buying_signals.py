@@ -30,6 +30,19 @@ _BOARD_API = {"greenhouse": "https://boards-api.greenhouse.io/v1/boards/{}/jobs"
 _RDAP = {"com": "https://rdap.verisign.com/com/v1/domain/", "net": "https://rdap.verisign.com/net/v1/domain/", "org": "https://rdap.publicinterestregistry.org/rdap/domain/"}
 _LD = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", re.I | re.S)
 _cache: dict[str, tuple[float, Any]] = {}
+# what a company's own pages load -> the tool's name
+_TOOLS = {"Calendly": r"calendly\.com", "Acuity": r"acuityscheduling\.com", "Zocdoc": r"zocdoc\.com", "Mindbody": r"mindbodyonline\.com",
+          "Vagaro": r"vagaro\.com", "Booksy": r"booksy\.com", "OpenTable": r"opentable\.com", "Toast": r"toasttab\.com",
+          "Square": r"squareup\.com|squarecdn\.com", "Shopify": r"cdn\.shopify\.com", "WooCommerce": r"woocommerce", "WordPress": r"wp-content/",
+          "Wix": r"wixstatic\.com", "Squarespace": r"squarespace\.com", "HubSpot": r"js\.hs-scripts\.com|hsforms\.net",
+          "Intercom": r"widget\.intercom\.io", "Drift": r"js\.driftt\.com", "Google Ads tag": r"gtag/js\?id=AW-|googleadservices\.com",
+          "Meta Pixel": r"connect\.facebook\.net/[^\"']+/fbevents\.js", "Stripe": r"js\.stripe\.com"}
+# city -> (permit list host, dataset, date column)
+_PERMITS = {"chicago": ("data.cityofchicago.org", "ydr8-5enu", "issue_date"), "san francisco": ("data.sf.gov", "i98e-djp9", "issued_date")}
+_STREET = re.compile(r"^\s*(\d+)\s+(?:[NSEW]\.?\s+)?([A-Za-z0-9']{2,})")
+_NEWS_GAP = 5.0  # GDELT asks for one request per 5 seconds
+_news_last = 0.0
+_news_lock = asyncio.Lock()
 
 
 def hiring_from_html(html: str) -> dict:
@@ -54,7 +67,11 @@ def hiring_from_html(html: str) -> dict:
             walk(json.loads(block))
         except ValueError:
             continue
-    return {k: v for k, v in (("boards", boards), ("postings", postings[:50])) if v}
+    tools = [name for name, pattern in _TOOLS.items() if re.search(pattern, html or "", re.I)]
+    found = {k: v for k, v in (("boards", boards), ("postings", postings[:50]), ("tools", tools)) if v}
+    if tools:
+        found["seen_at"] = datetime.now(timezone.utc).isoformat()
+    return found
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> Any:
@@ -122,6 +139,39 @@ def hiring_observations(postings: list[dict]) -> list[Observation]:
     return list(out.values())
 
 
+async def _permit(client: httpx.AsyncClient, address: str, city: str) -> Optional[Observation]:
+    """A building permit issued at the business's street address in the last 180 days."""
+    source, street = _PERMITS.get(city.strip().lower()), _STREET.match(address or "")
+    if not source or not street:
+        return None
+    host, dataset, column = source
+    number, name = street.group(1), street.group(2).upper().replace("'", "''")
+    since = (datetime.now(timezone.utc) - timedelta(days=NEW_DAYS)).strftime("%Y-%m-%d")
+    url = str(httpx.URL(f"https://{host}/resource/{dataset}.json", params={
+        "$where": f"street_number='{number}' and upper(street_name) like '{name}%' and {column}>'{since}'", "$order": f"{column} DESC", "$limit": "1"}))
+    rows = _cached(url)[1] if _cached(url) else _remember(url, await _fetch(client, url) or [])
+    return Observation("permit_or_expansion", rows[0].get(column), "city_permit_record", url, 0.6) if rows else None
+
+
+async def _news(client: httpx.AsyncClient, name: str, city: str) -> Optional[Observation]:
+    """A recent headline that carries the business's whole name. One-word names match too many other things."""
+    global _news_last
+    name = " ".join(name.split())
+    if len(name.split()) < 2 or not city:
+        return None
+    async with _news_lock:
+        await asyncio.sleep(max(0.0, _news_last + _NEWS_GAP - time.monotonic()))
+        _news_last = time.monotonic()
+        data = await _fetch(client, str(httpx.URL("https://api.gdeltproject.org/api/v2/doc/doc", params={
+            "query": f'"{name}" "{city}"', "mode": "artlist", "format": "json", "maxrecords": "10", "timespan": "3months", "sort": "datedesc"})))
+    for article in (data or {}).get("articles") or []:
+        if name.lower() in str(article.get("title") or "").lower():
+            seen = str(article.get("seendate") or "")
+            when = f"{seen[:4]}-{seen[4:6]}-{seen[6:8]}" if len(seen) >= 8 else None
+            return Observation("news_mention", when, "gdelt_news", article.get("url"), 0.6, {"title": str(article["title"])[:120]})
+    return None
+
+
 async def collect(lead: dict) -> list[dict]:
     """Signals for one lead. Never raises: a source that fails only means one reason fewer."""
     raw = lead.get("raw_extraction") if isinstance(lead.get("raw_extraction"), dict) else {}
@@ -130,6 +180,10 @@ async def collect(lead: dict) -> list[dict]:
     opened = lead.get("opened_at")
     if opened and (_age_days(opened) or 0) <= NEW_DAYS:
         observations.append(Observation("new_business", opened, "public_licence_record", None, 0.85))
+    new_business = bool(observations)
+    if hiring.get("tools"):
+        observations.append(Observation("tools_in_use", hiring.get("seen_at"), "company_website", lead.get("website"), 0.8,
+                                        {"tools": ", ".join(hiring["tools"][:4])}))
     if os.getenv("LEADX_BUYING_SIGNALS", "1") != "0":
         async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
             tasks = [_jobs(client, k, t) for k, t in hiring.get("boards") or [] if k in _BOARD_API]
@@ -137,8 +191,16 @@ async def collect(lead: dict) -> list[dict]:
         for r in results:
             if isinstance(r, Exception):
                 logger.debug("signal source failed: %s", type(r).__name__)
+            extra = [_permit(client, str(lead.get("address") or ""), str(lead.get("city") or ""))]
+            if os.getenv("LEADX_NEWS_SIGNALS", "0") == "1":  # slow (one business per 5 seconds), so off unless asked for
+                extra.append(_news(client, str(lead.get("name") or ""), str(lead.get("city") or "")))
+            for r in await asyncio.gather(*extra, return_exceptions=True):
+                if isinstance(r, Observation):
+                    observations.append(r)
+                elif isinstance(r, Exception):
+                    logger.debug("signal source failed: %s", type(r).__name__)
         created = results[0] if isinstance(results[0], str) else None
-        if created and (_age_days(created) or 9999) <= NEW_DAYS and not observations:
+        if created and (_age_days(created) or 9999) <= NEW_DAYS and not new_business:
             observations.append(Observation("new_website", created, "domain_registry", None, 0.7))
         postings = [p for r in results[1:] if isinstance(r, list) for p in r] + list(hiring.get("postings") or [])
         observations += hiring_observations(postings)
