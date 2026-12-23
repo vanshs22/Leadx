@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 3 * * 1'
+defaults:
+  run:
+    working-directory: sqlfix_latest
 jobs:
   gates:
     runs-on: ubuntu-latest
@@ -34,8 +37,8 @@ jobs:
           LEADX_TENANT_B_ID: ${{ secrets.LEADX_TENANT_B_ID }}
         run: python scripts/cross_tenant_smoke.py
       - name: Playwright
-        working-directory: lead-crm-portal
-        env: {LEADX_E2E_URL: ${{ secrets.LEADX_STAGING_URL }}}
+        working-directory: sqlfix_latest/lead-crm-portal
+        env: {LEADX_E2E_URL: "${{ secrets.LEADX_STAGING_URL }}"}
         run: python ../scripts/ci_collection.py --runner playwright --path ../e2e && npx playwright@1.55.0 install --with-deps chromium && npx playwright@1.55.0 test ../e2e
       - name: Stripe test clock
         env:

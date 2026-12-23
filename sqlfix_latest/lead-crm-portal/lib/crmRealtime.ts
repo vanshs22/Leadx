@@ -3,7 +3,7 @@
 /** LeadX 8.0: one private Broadcast channel per tenant/browser. */
 import { useEffect, useRef, useState } from "react";
 import { getSupabase } from "./supabaseClient";
-import { isLocalAuthProfile } from "./config";
+import { getPortalPollingDeadlineMs, isLocalAuthProfile } from "./config";
 import { getTenantId } from "./tenant";
 import { invalidateApiCache } from "./api";
 
@@ -37,6 +37,7 @@ type Manager = {
   state: CrmRealtimeState;
   retry: number;
   reconnectTimer?: number;
+  recoveryDeadline?: number;
   refreshTimer?: number;
   disposed: boolean;
   listeners: Set<() => void>;
@@ -115,6 +116,7 @@ async function connect(manager: Manager) {
   if (manager.disposed) { manager.connecting = false; return; }
 
   const sb = getSupabase();
+  // No argument: the client's accessToken callback (supabaseClient.ts) supplies and renews the token.
   try { await sb.realtime.setAuth(); } catch {}
   const channel = sb.channel(`crm:${manager.tenantId}`, {
     // Private Broadcast is authorized by the browser Supabase session. The API
@@ -139,6 +141,7 @@ async function connect(manager: Manager) {
       const recovered = manager.retry > 0 || manager.state === "reconnecting";
       manager.connecting = false;
       manager.retry = 0;
+      manager.recoveryDeadline = undefined;
       publishState(manager, "connected");
       // Broadcast is an invalidation signal. A reconnect may have missed any
       // number of changes, so force one authoritative reconciliation after
@@ -148,10 +151,16 @@ async function connect(manager: Manager) {
     }
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
       manager.connecting = false;
+      if (manager.reconnectTimer) window.clearTimeout(manager.reconnectTimer);
+      manager.recoveryDeadline ??= Date.now() + getPortalPollingDeadlineMs();
+      if (Date.now() >= manager.recoveryDeadline) { // stop hammering a dead server; resume() starts a new window
+        manager.recoveryDeadline = undefined;
+        publishState(manager, "offline");
+        return;
+      }
       publishState(manager, "reconnecting");
       const delay = Math.min(30000, 1000 * 2 ** Math.min(manager.retry, 5));
       manager.retry += 1;
-      if (manager.reconnectTimer) window.clearTimeout(manager.reconnectTimer);
       manager.reconnectTimer = window.setTimeout(() => {
         manager.reconnectTimer = undefined;
         void connect(manager);
@@ -218,9 +227,17 @@ export function useCrmRealtime(onChange?: (() => void), tenantIdOverride?: strin
       scheduleRefresh(manager, { event: "reconcile" });
       if (manager.state !== "connected" && !manager.connecting) void connect(manager);
     };
+    const resume = () => {
+      const manager = managers.get(tenantId);
+      if (manager?.state === "offline" && !manager.connecting) void connect(manager);
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", resume);
+    window.addEventListener("pointerdown", resume, { passive: true });
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("pointerdown", resume);
       releaseManager(tenantId, handleChange, handleState);
     };
   }, [tenantId]);

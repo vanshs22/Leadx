@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerApiUpstream, isLocalAuthProfile } from "@/lib/config";
 
 // Pages a signed-out visitor must be able to open: marketing, sign-in/up, every legal document, contact, SEO files.
-const PUBLIC = new Set(["/", "/login", "/signup", "/accept-invite", "/verify-email", "/pricing", "/audit", "/sample", "/privacy", "/terms", "/dpa", "/security", "/cookies", "/acceptable-use", "/subprocessors", "/contact", "/robots.txt", "/sitemap.xml"]);
+const PUBLIC = new Set(["/", "/login", "/signup", "/accept-invite", "/verify-email", "/forgot-password", "/reset-password", "/compare", "/pricing", "/audit", "/sample", "/privacy", "/terms", "/dpa", "/security", "/cookies", "/acceptable-use", "/subprocessors", "/contact", "/robots.txt", "/sitemap.xml"]);
 const PORTAL_PREFIXES = ["/client", "/portal"];
 const PORTAL_ROUTES = new Set(["dashboard","growth","today","search","leads","companies","contacts","deals","sequences","automations","agents","compose","replies","notifications","pipeline","activities","reports","revenue","import","team","docs","settings","login","accept-invite"]);
 

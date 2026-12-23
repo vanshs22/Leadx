@@ -83,8 +83,8 @@ async def _llm_polish(draft: str, lead: dict[str, Any]) -> Optional[str]:
                         "content-type": "application/json",
                     },
                     json={
-                        "model": os.getenv("TALKING_POINTS_MODEL", "claude-3-5-haiku-latest"),
-                        "max_tokens": 120,
+                        "model": os.getenv("TALKING_POINTS_MODEL", "claude-haiku-5-5"),
+                        "max_tokens": 2048,  # current models think first, and thinking counts towards this limit
                         "messages": [{"role": "user", "content": prompt}],
                     },
                 )

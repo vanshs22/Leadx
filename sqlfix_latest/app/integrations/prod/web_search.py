@@ -130,4 +130,4 @@ async def web_search(query: str, max_pages: Optional[int] = None) -> list[dict]:
     rows = await searxng_search(query, max_pages)
     if rows or os.getenv("LEADX_SEARCH_PAID_FALLBACK", "1") == "0":
         return rows
-    return await serper_search(query, int(os.getenv("LEADX_SEARCH_PAID_MAX_PAGES", "1")))
+    return await serper_search(query, max_pages or int(os.getenv("LEADX_SEARCH_PAID_MAX_PAGES", "1")))

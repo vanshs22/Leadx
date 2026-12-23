@@ -7,9 +7,15 @@ import { ThemeProvider } from "@/components/theme/ThemeProvider";
 
 export const dynamic = "force-dynamic";
 
+const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const description = "High-signal lead intelligence and revenue workspace";
+
 export const metadata: Metadata = {
-  title: "LeadX — Revenue Intelligence",
-  description: "High-signal lead intelligence and revenue workspace",
+  metadataBase: new URL(siteUrl),
+  title: { default: "LeadX — Revenue Intelligence", template: "%s | LeadX" },
+  description,
+  openGraph: { type: "website", siteName: "LeadX", title: "LeadX — Revenue Intelligence", description },
+  twitter: { card: "summary_large_image", title: "LeadX — Revenue Intelligence", description },
 };
 
 export const viewport: Viewport = {

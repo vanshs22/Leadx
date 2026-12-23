@@ -244,7 +244,7 @@ def test_realtime_remains_metadata_only_and_tenant_scoped():
     realtime = (ROOT / "lead-crm-portal/lib/crmRealtime.ts").read_text(encoding="utf-8")
     fingerprint = hashlib.sha256(realtime.encode("utf-8")).hexdigest()[:16]
 
-    assert "export type CrmChangeDetail = { table?: string; event?: string; tenantId?: string; revision?: number }" in realtime
+    assert "export type CrmChangeDetail = { table?: string; tables?: string[]; event?: string; tenantId?: string; revision?: number }" in realtime
     assert 'config: { private: true, broadcast: { self: false, ack: false } }' in realtime
     assert "invalidateApiCache(`/crm/${encodeURIComponent(manager.tenantId)}/`, manager.tenantId)" in realtime
     assert "if (detail?.tenantId && currentTenant && detail.tenantId !== currentTenant) return;" in realtime

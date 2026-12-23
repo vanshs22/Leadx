@@ -416,3 +416,19 @@ async def test_mocked_valid_stripe_checkout_and_webhook_paths_remain_reachable(
     webhook = await billing_api.stripe_webhook(webhook_request)
     assert webhook == {"received": True, "type": "synthetic.valid.event"}
     assert "synthetic-webhook-config" not in str(webhook)
+
+
+@pytest.mark.parametrize("customer,days,expected", [(None, "7", 7), ("cus_1", "7", None), (None, "0", None), (None, "90", 30)])
+def test_trial_only_on_first_checkout_and_capped(monkeypatch: pytest.MonkeyPatch, customer, days, expected):
+    from types import SimpleNamespace
+    sent: dict = {}
+    fake_stripe = SimpleNamespace(checkout=SimpleNamespace(Session=SimpleNamespace(
+        create=lambda **p: sent.update(p) or SimpleNamespace(url="https://checkout.stripe.com/x", id="cs_1"))))
+    monkeypatch.setattr(billing_api, "_stripe", lambda: fake_stripe)
+    monkeypatch.setattr(billing_api, "_price_id", lambda plan, interval: "price_1")
+    rows = [{"id": "synthetic-tenant", "name": "T", "stripe_customer_id": customer}]
+    q = SimpleNamespace(select=lambda *a: q, eq=lambda *a: q, limit=lambda *a: q, execute=lambda: SimpleNamespace(data=rows))
+    monkeypatch.setattr(billing_api, "_sb", lambda: SimpleNamespace(table=lambda name: q))
+    monkeypatch.setenv("STRIPE_TRIAL_DAYS", days)
+    billing_api.create_checkout_session(CheckoutRequest(plan="growth", interval="monthly"), _FakeRequest(), _FakeTenantContext())
+    assert sent["subscription_data"].get("trial_period_days") == expected

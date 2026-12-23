@@ -206,6 +206,7 @@ def _metadata_findings(path: Path, canonical: list[str], risky: set[str], report
         if not isinstance(entry, Mapping):
             report.add("migration_recovery_metadata_gap", f"No recovery metadata exists for risky migration {name}", name)
             continue
+        gaps_before = len(report.findings)
         for field_name in ("existing_data", "validation", "recovery", "rollback"):
             if not str(entry.get(field_name, "")).strip() or str(entry.get(field_name)).lower() in {"review_required", "tbd", "unknown"}:
                 report.add(
@@ -213,6 +214,12 @@ def _metadata_findings(path: Path, canonical: list[str], risky: set[str], report
                     f"{name} has incomplete {field_name} metadata",
                     f"{name}.{field_name}",
                 )
+        if len(report.findings) == gaps_before:
+            # Documented existing-data validation, recovery and rollback satisfy the per-migration gate.
+            report.findings[:] = [
+                Finding(f.code, "info", f.message, f.evidence) if (f.code == "existing_data_review_required" and f.message.startswith(name)) else f
+                for f in report.findings
+            ]
     unknown = sorted(set(entries) - set(canonical))
     if unknown:
         report.add("recovery_metadata_unknown_migration", "Recovery metadata names migrations outside the canonical chain", *unknown)

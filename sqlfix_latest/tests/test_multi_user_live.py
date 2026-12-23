@@ -110,7 +110,7 @@ async def test_live_token_needs_a_valid_session_and_is_never_cached(monkeypatch)
     monkeypatch.setattr(session_api, "_verify_supabase_jwt", verify)
     monkeypatch.setattr(session_api, "local_validation_mode", lambda: False)
     response = Response()
-    out = await session_api.live_token(SimpleNamespace(cookies={session_api.ACCESS_COOKIE: "good"}), response)
+    out = await session_api.live_token(SimpleNamespace(cookies={session_api.ACCESS_COOKIE: "good"}, headers={}, client=None), response)
     assert out == {"token": "good", "expires_at": 123} and response.headers["cache-control"] == "no-store"
     for cookies in ({}, {session_api.ACCESS_COOKIE: "bad"}):
         with pytest.raises(HTTPException) as err:

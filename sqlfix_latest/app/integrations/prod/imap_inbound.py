@@ -154,6 +154,9 @@ async def poll(limit: int = 50, client=None) -> dict:
                         stats["unmatched"] += 1
             elif _is_auto(msg):
                 stats["ignored"] += 1
+                tenants = await _tenants_for(msg, from_email)
+                if len(tenants) == 1:  # kept on record, and an out-of-office date holds the next follow-up
+                    ok = bool((await handle_reply(raw.decode("utf-8", "replace"), tenant_id=tenants[0])).get("ok"))
             else:
                 tenants = await _tenants_for(msg, from_email)
                 if not tenants:

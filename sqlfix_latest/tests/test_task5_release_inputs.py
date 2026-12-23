@@ -31,7 +31,7 @@ def test_production_topology_rejects_internal_public_port(tmp_path: Path):
 def test_release_input_report_exposes_existing_reproducibility_blockers_without_dotenv():
     report = inspect_release_inputs(ROOT)
 
-    assert "requirements.lock:package_hashes_missing" in report["blockers"]
+    assert "requirements.lock:package_hashes_missing" not in report["blockers"]  # the committed lock is hash-pinned
     assert any(item.startswith("scraper_requirements_unpinned:") for item in report["blockers"])
     assert all(".env" not in reference for reference in report["inputs"])
     assert set(report["build_context_sha256"]) == {"api", "portal"}

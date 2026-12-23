@@ -19,12 +19,19 @@ CRM_PROVIDERS = ("salesforce", "hubspot", "pipedrive", "close", "gohighlevel")
 DEFAULT_TIMEOUT_SECONDS = 15.0
 MAX_ERROR_DETAIL = 300
 
+_SECRET_NAME = r"[\w.-]*(?:api[_-]?key|access[_-]?key|secret|passw(?:or)?d|token|credential)[\w.-]*"
 _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s,;]+"),
     re.compile(r"(?i)(bearer\s+)[^\s,;]+"),
-    re.compile(r"(?i)(api[_-]?key|access[_-]?token|client[_-]?secret|password|secret)(\s*[=:]\s*)[^\s,;&]+"),
-    re.compile(r'''(?i)(["']?(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret)["']?\s*:\s*["']?)[^\s,"'}]+'''),
+    re.compile(rf"(?i)({_SECRET_NAME})(\s*[=:]\s*)[^\s,;&]+"),
+    re.compile(rf"""(?i)(["']{_SECRET_NAME}["']\s*:\s*["']?)[^\s,"'}}]+"""),
     re.compile(r"(?i)([?&](?:api_token|api_key|access_token|token|key)=)[^&\s]+"),
+    # Bare provider credentials that carry no key name: Stripe, AWS, GitHub, Slack, JWT.
+    re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"),
 )
 
 
@@ -77,13 +84,19 @@ class DeliveryResult:
         }
 
 
+def redact_secrets(value: Any) -> str:
+    """Mask credentials in free text; keeps the rest of the text intact (no truncation)."""
+    text = str(value).replace("\x00", " ")
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(lambda match: "".join(g for g in match.groups() if g) + "[REDACTED]", text)
+    return text
+
+
 def redact_error(value: Any, limit: int = MAX_ERROR_DETAIL) -> str | None:
     """Return bounded provider detail without credentials or full response bodies."""
     if value is None:
         return None
-    text = str(value).replace("\x00", " ")
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub(lambda match: f"{match.group(1)}[REDACTED]", text)
+    text = redact_secrets(value)
     text = re.sub(r"(?i)(https?://[^\s]+)", lambda m: m.group(1).split("?", 1)[0], text)
     text = " ".join(text.split())
     return text[:limit] or None

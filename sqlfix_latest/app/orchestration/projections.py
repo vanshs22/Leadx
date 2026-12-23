@@ -86,7 +86,10 @@ def _redact(value: Any) -> Any:
         }
     if isinstance(value, (list, tuple, set)):
         return [_redact(child) for child in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str):
+        from app.integrations.prod.crm_delivery import redact_secrets  # lazy: avoids an import cycle
+        return redact_secrets(value)
+    if isinstance(value, (int, float, bool)) or value is None:
         return value
     return str(value)
 

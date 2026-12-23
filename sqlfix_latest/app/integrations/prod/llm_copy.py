@@ -33,7 +33,7 @@ def _models() -> dict[str, str]:
         "openrouter": os.getenv("OPENROUTER_MODEL") or "openai/gpt-4o-mini",
         "openai": os.getenv("OPENAI_MODEL") or "gpt-4o-mini",
         "groq": os.getenv("GROQ_MODEL") or "llama-3.1-8b-instant",
-        "anthropic": os.getenv("ANTHROPIC_MODEL") or "claude-3-5-haiku-latest",
+        "anthropic": os.getenv("ANTHROPIC_MODEL") or "claude-haiku-5-5",
     }
 
 
@@ -69,7 +69,7 @@ async def _anthropic(key: str, model: str, user: str) -> str:
             },
             json={
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": 4096,  # current models think first, and thinking counts towards this limit
                 "system": SYSTEM,
                 "messages": [{"role": "user", "content": user}],
             },

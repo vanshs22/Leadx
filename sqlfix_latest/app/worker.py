@@ -395,6 +395,8 @@ async def _housekeeping() -> None:
                 from app.integrations.prod import agent_missions
                 await agent_missions.reap_stale_tasks()
                 await agent_missions.enqueue_recovery_ticks()
+                from app.integrations.prod import sequences
+                await sequences.reap_stuck_sending()
             except jobs.QueueDependencyError as exc:
                 emit_telemetry(
                     logger, logging.ERROR, "queue.reap_dependency_failed",

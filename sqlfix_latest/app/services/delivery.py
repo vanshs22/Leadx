@@ -24,10 +24,10 @@ _DELIVERY_BATCH_REPLAYS: dict[tuple, dict] = {}
 _MAX_DELIVERY_BATCH_REPLAYS = 1024
 
 
-def _delivery_store_identity() -> int | None:
-    """Separate replay keys for independent test stores and worker clients."""
+def _delivery_store_identity() -> object | None:
+    """Separate replay keys per store. The object itself, not its id(): a freed id is reused and replayed another batch's result."""
     try:
-        return id(get_supabase())
+        return get_supabase()
     except Exception:
         # A patched status boundary can be the only available authoritative
         # store in offline tests; its returned count is still the source value.
@@ -39,7 +39,7 @@ def _delivery_batch_key(
 ) -> tuple:
     return (
         _delivery_store_identity(),
-        id(mark_delivery_status),
+        mark_delivery_status,
         str(tenant_id or ""),
         channel,
         tuple(assignment_ids),

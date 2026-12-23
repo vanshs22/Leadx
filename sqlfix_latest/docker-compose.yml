@@ -1,23 +1,37 @@
 # Managed Lead Service — operator runs engine; clients use CRM portal
-# Usage:
-#   cp .env.example .env   # fill keys
-#   docker compose up -d api worker portal
-#   # optional LinkedIn sidecar when you have a li_at cookie:
-#   docker compose up -d linkedin-scraper
+#
+# ONE COMMAND (builds, sets up, starts everything, prints a public link and demo logins):
+#   SUPABASE_URL=... SUPABASE_ANON_KEY=... SUPABASE_SERVICE_ROLE_KEY=... SERPER_API_KEY=... docker compose up --build
+# The same four lines may instead live in a file named .env next to this one. Internal secrets are generated on first start.
+# Set LEADX_TUNNEL=0 to skip the public link, LEADX_SEED_DEMO=0 to skip the demo logins.
+# Optional LinkedIn sidecar when you have a li_at cookie:  docker compose --profile linkedin up -d linkedin-scraper
+
+# One Python image for api, worker, setup, seed and banner. Only `api` builds it; the others reuse the tag, so it is compiled once.
+x-leadx-image: &leadx-image
+  image: leadx-app:local
+  pull_policy: never
 
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
+    image: leadx-app:local
+    # Generated secrets (written by `setup`) are exported before the server starts.
+    command: ["sh", "-c", "set -a; . /var/lib/leadx/secrets.env; set +a; exec uvicorn app.app_service:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-1} --timeout-keep-alive 15"]
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       # Deployment-specific values belong in .env; never force development
       # auth bypass or a local scraper URL from the compose file.
-      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - ENVIRONMENT=development
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-${SUPABASE_SERVICE_KEY:-}}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
       - LEAD_ENGINE_DEV_AUTH_BYPASS=${LEAD_ENGINE_DEV_AUTH_BYPASS:-0}
       - LINKEDIN_SCRAPER_URL=${LINKEDIN_SCRAPER_URL:-http://linkedin-scraper:8001}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
@@ -57,17 +71,23 @@ services:
       retries: 3
       start_period: 20s
     depends_on:
+      setup:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *leadx-image
+    command: ["sh", "-c", "set -a; . /var/lib/leadx/secrets.env; set +a; exec python -m app.worker"]
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
-      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - ENVIRONMENT=development
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-${SUPABASE_SERVICE_KEY:-}}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
       - LEADX_REQUIRE_EMAIL_VERIFICATION=${LEADX_REQUIRE_EMAIL_VERIFICATION:-false}
       - LOCAL_VALIDATION_MODE=${LOCAL_VALIDATION_MODE:-0}
       - LOCAL_AUTHENTICATION_FLAG=${LOCAL_AUTHENTICATION_FLAG:-0}
@@ -99,6 +119,8 @@ services:
       retries: 5
       start_period: 30s
     depends_on:
+      setup:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -108,11 +130,11 @@ services:
       dockerfile: Dockerfile
       args:
         API_UPSTREAM: http://api:8000
-        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
-        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-${SUPABASE_URL:-}}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-${SUPABASE_ANON_KEY:-}}
         NEXT_PUBLIC_LEADX_LOCAL_AUTH: ${NEXT_PUBLIC_LEADX_LOCAL_AUTH:-0}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       # The service DNS name is required: loopback would resolve inside the
       # portal container and cannot reach the API container.
@@ -120,8 +142,8 @@ services:
       LEADX_PORTAL_PROFILE: container
       NODE_ENV: production
       PORT: "3000"
-      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-${SUPABASE_URL:-}}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-${SUPABASE_ANON_KEY:-}}
       NEXT_PUBLIC_LEADX_LOCAL_AUTH: ${NEXT_PUBLIC_LEADX_LOCAL_AUTH:-0}
     init: true
     stop_grace_period: 20s
@@ -141,7 +163,7 @@ services:
     build:
       context: ./services/linkedin-scraper
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     environment:
       - CHROME_BIN=/usr/bin/chromium
       - CHROMEDRIVER_PATH=/usr/bin/chromedriver
@@ -152,11 +174,71 @@ services:
     memswap_limit: 2048m
     shm_size: 64mb
 
+  # --- one-command startup helpers -------------------------------------------------------------------------------
+  # Preflight: checks credentials and schema, generates the internal secrets once. Stops the stack with a clear message if something is wrong.
+  setup:
+    <<: *leadx-image
+    command: ["python", "scripts/leadx_setup.py"]
+    healthcheck:
+      disable: true
+    environment:
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-${SUPABASE_SERVICE_KEY:-}}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+    volumes:
+      - leadx-local-durable-data:/var/lib/leadx
+    restart: "no"
+
+  # Creates a demo admin + client login through the API once it is healthy (skip with LEADX_SEED_DEMO=0).
+  seed:
+    <<: *leadx-image
+    command: ["python", "scripts/leadx_seed.py"]
+    healthcheck:
+      disable: true
+    environment:
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY:-${SUPABASE_SERVICE_KEY:-}}
+      - SERPER_API_KEY=${SERPER_API_KEY:-}
+      - LEADX_API_URL=http://api:8000
+      - LEADX_SEED_DEMO=${LEADX_SEED_DEMO:-1}
+    volumes:
+      - leadx-local-durable-data:/var/lib/leadx
+    restart: "no"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Free public HTTPS link (Cloudflare quick tunnel, no account).
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "--url", "http://portal:3000"]
+    restart: "on-failure:5"
+    depends_on:
+      portal:
+        condition: service_healthy
+
+  # Prints the public link and the demo logins in one block when everything is up.
+  banner:
+    <<: *leadx-image
+    command: ["python", "scripts/leadx_banner.py"]
+    healthcheck:
+      disable: true
+    environment:
+      - LEADX_TUNNEL=${LEADX_TUNNEL:-1}
+    volumes:
+      - leadx-local-durable-data:/var/lib/leadx:ro
+    restart: "no"
+    depends_on:  # it polls the tunnel itself (up to 3 minutes), so it does not need to wait for it
+      seed:
+        condition: service_completed_successfully
+
   # Self-hosted web search for discovery (directories, socials). Internal network only; Serper is used only if this returns nothing.
   searxng:
     image: searxng/searxng:latest
     environment:
-      - SEARXNG_SECRET=${SEARXNG_SECRET:?set SEARXNG_SECRET to a random 32+ character value}
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-leadx-local-searxng-not-exposed-0123456789}  # internal network only; set your own for anything shared
     volumes:
       - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
     restart: "on-failure:5"
@@ -168,7 +250,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     restart: "on-failure:5"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

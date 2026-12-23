@@ -174,9 +174,24 @@ async def test_reply_two_clients_could_own_is_held_not_guessed(fake_supabase, mo
     assert await imap_inbound._tenants_for(threaded, "owner@acme.com") == ["t2"]
 
 
-async def test_out_of_office_is_ignored(fake_supabase):
+async def test_out_of_office_is_recorded_but_not_treated_as_an_answer(fake_supabase, monkeypatch):
+    queued: list = []
+    monkeypatch.setattr(engine, "enqueue_event", lambda *a: queued.append(a))
     out = await inbound_email.handle_reply(_mail(Auto_Submitted="auto-replied").as_string(), tenant_id="t1")
-    assert out["ignored"] == "auto_reply" and not fake_supabase.rows("email_replies")
+    assert out["ignored"] == "auto_reply" and not queued
+    assert [r["category"] for r in fake_supabase.rows("email_replies")] == ["auto_reply"]
+
+
+async def test_fake_bounce_notice_cannot_suppress_an_address(fake_supabase):
+    """Anyone can mail the reply address: only a notice quoting a message we sent to that address may suppress it."""
+    def notice(quoted):
+        return (f"From: mailer-daemon@x.com\r\nTo: r@us.com\r\nSubject: Undeliverable\r\nMessage-ID: <{quoted}n@x.com>\r\n\r\n"
+                f"Final-Recipient: rfc822; victim@acme.com\r\nStatus: 5.1.1 user unknown\r\nMessage-ID: <{quoted}@us.com>\r\n")
+    fake_supabase.store["email_sends"] = [{"tenant_id": "t1", "to_email": "victim@acme.com", "provider_id": "<real@us.com>"}]
+    await inbound_email.handle_reply(notice("fake"), tenant_id="t1")
+    assert [b["suppressed"] for b in fake_supabase.rows("email_bounces")] == [False]
+    await inbound_email.handle_reply(notice("real"), tenant_id="t1")
+    assert [b["suppressed"] for b in fake_supabase.rows("email_bounces")] == [False, True]
 
 
 async def test_reply_is_requeued_when_the_event_queue_was_down(fake_supabase, monkeypatch):

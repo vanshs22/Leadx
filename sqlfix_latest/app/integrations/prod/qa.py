@@ -95,6 +95,18 @@ def report_bad_lead(
     return (r.data or [row])[0]
 
 
+async def _invalidate_confirmed_email(sb, report_id: str) -> None:
+    """An admin-confirmed dead email is dead for every tenant, so stop the shared pool from handing it out as verified again.
+    Only after admin confirmation: a single client's claim must not be able to poison a lead shared with others."""
+    try:
+        rep = ((await aexec(sb.table("bad_lead_reports").select("reason,lead_id").eq("id", report_id).limit(1))).data or [None])[0]
+        if rep and rep.get("lead_id") and str(rep.get("reason") or "").lower() in {"dead_email", "email_bounce", "bounce"}:
+            await aexec(sb.table("leads_global").update({"email_status": "invalid", "email_verified_at": datetime.now(timezone.utc).isoformat()})
+                        .eq("id", rep["lead_id"]))
+    except Exception as e:
+        logger.warning("invalidate confirmed bad email: %s", e)
+
+
 async def resolve_bad_lead(
     report_id: str,
     *,
@@ -112,8 +124,10 @@ async def resolve_bad_lead(
         try:
             from app.integrations.prod.credits import credit_dead_contact
             await credit_dead_contact(
-                tenant_id, assignment_id, "client_report", {"report_id": report_id}
+                tenant_id, assignment_id, "manual", {"report_id": report_id}  # "client_report" was not an accepted credit type
             )
         except Exception as e:
             logger.warning("credit on bad lead: %s", e)
+    if credit:
+        await _invalidate_confirmed_email(sb, report_id)
     return {"ok": True, "status": status}

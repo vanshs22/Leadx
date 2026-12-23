@@ -333,5 +333,11 @@ def add_global_opt_out(
     try:
         sb.table("global_opt_out").insert(row).execute()
     except Exception as e:
-        logger.info("opt-out insert: %s", e)
+        # Already opted out (unique violation) is success. Anything else means the person's request was NOT stored, and returning
+        # ok=True here made the unsubscribe page say "done" while they stayed mailable.
+        text = str(e).lower()
+        if getattr(e, "code", "") == "23505" or "duplicate key" in text or "already exists" in text:
+            return {"ok": True, "duplicate": True, **{k: v for k, v in row.items() if v}}
+        logger.error("global opt-out NOT stored: %s", e)
+        raise
     return {"ok": True, **{k: v for k, v in row.items() if v}}

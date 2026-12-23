@@ -31,7 +31,6 @@ import asyncio
 import os
 from pathlib import Path
 
-import pytest
 
 from conftest import FakeSupabase
 
@@ -64,7 +63,9 @@ def test_local_discovery_preserves_layer_result_shape_and_provider_isolation(mon
     direct, layered, compatibility = asyncio.run(run_calls())
 
     assert isinstance(layered, LayerResult)
-    assert layered.items == direct == compatibility
+    from conftest import without_observed_at
+
+    assert without_observed_at(layered.items) == without_observed_at(direct) == without_observed_at(compatibility)
     assert layered.errors == []
     assert layered.meta == {"layer": "discovery", "count": 2}
     assert all(row["source"] == "local_fixture" for row in direct)

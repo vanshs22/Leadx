@@ -155,7 +155,10 @@ def test_task24_portal_refresh_is_visibility_aware_and_bounded():
     live = (PORTAL / "lib/live.ts").read_text(encoding="utf-8")
     admin_pipeline = (PORTAL / "app/(admin)/admin/pipeline/page.tsx").read_text(encoding="utf-8")
     assert 'config: { private: true, broadcast: { self: false, ack: false } }' in realtime
-    assert 'setAuth()' in realtime
+    # Authorise the socket before creating the private channel; fall back to the cookie session's token after a reload.
+    assert "sb.realtime.setAuth(" in realtime and realtime.index("sb.realtime.setAuth(") < realtime.index("sb.channel(")
+    assert "getLiveToken()" in (PORTAL / "lib/supabaseClient.ts").read_text(encoding="utf-8")
+    assert "/auth/session/live-token" in (PORTAL / "lib/auth.ts").read_text(encoding="utf-8")
     assert 'event: "reconcile"' in realtime
     assert 'document.visibilityState !== "visible"' in realtime
     assert "invalidateApiCache(" in realtime

@@ -212,6 +212,9 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
         params["customer"] = customer
     elif ctx.email:
         params["customer_email"] = ctx.email
+    trial_days = int(os.getenv("STRIPE_TRIAL_DAYS", "0") or 0)
+    if trial_days > 0 and not customer:  # first checkout only: a workspace that has ever paid gets no second trial
+        params["subscription_data"]["trial_period_days"] = min(trial_days, 30)
 
     try:
         session = stripe.checkout.Session.create(**params)

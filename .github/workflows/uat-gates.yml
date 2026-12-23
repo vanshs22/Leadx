@@ -20,6 +20,9 @@ on:
         default: artifacts/uat/prerequisites.json
         type: string
 
+defaults:
+  run:
+    working-directory: sqlfix_latest
 jobs:
   uat:
     name: UAT only
@@ -84,5 +87,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: leadx-uat-evidence
-          path: artifacts/uat*
+          path: sqlfix_latest/artifacts/uat*
           if-no-files-found: ignore

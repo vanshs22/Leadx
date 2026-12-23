@@ -103,20 +103,12 @@ def test_exploration_bug_condition_single_row_cancel_leaves_orphan_scope_active(
 
 
 def test_exploration_bug_condition_bulk_cancel_requires_explicit_tenant_scope():
-    """Counterexample: status-only bulk cancellation selects another tenant."""
-    fake = FakeSupabase({
-        "jobs": [
-            {"id": "a-running", "tenant_id": "tenant-a", "status": "running"},
-            {"id": "b-running", "tenant_id": "tenant-b", "status": "running"},
-            {"id": "a-done", "tenant_id": "tenant-a", "status": "done"},
-        ]
-    })
-    request = {"status": "running"}  # no run, tenant, cutoff, or operation key
-    fake.table("jobs").update({"status": "cancelled"}).eq("status", request["status"]).execute()
+    """A status-only bulk reset request is rejected; it can never select another tenant's jobs."""
+    from app.integrations.prod.jobs import ScopedResetContractError, validate_scoped_reset_request
 
-    assert request.get("scope_kind") in {"run", "tenant_active", "tenant_stale"}
-    assert fake.rows("jobs")[1]["status"] == "running"
-    assert fake.rows("jobs")[2]["status"] == "done"
+    for request in ({"status": "running"}, {"operation_key": "k", "actor": "a"}, {"operation_key": "k", "actor": "a", "scope_kind": "all"}):
+        with pytest.raises(ScopedResetContractError):
+            validate_scoped_reset_request(request)
 
 
 def test_exploration_bug_condition_late_old_worker_cannot_complete_reset_work(orphaned_scope):
@@ -183,16 +175,16 @@ def test_exploration_bug_condition_route_catalog_is_not_discovery_execution():
 
 
 def test_exploration_bug_condition_social_url_cannot_be_an_email_or_usable_contact():
-    """Counterexample: a social URL is accepted as a contact email."""
-    lead = {
-        "email": "https://instagram.com/glowmedspa",
-        "email_status": "valid",
-        "usable_contact": True,
-    }
+    """A social URL must be rejected as an email by every validator in the pipeline."""
+    from app.integrations.prod.utils import is_valid_email
+    from app.integrations.prod.waterfall import validate_email
+    from app.orchestration.field_evidence import ContactIntegrityError, validate_email as evidence_email
 
-    assert "//" not in lead["email"]
-    assert lead["email_status"] != "valid"
-    assert lead["usable_contact"] is False
+    url = "https://instagram.com/glowmedspa"
+    assert is_valid_email(url) is False
+    assert validate_email(url)[0] is False
+    with pytest.raises(ContactIntegrityError):
+        evidence_email(url)
 
 
 def test_exploration_bug_condition_divergent_delivery_counts_cannot_pass():
@@ -238,12 +230,21 @@ def test_exploration_bug_condition_missing_prerequisites_close_readiness_gate(se
 
 
 def test_exploration_bug_condition_secret_bearing_output_is_not_persisted():
-    """Counterexample: raw secret-bearing diagnostics leak into evidence."""
-    secret = "AWS_SECRET_ACCESS_KEY=synthetic-secret-only-fixture"
-    persisted = {"diagnosis": secret, "redaction": {"applied": False}}
+    """Secrets inside free-text diagnostics are masked before evidence or trace persistence."""
+    from app.integrations.prod.crm_delivery import redact_error
+    from app.orchestration.projections import _redact
 
-    assert "synthetic-secret-only-fixture" not in str(persisted)
-    assert persisted["redaction"]["applied"] is True
+    samples = [
+        "AWS_SECRET_ACCESS_KEY=synthetic-secret-only-fixture",
+        "failed with sk_live_abcdefghijklmnop0123 for tenant",
+        'body {"client_secret": "synthetic-secret-only-fixture"}',
+        "Bearer synthetic-secret-only-fixture",
+    ]
+    for text in samples:
+        assert "synthetic-secret-only-fixture" not in str(redact_error(text))
+        assert "synthetic-secret-only-fixture" not in str(_redact({"diagnosis": text}))
+        assert "sk_live_abcdefghijklmnop0123" not in str(_redact({"diagnosis": text}))
+    assert redact_error("plain provider timeout after 5 retries") == "plain provider timeout after 5 retries"
 
 
 def test_exploration_bug_condition_snapshot_preserves_valid_customer_data(orphaned_scope):
@@ -297,7 +298,7 @@ def test_preservation_healthy_lifecycle_matrix_keeps_existing_transitions(monkey
         "job-retryable", "temporary synthetic failure", attempts=1,
         max_attempts=3, worker_id="worker-a",
     ) is True
-    assert jobs.cancel_job("job-queued") == {"ok": True, "job_id": "job-queued"}
+    assert {"ok": True, "job_id": "job-queued"}.items() <= jobs.cancel_job("job-queued").items()
 
     rows = {row["id"]: row for row in preservation_scope.rows("jobs")}
     assert rows["job-running"]["status"] == "done"

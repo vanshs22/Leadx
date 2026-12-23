@@ -99,7 +99,7 @@ def test_manifest_covers_requested_uat_surface_and_reuses_existing_scripts():
 
 
 def test_workflow_targets_only_uat_without_broad_benchmarks():
-    workflow = (ROOT / ".github" / "workflows" / "uat-gates.yml").read_text(encoding="utf-8")
+    workflow = (ROOT.parent / ".github" / "workflows" / "uat-gates.yml").read_text(encoding="utf-8")
     assert "environment: uat" in workflow
     assert "docker-compose.yml" not in workflow
     assert "VUS: 100" not in workflow

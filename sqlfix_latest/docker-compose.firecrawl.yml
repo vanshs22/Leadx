@@ -1,0 +1,113 @@
+# Self-hosted Firecrawl (https://github.com/firecrawl/firecrawl, AGPL-3.0) as a free scraping lane.
+# Overlay: docker compose -f docker-compose.production.yml -f docker-compose.firecrawl.yml up -d
+#
+# Licence: run the unmodified upstream images and talk to them over HTTP only. If you patch Firecrawl and let
+# others use it over a network, AGPL section 13 requires you to publish those patches.
+#
+# Isolation: nothing is published to the host. The scraper browser sits on `firecrawl_backend` with its own
+# queue/db and has no route to the `internal` network (Redis, API). Block 169.254.169.254 (cloud metadata) and
+# private ranges for this network at the host firewall: Firecrawl fetches whatever URL it is given, and LeadX
+# only pre-checks target URLs with assert_public_url.
+name: leadx-production
+
+x-fc-env: &fc-env
+  REDIS_URL: redis://firecrawl-redis:6379
+  REDIS_RATE_LIMIT_URL: redis://firecrawl-redis:6379
+  PLAYWRIGHT_MICROSERVICE_URL: http://firecrawl-playwright:3000/scrape
+  NUQ_RABBITMQ_URL: amqp://firecrawl-rabbitmq:5672
+  POSTGRES_USER: firecrawl
+  POSTGRES_PASSWORD: ${FIRECRAWL_DB_PASSWORD:?set a Firecrawl database password}
+  POSTGRES_DB: firecrawl
+  POSTGRES_HOST: firecrawl-db
+  POSTGRES_PORT: "5432"
+  USE_DB_AUTHENTICATION: "false"
+  BULL_AUTH_KEY: ${FIRECRAWL_BULL_AUTH_KEY:?set a Firecrawl queue-admin key}
+  NUM_WORKERS_PER_QUEUE: ${FIRECRAWL_WORKERS:-8}
+  MAX_CONCURRENT_JOBS: ${FIRECRAWL_MAX_JOBS:-5}
+  BROWSER_POOL_SIZE: ${FIRECRAWL_BROWSERS:-5}
+
+services:
+  api:
+    environment:
+      FIRECRAWL_API_URL: http://firecrawl-api:3002
+  worker:
+    environment:
+      FIRECRAWL_API_URL: http://firecrawl-api:3002
+
+  firecrawl-api:
+    image: ${FIRECRAWL_API_IMAGE:?set an immutable ghcr.io/firecrawl/firecrawl image digest}
+    command: node dist/src/harness.js --start-docker
+    environment:
+      <<: *fc-env
+      HOST: 0.0.0.0
+      PORT: "3002"
+      WORKER_PORT: "3005"
+      ENV: local
+    networks: [firecrawl_backend, egress]
+    depends_on:
+      firecrawl-redis: {condition: service_started}
+      firecrawl-playwright: {condition: service_started}
+      firecrawl-rabbitmq: {condition: service_healthy}
+      firecrawl-db: {condition: service_healthy}
+    restart: "on-failure:5"
+    cpus: 4.0
+    mem_limit: 8g
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  firecrawl-playwright:
+    image: ${FIRECRAWL_PLAYWRIGHT_IMAGE:?set an immutable ghcr.io/firecrawl/playwright-service image digest}
+    environment:
+      PORT: "3000"
+      MAX_CONCURRENT_PAGES: ${FIRECRAWL_BROWSERS:-5}
+      BLOCK_MEDIA: "true"
+    networks: [firecrawl_backend]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cpus: 2.0
+    mem_limit: 4g
+    tmpfs: ["/tmp/.cache:noexec,nosuid,size=1g"]
+    restart: "on-failure:5"
+
+  firecrawl-redis:
+    image: redis:7-alpine
+    command: redis-server --bind 0.0.0.0 --save "" --appendonly no
+    networks: [firecrawl_backend]
+    restart: "on-failure:5"
+
+  firecrawl-rabbitmq:
+    image: rabbitmq:3-management-alpine
+    networks: [firecrawl_backend]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: "on-failure:5"
+
+  firecrawl-db:
+    image: ${FIRECRAWL_DB_IMAGE:?set an immutable ghcr.io/firecrawl/nuq-postgres image digest}
+    environment:
+      POSTGRES_USER: firecrawl
+      POSTGRES_PASSWORD: ${FIRECRAWL_DB_PASSWORD:?set a Firecrawl database password}
+      POSTGRES_DB: firecrawl
+    networks: [firecrawl_backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firecrawl -d firecrawl"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - leadx-firecrawl-db:/var/lib/postgresql/data
+    restart: "on-failure:5"
+
+volumes:
+  leadx-firecrawl-db:
+
+networks:
+  firecrawl_backend:

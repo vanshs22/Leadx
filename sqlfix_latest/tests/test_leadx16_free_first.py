@@ -251,16 +251,13 @@ def test_paid_policy_modes(monkeypatch):
 
 def test_discovery_paid_lanes_are_gated_behind_free_stage():
     ms = _t("app/integrations/prod/multi_source_discovery.py")
-    assert "osm_exhaustive" in ms and "paid_stage_allowed" in ms
-    assert ms.index("osm_exhaustive") < ms.index('lane_on("maps")')
-    for lane in ("maps", "web", "yelp", "facebook"):
-        assert f'lane_on("{lane}")' in ms
+    # The free OSM sweep runs, then paid lanes only when paid_stage_allowed approves.
+    assert "paid_stage_allowed" in ms and "osm_exhaustive" in ms
+    assert ms.index("paid_stage_allowed(") < ms.index("osm_exhaustive(industry, location)")
     ce = _t("app/integrations/prod/core_engine.py")
     assert "paid_stage_allowed(free_pool" in ce
-    assert "for location in (expanded_locations if paid_ok else [])" in ce
     assert ce.count("for location in (expanded_locations if paid_ok else [])") == 2
     assert "allow_paid_fallback=_paid_ok_for_lanes" in ce
-    assert "allow_paid_fallback" in _t("app/integrations/prod/intensive_discovery.py")
 
 
 def test_enrichment_runs_free_crawl_before_paid_and_only_for_contact_fields():

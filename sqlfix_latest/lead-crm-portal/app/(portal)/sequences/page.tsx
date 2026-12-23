@@ -341,6 +341,8 @@ export default function SequencesPage() {
                 <th scope="col" className="!text-right">Completed</th>
                 <th scope="col" className="!text-right">Stopped (reply)</th>
                 <th scope="col" className="!text-right">Stopped (opt-out)</th>
+                <th scope="col" className="!text-right" title="Share of contacted leads who replied">Reply rate</th>
+                <th scope="col" className="!text-right" title="Share of contacted leads who replied with interest">Positive</th>
               </tr>
             </thead>
             <tbody>
@@ -353,11 +355,13 @@ export default function SequencesPage() {
                   <td className="text-right tabular-nums">{s.enrollment_counts?.completed ?? <Missing label="Completed" />}</td>
                   <td className="text-right tabular-nums">{s.enrollment_counts?.stopped_reply ?? <Missing label="Reply stop" />}</td>
                   <td className="text-right tabular-nums">{s.enrollment_counts?.stopped_optout ?? <Missing label="Opt-out stop" />}</td>
+                  <td className="text-right tabular-nums" title={s.stats ? `${s.stats.replied} of ${s.stats.contacted} contacted` : undefined}>{s.stats?.reply_rate != null ? `${s.stats.reply_rate}%` : "—"}</td>
+                  <td className="text-right tabular-nums" title={s.stats ? `${s.stats.positive} of ${s.stats.contacted} contacted` : undefined}>{s.stats?.positive_rate != null ? `${s.stats.positive_rate}%` : "—"}</td>
                 </tr>
               ))}
               {sequences.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="!p-0"><EmptyState title="No sequences yet" hint="Create a reusable follow-up path above, then enroll selected leads from Leads." /></td>
+                  <td colSpan={9} className="!p-0"><EmptyState title="No sequences yet" hint="Create a reusable follow-up path above, then enroll selected leads from Leads." /></td>
                 </tr>
               )}
             </tbody>

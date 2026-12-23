@@ -232,7 +232,7 @@ def _jsonld_business(blocks: list[str]) -> dict:
                 continue
         for node in _walk_ld(data):
             types = " ".join(str(t) for t in _as_list(node.get("@type")))
-            if re.search(r"Person", types) and node.get("name"):
+            if re.search(r"Person", types) and node.get("name") and is_plausible_person(str(node["name"])):
                 people.append({"name": str(node["name"]).strip(), "title": str(node.get("jobTitle") or "").strip() or None, "source": "jsonld"})
             if not _BIZ_TYPES.search(types):
                 continue
@@ -286,6 +286,87 @@ _NOT_A_NAME = {"dentistry", "dental", "dentist", "pediatric", "family", "plumbin
                "practice", "team", "staff", "welcome", "appointment", "request", "schedule", "contact", "learn", "read", "more", "our", "meet", "your", "sedation", "treatment", "treatments"}
 _CALLING = {"US": "1", "CA": "1", "GB": "44", "UK": "44", "AU": "61", "NZ": "64", "IN": "91", "FR": "33", "DE": "49", "JP": "81", "CN": "86"}
 _GTLDS = {"com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "io", "co", "ai", "app", "dev", "xyz", "online", "site", "store", "shop", "tech", "health", "clinic", "dental", "care", "fitness", "salon", "spa", "studio", "media", "agency", "services", "solutions", "group", "law", "legal", "realty", "pro", "club", "life", "world", "today", "design", "marketing", "digital", "cloud", "ink", "cafe", "restaurant", "pizza", "pet", "vet", "tax", "cpa", "plus", "zone", "page", "email", "global", "company", "center", "team", "church", "academy", "bio", "me", "tv", "us", "mobi", "name", "travel", "work", "network", "systems", "institute", "foundation", "directory"}
+
+
+
+# --- people from running text -------------------------------------------------------------------------------------------------
+# Small-business sites rarely publish structured data. "Founded by Dr. Sarah Lee", "owned and operated by Mike and Dana Cole",
+# "Meet Dr. James Ortiz" and "Sarah Lee, DDS - Owner" name the decision maker in prose; only JSON-LD was read before, so owner_name
+# came back empty for nearly every lead. Patterns are deliberately narrow and names strictly validated: a wrong owner name in a
+# personalised email is worse than none.
+_NAME_WORD = r"[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?"
+_NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD})?"
+_NOT_NAME = {
+    "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
+    "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",
+    "contact", "welcome", "meet", "texas", "austin", "nashville", "memphis", "tennessee", "north", "south", "east", "west", "american",
+    "associates", "partners", "solutions", "systems", "design", "painting", "landscaping", "cleaning", "repair", "construction",
+    "trusts", "trust", "why", "choose", "best", "top", "quality", "expert", "experts", "professional", "certified", "licensed", "local",
+    "free", "call", "get", "book", "schedule", "request", "view", "read", "learn", "more", "now", "today", "commercial", "residential",
+    "arbor", "tree", "lawn", "garden", "pest", "pool", "electric", "electrical", "mechanical", "contractors", "contractor", "builders",
+    "memphis", "knoxville", "raleigh", "durham", "charlotte", "greensboro", "chattanooga", "houston", "dallas", "atlanta", "florida",
+}
+_OWNER_PATTERNS = (
+    (re.compile(rf"\b(?:founded|started|established|opened|created)\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Founder"),
+    (re.compile(rf"\b(?:owned|operated|run|led|managed)(?:\s+and\s+(?:owned|operated|run|managed))?\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Owner"),
+    (re.compile(rf"\bMeet\s+(?:Dr\.?\s+|Mr\.?\s+|Mrs\.?\s+|Ms\.?\s+)?({_NAME})"), None),
+    # Credential suffix only after a comma ("Sarah Lee, DDS"): a bare "Name MD" is usually the business name ("Memphis Trusts Arbor MD").
+    (re.compile(rf"\b({_NAME}),\s+(?:DDS|DMD|MD|DO|DVM|PE|CPA|Esq\.?)\b"), None),
+    (re.compile(rf"\b({_NAME})\s*[,\-–—|:]\s*(Owner|Founder|Co-Founder|President|Principal|CEO|General Manager)\b"), "title"),
+    (re.compile(rf"\b(Owner|Founder|President|Principal|CEO)\s*[:\-–—|]\s*({_NAME})\b"), "title_first"),
+)
+
+
+def _clean_person(name: str) -> str | None:
+    name = re.sub(r"^(?:Dr|Mr|Mrs|Ms)\.?\s+", "", (name or "").strip())
+    name = re.sub(r"\s+", " ", name).strip(" ,.-")
+    parts = name.split(" ")
+    if not 2 <= len([x for x in parts if not re.fullmatch(r"[A-Z]\.", x)]) <= 3:
+        # "Dr. Ortiz" alone is a surname without a first name: not enough to personalise on.
+        return None
+    if any(x.lower().strip(".,") in _NOT_NAME for x in parts):
+        return None
+    if not all(re.fullmatch(rf"{_NAME_WORD}|[A-Z]\.", x) for x in parts):
+        return None
+    return name
+
+
+
+_CMS_AUTHORS = {"admin", "administrator", "webmaster", "editor", "author", "user", "root", "staff", "support", "info", "sales", "marketing",
+                "team", "office", "owner", "manager", "website", "wordpress", "wpadmin", "site", "guest", "customer", "service", "contact"}
+
+
+def is_plausible_person(name: str) -> bool:
+    """A real person's name, not a CMS author handle. WordPress/Yoast JSON-LD publishes the page author as Person "admin", and that
+    was being delivered as the lead's owner (outreach "Hi admin,"). Needs at least two alphabetic words, none a known handle."""
+    parts = [x for x in re.split(r"[\s]+", (name or "").strip()) if x]
+    words = [x.strip(".,") for x in parts]
+    if len([w for w in words if re.fullmatch(r"[A-Za-z][A-Za-z'’\-]+", w) and len(w) > 1]) < 2:
+        return False
+    if any(w.lower() in _CMS_AUTHORS or w.lower() in _NOT_NAME for w in words):
+        return False
+    return not re.search(r"\d|@|https?:|\.com\b", name or "")
+
+
+def people_from_text(text: str) -> list[dict]:
+    """Decision makers named in prose. Conservative by design; every hit carries source='text' so it can be ranked below JSON-LD."""
+    found: list[dict] = []
+    seen: set[str] = set()
+    for rx, title in _OWNER_PATTERNS:
+        for m in rx.finditer(text or ""):
+            groups = [g for g in m.groups() if g]
+            role = title
+            if title == "title":
+                name_raw, role = groups[0], groups[1]
+                groups = [name_raw]
+            elif title == "title_first":
+                role, groups = groups[0], [groups[1]]
+            for raw in groups:
+                nm = _clean_person(raw)
+                if nm and nm.lower() not in seen:
+                    seen.add(nm.lower())
+                    found.append({"name": nm, "title": role, "source": "text"})
+    return found[:8]
 
 
 def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict[str, Any]:
@@ -383,6 +464,8 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
         if m:
             address = {"streetAddress": m.group(1).strip(), "addressLocality": m.group(2).strip(), "addressRegion": m.group(3), "postalCode": m.group(4), "source": "text"}
     people = list(ld.get("people") or [])
+    have = {str(x.get("name") or "").lower() for x in people}
+    people += [x for x in people_from_text(text) if x["name"].lower() not in have]
     for m in _PERSON.finditer(text):
         name = re.sub(r"^Dr\.?\s+", "Dr. ", m.group(1)).strip()
         if name.lower().split()[0] not in {"our", "the", "meet", "contact", "about"} and not (set(re.findall(r"[a-z]+", name.lower())) & _NOT_A_NAME) and not any(q["name"] == name for q in people):

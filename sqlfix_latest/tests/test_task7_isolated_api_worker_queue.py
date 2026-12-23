@@ -83,6 +83,9 @@ class IsolatedQueue(FakeSupabase):
                 return _RpcResult([dict(row)])
             return _RpcResult([])
 
+        if name == "claim_operation_idempotency":  # the HTTP replay guard; replays are proven at the queue below
+            return _RpcResult([{"acquired": True, "existing_response": None}])
+
         if name == "leadx_finish_job_operation":
             return _RpcResult({"ok": True})
 

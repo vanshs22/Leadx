@@ -92,7 +92,8 @@ function LeadCard({
 export default function RunBoardPage() {
   const params = useParams();
   const runId = String(params?.runId || "");
-  const [run, setRun] = useState<any>(null);
+  const [lastGoodRun, setLastGoodRun] = useState<any>(null);
+  const run = lastGoodRun;
   const [leads, setLeads] = useState<RunLead[]>([]);
   const [stageCounts, setStageCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
@@ -107,9 +108,11 @@ export default function RunBoardPage() {
     if (!runId) return;
     try {
       const d: any = await admin.runLeads(runId);
-      setRun(d.run);
-      setLeads(d.leads || []);
-      setStageCounts(d.stage_counts || {});
+      if (d.run) { // a failed read answers without a run: keep showing the last good one
+        setLastGoodRun(d.run);
+        setLeads(d.leads || []);
+        setStageCounts(d.stage_counts || {});
+      }
       setError(d.error || "");
     } catch (caught: any) {
       setError(caught?.message || "Could not load run board");
@@ -276,7 +279,9 @@ export default function RunBoardPage() {
             ))}
           </div>
         )}
-        {error && <ErrorState error={new Error(error)} onRetry={refresh} />}
+        {error && (run
+          ? <Notice tone="warning">Could not refresh just now. Showing the last loaded state; it updates by itself once the connection is back.</Notice>
+          : <ErrorState error={new Error(error)} onRetry={refresh} />)}
         {pollingExpired && <PollingDeadlineState onRefresh={refresh} />}
         {msg && <p className="mt-1 text-xs text-signal-400">{msg}</p>}
         {saving && <p className="text-xs text-ink-faint">Saving…</p>}

@@ -89,7 +89,7 @@ async def test_ses_sends_headers(monkeypatch):
 def _seed_send(fake):
     fake.store.update({
         "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
-        "leads_global": [{"id": "l1", "name": "Acme", "email": "owner@acme.com"}],
+        "leads_global": [{"id": "l1", "name": "Acme", "email": "owner@acme.com", "website": "https://acme.com", "email_valid": True, "email_status": "unknown"}],
         "email_optouts": [], "global_opt_out": [],
     })
 
