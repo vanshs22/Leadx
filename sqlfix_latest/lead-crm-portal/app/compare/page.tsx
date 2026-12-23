@@ -15,7 +15,7 @@ const rivals: Array<{ name: string; kind: string; charge: string; report: string
     kind: "B2B contact database and sales platform",
     charge: "Per seat: $49, $79 or $119 a month per user on annual billing, plus a credit allowance.",
     report: "Users and independent reviews report email bounce rates of roughly 15 to 35%, and weaker coverage outside the US.",
-    differ: "LeadX has no per-seat fee, checks each email and phone before delivery, and credits dead contacts back. It is built for local and small businesses, which person databases cover thinly.",
+    differ: "LeadX has no per-seat fee, lets you order only leads that have a phone or email, and credits dead contacts back. It is built for local and small businesses, which person databases cover thinly.",
     sources: [
       { label: "Apollo pricing summary (Databar, 2026)", href: "https://databar.ai/blog/article/apollo-pricing-2026" },
       { label: "Apollo review (Cleverly, 2026)", href: "https://cleverly.co/blog/apollo-io-review" },
@@ -26,7 +26,7 @@ const rivals: Array<{ name: string; kind: string; charge: string; report: string
     kind: "Google Maps scraper",
     charge: "$3 per 1,000 Maps records; email finding and verification are billed separately, about $9 per 1,000 together.",
     report: "One hands-on test found emails for 8 of 20 businesses. No native CRM sync.",
-    differ: "LeadX includes email, phone and owner finding, verification, scoring and a CRM in the plan price, and delivers only leads with a checked contact.",
+    differ: "LeadX includes email, phone and owner finding, verification, scoring and a CRM in the plan price.",
     sources: [
       { label: "Outscraper alternatives (Prospeo)", href: "https://prospeo.io/s/outscraper-alternatives" },
       { label: "Outscraper review (zplatform, 2026)", href: "https://zplatform.ai/ai-reviews/outscraper-google-maps-scraper-review/" },
@@ -60,7 +60,8 @@ const included = [
   "Every page of map results, then suburbs and nearby towns, past the ~120-result cap of a single search",
   "Directories, OpenStreetMap, Overture and the open web merged and de-duplicated",
   "Owner, email, phone and social profiles from the business's own site",
-  "Email and phone checks before delivery; dead contacts credited back",
+  "Email and phone checks, shown on each lead; dead contacts credited back",
+  "An API and an AI-assistant (MCP) connection to your own leads",
   "Scoring with the reason behind each score",
   "CRM, pipeline, sequences, replies and CSV export",
   "Unlimited teammates on every plan",
