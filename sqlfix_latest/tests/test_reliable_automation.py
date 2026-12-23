@@ -192,6 +192,7 @@ async def test_fake_bounce_notice_cannot_suppress_an_address(fake_supabase):
     assert [b["suppressed"] for b in fake_supabase.rows("email_bounces")] == [False]
     await inbound_email.handle_reply(notice("real"), tenant_id="t1")
     assert [b["suppressed"] for b in fake_supabase.rows("email_bounces")] == [False, True]
+    assert [(b["event_type"], b["bounce_type"]) for b in fake_supabase.rows("email_bounces")] == [("unproven_bounce", "Permanent"), ("Bounce", "Permanent")]  # only the real one counts towards the pause
 
 
 async def test_reply_is_requeued_when_the_event_queue_was_down(fake_supabase, monkeypatch):

@@ -44,6 +44,15 @@ def test_complaints_pause_and_small_samples_never_pause(db):
     assert send_policy.deliverability_health("t1")["ok"] is True  # 10 sends is too few to judge
 
 
+def test_rising_complaints_warn_once_before_the_pause(db, monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.integrations.prod.notifications.notify_sync", lambda **k: sent.append(k["kind"]))
+    db.store["email_sends"] = [{"id": f"s{i}", "tenant_id": "t1", "status": "sent", "created_at": _now()} for i in range(800)]
+    _bounces(db, 1, kind="Complaint", btype=None)  # 0.125%
+    h = send_policy.deliverability_health("t1")
+    assert (h["ok"], h["warning"]) == (True, "complaints_rising") and sent == ["sending_warning"]
+
+
 @pytest.mark.asyncio
 async def test_any_human_reply_stops_a_sequence_but_out_of_office_does_not(db):
     db.store["email_replies"] = [{"tenant_id": "t1", "assignment_id": "a1", "category": "auto_reply"}]

@@ -1,6 +1,7 @@
 "use client";
 
 import { LeadIntel } from "@/components/leads/LeadIntel";
+import { FACT_LABEL, LeadFactsPanel } from "@/components/leads/LeadFactsPanel";
 import { WhyNow } from "@/components/leads/WhyNow";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
@@ -84,6 +85,7 @@ export default function LeadDetailPage() {
   const l: any = data.lead || data;
   const phone = l.phone_e164 || l.phone;
   const email = l.email;
+  const mainEmail = data.facts?.emails.find((c) => c.primary);
 
   async function moveStage(stageId: string) {
     setBusy(true);
@@ -393,6 +395,8 @@ export default function LeadDetailPage() {
             </div>
           </Panel>
 
+          {data.facts ? <LeadFactsPanel facts={data.facts} /> : null}
+
           <Panel title="Intelligence" description="Data quality with a free-first recovery plan, evidence-led outreach drafts, and website change detection." id="lead-intel">
             <LeadIntel assignmentId={String(id)} />
           </Panel>
@@ -441,7 +445,7 @@ export default function LeadDetailPage() {
               {typeof score === "number" && <ScoreBar score={score} />}
               <QualityChips tier={l.tier} score={l.score ?? l.total_score} intent={l.intent_score} sources={l.sources_hit} />
               <div className="flex flex-wrap gap-1.5">
-                {l.email_valid != null ? <Badge tone={l.email_valid ? "success" : "warn"}>{l.email_valid ? "Email verified" : "Email unverified"}</Badge> : null}
+                {mainEmail ? <Badge tone={mainEmail.label === "mailbox_confirmed" ? "success" : "neutral"}>{`Email: ${FACT_LABEL[mainEmail.label].toLowerCase()}`}</Badge> : null}
                 {l.enrichment_ok != null ? <Badge tone={l.enrichment_ok ? "success" : "warn"}>{l.enrichment_ok ? "Enriched" : "Enrichment partial"}</Badge> : null}
                 {l.has_booking ? <Badge tone="neutral">Booking{l.booking_platform ? `: ${l.booking_platform}` : ""}</Badge> : null}
                 {l.business_status ? <StatusBadge status={l.business_status} /> : null}

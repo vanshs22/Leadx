@@ -860,7 +860,18 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
         except Exception:
             why_this_lead = None
 
-    return {"lead": card, "activities": activities, "tasks": tasks, "why_this_lead": why_this_lead}
+    facts = None
+    if lead_id:
+        try:
+            from app.integrations.prod.lead_facts import build_facts
+            enriched = (sb.table("enrichment").select("raw_extraction,services,extracted_at").eq("lead_id", str(lead_id)).limit(1).execute().data or [None])[0]
+            checks = (sb.table("lead_verification_observations").select("contact_value,status").eq("lead_id", str(lead_id))
+                      .eq("contact_type", "email").order("verified_at", desc=True).limit(20).execute().data or [])
+            facts = build_facts(card, enriched, checks)
+        except Exception as exc:
+            logger.warning("lead facts unavailable assignment=%s: %s", aid, type(exc).__name__)
+
+    return {"lead": card, "activities": activities, "tasks": tasks, "why_this_lead": why_this_lead, "facts": facts}
 
 
 @router.patch("/{tenant_id}/leads/{assignment_id}")
@@ -2359,7 +2370,7 @@ def get_deliverability(tenant_id: str, ctx: TenantContext = Depends(require_tena
     domain = send_policy.sending_domain(tenant_from_email(tid) or "")
     health = send_policy.deliverability_health(tid)
     return {"ok": True, "domain_auth": sender_auth.check_domain(domain), "health": health,
-            "thresholds": {"hard_bounce_pct": send_policy.PAUSE_HARD_BOUNCE_PCT, "complaint_pct": send_policy.PAUSE_COMPLAINT_PCT,
+            "thresholds": {"hard_bounce_pct": send_policy.PAUSE_HARD_BOUNCE_PCT, "complaint_pct": send_policy.PAUSE_COMPLAINT_PCT, "complaint_warn_pct": send_policy.WARN_COMPLAINT_PCT,
                            "min_sends": send_policy.PAUSE_MIN_SENDS, "window_days": send_policy.PAUSE_WINDOW_DAYS}}
 
 

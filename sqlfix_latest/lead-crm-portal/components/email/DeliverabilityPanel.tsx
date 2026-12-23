@@ -7,7 +7,7 @@ import { Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
 
 type Report = {
   domain_auth: { domain: string; ok: boolean; spf?: string | null; dmarc?: string | null; dmarc_policy?: string | null; problems: string[] };
-  health: { ok: boolean; reason?: string | null; sends?: number; hard_bounce_pct?: number; complaint_pct?: number; window_days?: number };
+  health: { ok: boolean; reason?: string | null; warning?: string | null; sends?: number; hard_bounce_pct?: number; complaint_pct?: number; window_days?: number };
   thresholds: { hard_bounce_pct: number; complaint_pct: number; min_sends: number; window_days: number };
 };
 
@@ -35,6 +35,7 @@ export function DeliverabilityPanel() {
         {(h.sends ?? 0) < t.min_sends ? ` Rates are judged once ${t.min_sends} emails have gone out.` : ""}
       </p>
       {paused ? <div className="mt-3"><Notice tone="warning">Outreach is paused to protect your sender reputation. It resumes automatically when the rate falls; meanwhile, review where the bounced or complaining addresses came from.</Notice></div> : null}
+      {h.warning === "complaints_rising" ? <div className="mt-3"><Notice tone="warning">{`Spam complaints are rising. Sending pauses at ${t.complaint_pct}%. Send to fewer, better-matched leads until the rate falls.`}</Notice></div> : null}
       {a.problems.length ? <ul className="mt-3 list-disc space-y-1 pl-5 text-[0.8125rem] text-ink-muted">{a.problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
     </Panel>
   );

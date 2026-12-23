@@ -381,6 +381,7 @@ def jitter_seconds() -> float:
 # once the rate falls back (the window moves forward while sending is paused).
 PAUSE_HARD_BOUNCE_PCT = float(os.getenv("AUTO_PAUSE_HARD_BOUNCE_PCT", "2"))
 PAUSE_COMPLAINT_PCT = float(os.getenv("AUTO_PAUSE_COMPLAINT_PCT", "0.3"))
+WARN_COMPLAINT_PCT = float(os.getenv("WARN_COMPLAINT_PCT", "0.1"))
 PAUSE_MIN_SENDS = int(os.getenv("AUTO_PAUSE_MIN_SENDS", "50"))
 PAUSE_WINDOW_DAYS = int(os.getenv("AUTO_PAUSE_WINDOW_DAYS", "14"))
 _health_cache: dict[str, tuple[float, dict]] = {}
@@ -411,8 +412,16 @@ def deliverability_health(tenant_id: str) -> dict:
             reason = "paused_high_bounce_rate"
         elif complaint_pct >= PAUSE_COMPLAINT_PCT:
             reason = "paused_high_complaint_rate"
-    out = {"ok": reason is None, "reason": reason, "sends": sends, "hard_bounces": hard, "complaints": complaints,
+    warning = "complaints_rising" if reason is None and sends >= PAUSE_MIN_SENDS and complaint_pct >= WARN_COMPLAINT_PCT else None
+    out = {"ok": reason is None, "reason": reason, "warning": warning, "sends": sends, "hard_bounces": hard, "complaints": complaints,
            "hard_bounce_pct": hard_pct, "complaint_pct": complaint_pct, "window_days": PAUSE_WINDOW_DAYS}
+    if warning and not (hit and (hit[1].get("warning") or not hit[1].get("ok"))):
+        try:
+            from app.integrations.prod.notifications import notify_sync
+            notify_sync(scope="tenant", tenant_id=tenant_id, kind="sending_warning", severity="warning", title="Spam complaints are rising",
+                        body=f"{complaint_pct}% of {sends} emails were marked as spam in {PAUSE_WINDOW_DAYS} days. Sending pauses at {PAUSE_COMPLAINT_PCT}%.", link="/settings/email")
+        except Exception as exc:
+            logger.debug("complaint warning skipped: %s", exc)
     if reason and not (hit and not hit[1].get("ok")):  # notify on the transition into paused, not on every check
         try:
             from app.integrations.prod.notifications import notify_sync

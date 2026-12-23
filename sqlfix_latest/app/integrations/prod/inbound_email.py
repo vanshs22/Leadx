@@ -228,10 +228,13 @@ async def _handle_bounce_message(tenant_id: str, raw_mime: str, kind: dict, mess
         if seen:
             return {"ok": True, "duplicate": True, "category": "bounce"}
     from app.integrations.prod.imap_inbound import _bounce_tenant
-    hard = bool(failed) and kind["bounce_type"] == "hard" and await _bounce_tenant(raw_mime, failed) == tenant_id
+    ours = bool(failed) and await _bounce_tenant(raw_mime, failed) == tenant_id
+    hard = ours and kind["bounce_type"] == "hard"
     if failed:
         (await aexec(sb.table("email_bounces").insert({
-            "tenant_id": tenant_id, "email": failed, "event_type": "bounce", "bounce_type": kind["bounce_type"],
+            "tenant_id": tenant_id, "email": failed, 
+            # Same words as the SES events, so the bounce rate that pauses sending counts these too. Unproven notices never count.
+            "event_type": "Bounce" if ours else "unproven_bounce", "bounce_type": "Permanent" if kind["bounce_type"] == "hard" else "Transient",
             "diagnostic": f"msgid:{message_id}" if message_id else (subject or "")[:200], "suppressed": hard,
         })))
         if hard:

@@ -578,6 +578,20 @@ export interface LeadDetail {
   activities: Activity[];
   tasks: Task[];
   why_this_lead: WhyThisLead | null;
+  facts?: LeadFacts | null;
+}
+
+export type FactLabel = "mailbox_confirmed" | "found_on_website" | "public_listing" | "guess" | "unknown";
+export interface FactContact { value: string; label: FactLabel; primary: boolean; general: boolean; source: string; page?: string | null; person?: string | null; observed_at?: string | null }
+export interface LeadFacts {
+  emails: FactContact[];
+  phones: FactContact[];
+  people: { name: string; title?: string | null; email?: string | null; page?: string | null }[];
+  hours: string[];
+  services: string[];
+  gaps: { field: string; reason: string }[];
+  pages: { read: number; failed: number; skipped: number };
+  checked_at?: string | null;
 }
 
 /** GET /crm/{tenant}/branding — selected columns of `tenants` */

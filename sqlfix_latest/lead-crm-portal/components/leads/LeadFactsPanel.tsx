@@ -1,0 +1,73 @@
+import type { FactContact, FactLabel, LeadFacts } from "@/lib/api";
+import { CopyButton } from "@/components/ui/CopyButton";
+import { Badge, Panel } from "@/components/ui/Primitives";
+
+export const FACT_LABEL: Record<FactLabel, string> = {
+  mailbox_confirmed: "Mailbox confirmed", found_on_website: "Found on website", public_listing: "Public listing", guess: "Guess", unknown: "Source unknown",
+};
+const FIELD: Record<string, string> = { email: "Email", phone: "Phone", owner_name: "Owner", address: "Address", hours: "Opening hours" };
+const REASON: Record<string, string> = {
+  not_on_site: "not on the website", site_refused: "the website refused our request", site_unreachable: "the website did not answer",
+  page_failed: "a page that may have it did not load", rejected_as_wrong: "found one, but it belongs to someone else",
+};
+
+function Page({ url }: { url?: string | null }) {
+  if (!url) return null;
+  let path = url;
+  try { path = new URL(url).pathname; } catch { return null; }
+  return <a className="link min-w-0 truncate text-xs" href={url} target="_blank" rel="noreferrer" title={url}>{path === "/" ? "homepage" : path}</a>;
+}
+
+function Contacts({ title, rows }: { title: string; rows: FactContact[] }) {
+  if (!rows.length) return null;
+  return (
+    <div>
+      <h3 className="label">{title}</h3>
+      <ul className="mt-1.5 divide-y divide-line">
+        {rows.map((c) => (
+          <li key={c.value} className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5 text-[0.8125rem]">
+            <span className="min-w-0 break-all font-medium text-ink">{c.value}</span><CopyButton value={c.value} />
+            {c.person ? <span className="text-ink-muted">{c.person}</span> : c.general ? <span className="text-ink-muted">Company inbox</span> : null}
+            <Badge tone={c.label === "mailbox_confirmed" ? "success" : "neutral"}>{FACT_LABEL[c.label]}</Badge>
+            <Page url={c.page} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Every contact, person and fact found for a lead, with its source page, and the reason for anything missing. */
+export function LeadFactsPanel({ facts: f }: { facts: LeadFacts }) {
+  const pages = `${f.pages.read} ${f.pages.read === 1 ? "page" : "pages"} read${f.pages.failed ? `, ${f.pages.failed} did not load` : ""}${f.pages.skipped ? `, ${f.pages.skipped} less relevant skipped` : ""}`;
+  const when = f.checked_at ? ` Checked ${new Date(f.checked_at).toLocaleDateString()}.` : "";
+  return (
+    <Panel title="What we found" description={f.pages.read ? `${pages}.${when}` : `The website could not be read.${when}`} id="lead-facts">
+      <div className="space-y-4">
+        <Contacts title="Emails" rows={f.emails} />
+        <Contacts title="Phones" rows={f.phones} />
+        {f.people.length ? (
+          <div>
+            <h3 className="label">People</h3>
+            <ul className="mt-1.5 grid gap-x-6 sm:grid-cols-2">
+              {f.people.map((p) => (
+                <li key={p.name} className="min-w-0 border-t border-line py-1.5 text-[0.8125rem]">
+                  <div className="truncate font-medium text-ink" title={p.name}>{p.name}</div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-ink-muted">{p.title ? <span className="min-w-0 truncate" title={p.title}>{p.title}</span> : null}{p.email ? <a className="link break-all" href={`mailto:${p.email}`}>{p.email}</a> : null}<Page url={p.page} /></div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {f.services.length ? <div><h3 className="label">Services</h3><p className="mt-1 text-[0.8125rem] text-ink-muted">{f.services.join(", ")}</p></div> : null}
+        {f.hours.length ? <div><h3 className="label">Opening hours</h3><p className="mt-1 text-[0.8125rem] tabular-nums text-ink-muted">{f.hours.join(", ")}</p></div> : null}
+        {f.gaps.length ? (
+          <div>
+            <h3 className="label">Not found</h3>
+            <ul className="mt-1 space-y-0.5 text-[0.8125rem] text-ink-muted">{f.gaps.map((g) => <li key={g.field}><span className="font-medium text-ink">{FIELD[g.field] || g.field}</span>: {REASON[g.reason] || g.reason}</li>)}</ul>
+          </div>
+        ) : null}
+      </div>
+    </Panel>
+  );
+}
