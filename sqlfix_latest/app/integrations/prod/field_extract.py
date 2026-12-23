@@ -307,6 +307,7 @@ _UP, _LOW = "A-ZÀ-ÖØ-ÞŁŚŻŽŠČ", "a-zß-öø-ÿāăąćčďđēęěğī�
 _NAME_WORD = rf"(?:Mc|Mac|De|Di|O['’]|D['’])?[{_UP}][{_LOW}]+(?:[-'’][{_UP}][{_LOW}]+)?"
 _NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD}){{0,2}}(?![\w'’])"
 _NOT_NAME = {
+    "pay", "online", "national", "reputation", "individual",
     "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
     "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",
     "contact", "welcome", "meet", "texas", "austin", "nashville", "memphis", "tennessee", "north", "south", "east", "west", "american",
@@ -367,7 +368,7 @@ def _clean_person(name: str, page: str = "") -> str | None:
         # "Dr. Ortiz" alone is a surname without a first name: not enough to personalise on.
         return None
     # "Corrin Hatala President-Elect": a job title glued to the name. Real hyphenated surnames carry none of these.
-    if any(x.lower().strip(".,") in _NOT_NAME or {"president", "elect"} & set(x.lower().split("-")) for x in parts):
+    if any(x.lower().strip(".,") in _NOT_NAME or {"president", "elect", "founder"} & set(x.lower().split("-")) for x in parts):
         return None
     if not all(re.fullmatch(rf"{_NAME_WORD}|[A-Z]\.", x) for x in parts):
         return None

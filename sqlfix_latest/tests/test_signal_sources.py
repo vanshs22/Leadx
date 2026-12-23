@@ -54,3 +54,15 @@ def test_a_job_word_stuck_to_a_name_is_removed():
 def test_vendor_partners_and_glued_titles_are_not_owners(html):
     from app.integrations.prod.field_extract import extract_all
     assert not [p["name"] for p in extract_all(html, "https://acmelaw.com")["people"] if "Schein" in p["name"] or "Elect" in p["name"]]
+
+
+@pytest.mark.parametrize("html", [
+    "<h4>Pay Online</h4><p>Doctors &amp; Staff</p>",
+    "<h4>National Reputation Individual</h4><p>Partner</p>",
+    "<h4>Joseph Cordell Co-Founder</h4><p>Principal</p>",
+    "<h4>Jennifer Captain</h4><p>Director of Operations</p>"])
+def test_slogans_glued_titles_and_department_heads_are_not_owners(html):
+    from app.integrations.prod.enricher import _pick_owner
+    from app.integrations.prod.field_extract import extract_all
+    owner = _pick_owner(extract_all(html, "https://acmelaw.com")["people"], "Acme Law")
+    assert owner is None or owner == "Joseph Cordell"

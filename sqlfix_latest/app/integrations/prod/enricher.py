@@ -445,6 +445,7 @@ def _pick_owner(people: list[dict], company: str = "") -> Optional[str]:
             return 0
         if re.search(r"\bmanaging (partner|director|member)\b", title, re.I):
             return 1
+        title = re.sub(r"(?i)\bdirector of [a-z]+", "", title)  # "Director of Operations" runs a department, not the firm
         return 2 if re.search(r"\bdr\b|dentist|doctor|physician|\bdirector\b|\bpartner\b", title, re.I) else 9
     ranked = sorted((p for p in people if p.get("name") and rank(p) < 9), key=rank)
     if not ranked:
