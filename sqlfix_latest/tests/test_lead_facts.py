@@ -29,3 +29,13 @@ def test_people_pages_and_open_gaps_are_shown():
 def test_a_lead_enriched_before_this_existed_still_opens():
     f = build_facts({"email": "a@acme.com"}, None)
     assert f["emails"][0]["label"] == "unknown" and f["people"] == [] and f["gaps"] == []
+
+
+def test_disagreeing_owner_and_address_show_both_and_matches_stay_quiet():
+    from app.integrations.prod.lead_facts import build_facts
+    raw = {"owner_name": "Sarah Lee", "address_parsed": {"streetAddress": "40 Court Street", "addressLocality": "Boston", "postalCode": "02108"}}
+    facts = build_facts({"owner_name": "John Roe", "address": "12 Elm St, Boston MA"}, {"raw_extraction": raw})
+    assert [(c["field"], c["kept"], c["other"]) for c in facts["conflicts"]] == [
+        ("owner_name", "John Roe", "Sarah Lee"), ("address", "12 Elm St, Boston MA", "40 Court Street, Boston, 02108")]
+    same = build_facts({"owner_name": "Dr. Sarah M. Lee", "address": "40 Court St, Boston MA 02108"}, {"raw_extraction": raw})
+    assert same["conflicts"] == []

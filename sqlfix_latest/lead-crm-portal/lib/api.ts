@@ -590,6 +590,7 @@ export interface LeadFacts {
   hours: string[];
   services: string[];
   gaps: { field: string; reason: string }[];
+  conflicts?: { field: string; kept: string; other: string }[];
   pages: { read: number; failed: number; skipped: number };
   checked_at?: string | null;
 }

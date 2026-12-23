@@ -61,6 +61,12 @@ export function LeadFactsPanel({ facts: f }: { facts: LeadFacts }) {
         ) : null}
         {f.services.length ? <div><h3 className="label">Services</h3><p className="mt-1 text-[0.8125rem] text-ink-muted">{f.services.join(", ")}</p></div> : null}
         {f.hours.length ? <div><h3 className="label">Opening hours</h3><p className="mt-1 text-[0.8125rem] tabular-nums text-ink-muted">{f.hours.join(", ")}</p></div> : null}
+        {f.conflicts?.length ? (
+          <div>
+            <h3 className="label">Sources disagree</h3>
+            <ul className="mt-1 space-y-0.5 text-[0.8125rem] text-ink-muted">{f.conflicts.map((c) => <li key={c.field}><span className="font-medium text-ink">{FIELD[c.field] || c.field}</span>: this lead has {c.kept}; the website says {c.other}</li>)}</ul>
+          </div>
+        ) : null}
         {f.gaps.length ? (
           <div>
             <h3 className="label">Not found</h3>

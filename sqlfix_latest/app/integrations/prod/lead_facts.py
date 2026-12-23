@@ -3,6 +3,7 @@
 Labels never claim more than was checked: "mailbox_confirmed" needs a recorded mailbox check for that exact address."""
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from app.integrations.prod.contact_state import VALID
@@ -42,6 +43,20 @@ def _contacts(kind: str, raw: dict, primary: Optional[str], confirmed: set[str])
     return sorted(rows, key=lambda r: not r["primary"])[:20]
 
 
+def _conflicts(lead: dict, raw: dict) -> list[dict]:
+    """Where the website says something else than what the lead holds. The lead's value stays; the other one is shown beside it."""
+    out = []
+    words = lambda name: {w for w in re.findall(r"\w+", str(name).lower()) if len(w) > 1 and w != "dr"}
+    mine, theirs = lead.get("owner_name"), raw.get("owner_name")
+    if mine and theirs and not (words(mine) <= words(theirs) or words(theirs) <= words(mine)):
+        out.append({"field": "owner_name", "kept": mine, "other": theirs})
+    site = raw.get("address_parsed") or {}
+    number = re.match(r"\s*(\d+)", str(site.get("streetAddress") or ""))
+    if lead.get("address") and number and number.group(1) not in re.findall(r"\d+", str(lead["address"])):
+        out.append({"field": "address", "kept": lead["address"], "other": ", ".join(str(site[k]) for k in ("streetAddress", "addressLocality", "addressRegion", "postalCode") if site.get(k))})
+    return out
+
+
 def build_facts(lead: dict[str, Any], enrichment: Optional[dict], observations: Optional[list[dict]] = None) -> dict[str, Any]:
     enrichment = enrichment or {}
     raw = enrichment.get("raw_extraction") if isinstance(enrichment.get("raw_extraction"), dict) else {}
@@ -55,6 +70,7 @@ def build_facts(lead: dict[str, Any], enrichment: Optional[dict], observations: 
         "people": [{k: p.get(k) for k in ("name", "title", "email", "page")} for p in raw.get("people") or [] if p.get("name")][:40],
         "hours": [str(h) for h in hours if isinstance(h, str)][:7] if isinstance(hours, list) else [hours] if isinstance(hours, str) else [],
         "services": [str(s) for s in enrichment.get("services") or []][:20],
+        "conflicts": _conflicts(lead, raw),
         # a value found elsewhere (listing, search) closes the gap even when the website lacked it
         "gaps": [{"field": f, "reason": r} for f, r in (raw.get("gaps") or {}).items() if not have.get(f)],
         "pages": {"read": crawl.get("pages_crawled") or 0, "failed": len(crawl.get("failed") or []), "skipped": crawl.get("skipped") or 0},
