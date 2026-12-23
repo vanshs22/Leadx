@@ -21,6 +21,12 @@ INDUSTRY_KEYWORDS = {
 }
 
 
+def _probable_email(lead: dict) -> bool:
+    """Own-domain MX-confirmed email, via the same rule the quality gate uses (contact_state), so the two cannot disagree."""
+    from app.integrations.prod.contact_state import email_level
+    return email_level(lead) == "probable"
+
+
 def score_lead_v3(
     lead: dict,
     industry: str = "medspa",
@@ -77,6 +83,11 @@ def score_lead_v3(
     elif lead.get("email") and (lead.get("email_mx_ok") is False or email_invalid):
         parts["email"] = 0
         reasons.append("0 email (invalid/no MX)")
+    elif lead.get("email") and not email_invalid and _probable_email(lead):
+        # Found on the business's own site, on its own domain, MX confirmed, and SMTP could not be probed (port 25 is blocked on most
+        # hosts). That is real evidence of a live mailbox; 10 points made tier A unreachable without a paid verifier.
+        parts["email"] = 16
+        reasons.append("+16 email (own-domain, MX confirmed)")
     elif lead.get("email"):
         parts["email"] = 10
         reasons.append("+10 email (unverified MX)")

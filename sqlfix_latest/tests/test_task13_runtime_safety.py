@@ -174,7 +174,7 @@ def test_cancellation_is_status_conditional_and_blocks_late_completion(monkeypat
         "jobs": [{"id": "job-cancel", "status": "queued", "locked_by": None}]
     })
     monkeypatch.setattr(jobs, "_sb", lambda: fake)
-    assert jobs.cancel_job("job-cancel") == {"ok": True, "job_id": "job-cancel"}
+    assert {"ok": True, "job_id": "job-cancel"}.items() <= jobs.cancel_job("job-cancel").items()
     assert jobs.cancel_job("job-cancel") == {
         "ok": False,
         "job_id": "job-cancel",

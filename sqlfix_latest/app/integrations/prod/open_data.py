@@ -34,6 +34,15 @@ TAXONOMY = {
     "wellness": ["chiropract", "massage", "acupunct", "wellness", "physical_therapy"],
     "saas": ["software", "computer", "it_service", "internet"],
 }
+# Category fragments confirmed against the live Overture release (Austin bbox). Keyed by industry_terms.canonical() with spaces removed.
+TAXONOMY_EXTRA = {
+    "electrician": ["electrician"], "landscaper": ["landscaping", "lawn", "tree_service"], "cleaning": ["cleaning_service", "home_cleaning", "janitorial"],
+    "pestcontrol": ["pest_control"], "painter": ["painting"], "generalcontractor": ["contractor", "home_improvement"], "flooring": ["flooring"],
+    "locksmith": ["locksmith"], "veterinarian": ["veterinarian", "animal_hospital"], "realestate": ["real_estate_agent", "real_estate_service"],
+    "accountant": ["accountant", "tax_service"], "insurance": ["insurance_agency"], "marketingagency": ["marketing_agency", "advertising_agency", "web_designer"],
+    "itservices": ["it_service", "computer_repair"], "towing": ["towing_service"], "photographer": ["photography_service", "photographer"],
+    "daycare": ["child_care", "day_care", "preschool"], "restaurant": ["restaurant"], "chiropractor": ["chiropract"], "dentist": ["dentist", "dental"],
+}
 _ALIASES = {"dentist": "dental", "dentists": "dental", "dental clinic": "dental", "med spa": "medspa", "medical spa": "medspa",
             "hair salon": "salon", "fitness": "gym", "plumber": "plumbing", "roofer": "roofing", "law firm": "lawyer",
             "attorney": "lawyer", "hvac contractor": "hvac", "software": "saas"}
@@ -47,9 +56,16 @@ def taxonomy_terms(industry: str) -> list[str]:
     key = _ALIASES.get(key, key.replace(" ", ""))
     if key in TAXONOMY:
         return TAXONOMY[key]
-    # unknown vertical: match its own words as taxonomy fragments (e.g. "pet groomer" -> pet_groomer, groomer)
-    words = [w for w in re.split(r"[^a-z0-9]+", (industry or "").lower()) if len(w) > 3]
-    return list(dict.fromkeys(["_".join(words)] + words if words else []))
+    from app.integrations.prod.industry_terms import canonical
+    extra = TAXONOMY_EXTRA.get(canonical(industry).replace(" ", ""))
+    if extra:
+        return extra
+    # Unknown vertical: its own name as a taxonomy fragment ("pet groomer" -> pet_groomer). Splitting a multi-word name into single words
+    # matched unrelated categories ("lawn care" -> %care% -> healthcare), so only a one-word industry is also tried as a bare word.
+    all_words = [w for w in re.split(r"[^a-z0-9]+", (industry or "").lower()) if w]
+    if not all_words:
+        return []
+    return list(dict.fromkeys(["_".join(all_words)] + ([all_words[0]] if len(all_words) == 1 and len(all_words[0]) > 3 else [])))
 
 
 async def latest_release() -> str:

@@ -1627,8 +1627,13 @@ async def run_job(job: dict) -> dict:
         payload["tenant_id"] = job_tenant
 
     async def monitor_cancellation() -> None:
+        # Same-process cancels wake us instantly via _signal_cancellation; this DB poll only catches cancels issued
+        # from another process, so it backs off after the first seconds (it was 2 queries/s for the whole run).
+        pinned = os.getenv("JOB_CANCEL_POLL_SECONDS")
+        started = time.monotonic()
         while not cancellation_event.is_set():
-            await asyncio.sleep(float(os.getenv("JOB_CANCEL_POLL_SECONDS", "0.5")))
+            fast = time.monotonic() - started < 10
+            await asyncio.sleep(float(pinned) if pinned else (0.5 if fast else 3.0))
             current = await asyncio.to_thread(get_job, str(job.get("id") or ""))
             if current and (str(current.get("status") or "").lower() in {"cancel_requested", "cancelled"} or current.get("cancellation_requested_at")):
                 cancellation_event.set()

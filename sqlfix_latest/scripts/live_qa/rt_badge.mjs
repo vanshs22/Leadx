@@ -1,0 +1,12 @@
+import { chromium } from "@playwright/test";
+const BASE = "http://127.0.0.1:3111";
+const b = await chromium.launch({ args: ["--no-sandbox"] });
+const page = await (await b.newContext({ viewport: { width: 1360, height: 860 } })).newPage();
+const ws = []; page.on("websocket", (w) => { ws.push(w.url().split("?")[0].slice(0, 70)); });
+const badge = async () => (await page.locator("text=/^(Live|Connecting|Reconnecting|Offline)$/").first().innerText({ timeout: 4000 }).catch(() => "n/a"));
+await page.goto(BASE + "/login"); await page.fill("#login-email", process.env.QA_EMAIL); await page.fill("#login-password", process.env.QA_PASSWORD);
+await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login")), page.click("button[type=submit]")]);
+await page.waitForTimeout(6000); console.log("right after login   ->", await badge(), "| websockets:", ws.length);
+await page.reload({ waitUntil: "load" }); await page.waitForTimeout(8000); console.log("after full reload   ->", await badge(), "| websockets so far:", ws.length);
+await page.goto(BASE + "/leads", { waitUntil: "load" }); await page.waitForTimeout(8000); console.log("fresh navigation    ->", await badge());
+await b.close();

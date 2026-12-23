@@ -506,6 +506,9 @@ async def list_leads(
         q = q.limit(limit)
         r = q.execute()
         rows = r.data or []
+        from app.integrations.prod.contact_state import contact_readiness
+        for _row in rows:  # one definition of "can I email this lead": the one the send gate enforces
+            _row["contact_readiness"] = contact_readiness(_row)
         next_cursor = None
         if cursor and rows or (sort_field == "delivered_at" and len(rows) == limit):
             last = rows[-1] if rows else None
@@ -1656,7 +1659,7 @@ def crm_icp_weights(tenant_id: UUID, body: CrmWeightsBody):
         raise HTTPException(404, "icp not found")
     base = rows[0].get("weights") or {}
     base.update(body.weights or {})
-    sb.table("icp_profiles").update({"weights": base, "client_weight_overrides": body.weights}).eq("id", body.icp_id).execute()
+    sb.table("icp_profiles").update({"weights": base, "client_weight_overrides": body.weights}).eq("id", body.icp_id).eq("tenant_id", str(tenant_id)).execute()
     return {"ok": True, "weights": base}
 
 
@@ -1930,8 +1933,13 @@ def crm_list_sequences(tenant_id: UUID, ctx: TenantContext = Depends(require_ten
     seqs = sb.table("email_sequences").select("*").eq("tenant_id", str(tenant_id)).order("created_at", desc=True).execute().data or []
     for s in seqs:
         s["steps"] = sb.table("email_sequence_steps").select("*").eq("sequence_id", s["id"]).order("step_number").execute().data or []
-        counts = sb.table("email_sequence_enrollments").select("status").eq("sequence_id", s["id"]).execute().data or []
+        counts = sb.table("email_sequence_enrollments").select("id,assignment_id,status").eq("sequence_id", s["id"]).execute().data or []
         s["enrollment_counts"] = {k: sum(1 for c in counts if c["status"] == k) for k in {"active", "completed", "stopped_reply", "stopped_optout", "stopped_manual"}}
+        try:
+            from app.integrations.prod.sequences import sequence_stats
+            s["stats"] = sequence_stats(sb, str(tenant_id), counts)
+        except Exception as exc:  # stats are a read-only extra; the list still loads without them
+            logger.warning("sequence stats unavailable for %s: %s", s["id"], type(exc).__name__)
     return {"sequences": seqs}
 
 
@@ -2329,6 +2337,21 @@ def crm_search_quota(tenant_id: UUID, requested: int = Query(0, ge=0, le=MAX_LEA
 def _public_ses_status(status: dict) -> dict:
     """Expose only non-secret SES readiness fields to tenant clients."""
     return {key: status[key] for key in ("ok", "ready", "reason", "message", "region") if key in status}
+
+
+@router.get("/{tenant_id}/deliverability")
+def get_deliverability(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
+    """Sending-domain DNS checks plus the bounce/complaint rates that pause sending automatically."""
+    from app.middleware.auth import assert_tenant_match
+    from app.integrations.prod import send_policy, sender_auth
+    from app.integrations.prod.email_outreach import tenant_from_email
+    assert_tenant_match(ctx, tenant_id)
+    tid = str(ctx.tenant_id)
+    domain = send_policy.sending_domain(tenant_from_email(tid) or "")
+    health = send_policy.deliverability_health(tid)
+    return {"ok": True, "domain_auth": sender_auth.check_domain(domain), "health": health,
+            "thresholds": {"hard_bounce_pct": send_policy.PAUSE_HARD_BOUNCE_PCT, "complaint_pct": send_policy.PAUSE_COMPLAINT_PCT,
+                           "min_sends": send_policy.PAUSE_MIN_SENDS, "window_days": send_policy.PAUSE_WINDOW_DAYS}}
 
 
 @router.get("/{tenant_id}/email-settings")

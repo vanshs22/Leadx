@@ -19,12 +19,20 @@ def test_task6_current_chain_and_bundle_names_are_authoritative():
     assert "duplicate_constraint_risk" not in codes
 
 
-def test_task6_current_preflight_records_recovery_gaps_without_applying_sql():
-    report = run_preflight(ROOT)
+def test_task6_current_preflight_records_recovery_gaps_without_applying_sql(tmp_path):
+    # Empty per-migration metadata must still be reported as gaps (the detector), while the committed metadata passes.
+    import json
+
+    empty = tmp_path / "recovery.json"
+    meta = json.loads((ROOT / "MIGRATION_RECOVERY.json").read_text(encoding="utf-8"))
+    meta["migrations"] = {}
+    empty.write_text(json.dumps(meta), encoding="utf-8")
+    report = run_preflight(ROOT, recovery_metadata=empty)
     gaps = [finding for finding in report.blockers if finding.code == "migration_recovery_metadata_gap"]
     assert gaps
     assert any("20261030000600_leadx_product_state_authority.sql" in item.evidence for item in gaps)
     assert all("no Supabase connection" not in finding.message.lower() for finding in report.findings)
+    assert run_preflight(ROOT).ok
 
 
 def test_task6_disposable_snapshot_rejects_history_drift_duplicate_objects_and_existing_rows(tmp_path):

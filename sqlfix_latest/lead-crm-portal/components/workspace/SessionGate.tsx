@@ -109,8 +109,22 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // A verified self-serve signup has no workspace yet: create its Free workspace and start onboarding.
+        if (!cancelled && (lastError.includes("403") || /not a member/i.test(lastError))) {
+          const csrf = document.cookie.split(";").map((x) => x.trim()).find((x) => x.startsWith("leadx_csrf="))?.slice("leadx_csrf=".length) || "";
+          const created = await fetchWithTimeout(`${bases[0]}/auth/workspace`, {
+            method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}",
+          }, 8000).catch(() => null);
+          const body = created ? await created.json().catch(() => ({})) : {};
+          if (created?.ok && body.tenant_id) {
+            window.location.replace(body.created ? "/onboarding" : window.location.pathname);
+            return;
+          }
+          if (created?.status === 409) lastError = String(body.detail || body.error || lastError);
+        }
+
         if (!cancelled) {
-          setError(lastError.includes("403") || /not a member/i.test(lastError)
+          setError(/pending team invite/i.test(lastError) ? lastError : lastError.includes("403") || /not a member/i.test(lastError)
             ? "Your login is valid, but it is not linked to a client workspace."
             : "We couldn't connect your client workspace.");
           beginTenantSwitch(getTenantId());

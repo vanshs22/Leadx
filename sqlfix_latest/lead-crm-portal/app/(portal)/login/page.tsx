@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithPassword } from "@/lib/auth";
 import { isLocalAuthProfile } from "@/lib/config";
@@ -12,6 +12,12 @@ export default function ClientLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("email")) setEmail(q.get("email") || "");
+    setNotice(q.get("reset") ? "Password updated. Sign in with your new password." : q.get("verified") ? "Email verified. Sign in to set up your workspace." : "");
+  }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -42,7 +48,7 @@ export default function ClientLoginPage() {
             <span className="auth-logo">LX</span>
             <h1 className="auth-title">Welcome back</h1>
             <p className="auth-copy">
-              {isLocalAuthProfile() ? "Local validation mode: use local@example.test with the synthetic password." : "Sign in with the email and password your agency admin gave you."}
+              {isLocalAuthProfile() ? "Local validation mode: use local@example.test with the synthetic password." : "Sign in to your LeadX workspace."}
             </p>
           </div>
           <div>
@@ -58,7 +64,10 @@ export default function ClientLoginPage() {
             />
           </div>
           <div>
-            <label htmlFor="login-password" className="field-label">Password</label>
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="login-password" className="field-label">Password</label>
+              <a href="/forgot-password" className="link text-xs">Forgot password?</a>
+            </div>
             <input
               id="login-password"
               type="password"
@@ -69,6 +78,7 @@ export default function ClientLoginPage() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
+          {notice ? <p role="status" className="notice notice-success">{notice}</p> : null}
           {error ? <p role="alert" className="notice notice-danger">{error}</p> : null}
           <button
             type="submit"
@@ -79,7 +89,7 @@ export default function ClientLoginPage() {
           </button>
           <div className="soft-divider" />
           <p className="text-center text-xs text-ink-faint">
-            Operator?{" "}
+            New to LeadX? <a href="/signup" className="link">Create an account</a> · Operator?{" "}
             <a href="/admin/login" className="link">
               Admin login
             </a>

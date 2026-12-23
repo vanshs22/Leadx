@@ -64,6 +64,7 @@ def _readiness_contract() -> None:
     from fastapi.testclient import TestClient
 
     from app import app_service
+    from app.integrations.prod import scale_control  # noqa: F401  # import before patching: it binds get_supabase at module level
     from app.memory import supabase_client
 
     def unavailable_database():

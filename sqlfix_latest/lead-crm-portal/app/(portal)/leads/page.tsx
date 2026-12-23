@@ -96,6 +96,14 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
           {phone ? <div className="flex min-w-0 items-center gap-1"><a className="truncate font-medium tabular-nums text-brand-700 hover:underline dark:text-brand-300" title={phone} href={`tel:${phone}`}>{phone}</a><CopyButton value={phone} /></div> : null}
           {email ? <div className="flex min-w-0 items-center gap-1"><a className="truncate text-ink-muted hover:text-ink hover:underline" title={email} href={`mailto:${email}`}>{email}</a><CopyButton value={email} /></div> : null}
           {!phone && !email ? <span className="text-ink-faint">No contact on file</span> : null}
+          {lead.contact_readiness ? (
+            <span
+              title={lead.contact_readiness.reason}
+              className={`inline-flex items-center rounded px-1.5 py-0.5 text-[0.6875rem] font-medium ${lead.contact_readiness.channel === "email_ready" ? "bg-signal-50 text-signal-700 dark:bg-signal-400/10 dark:text-signal-300" : lead.contact_readiness.channel === "call_ready" ? "bg-brand-50 text-brand-700 dark:bg-brand-400/10 dark:text-brand-300" : "bg-surface-3 text-ink-muted"}`}
+            >
+              {lead.contact_readiness.channel === "email_ready" ? "Email-ready" : lead.contact_readiness.channel === "call_ready" ? "Call-ready" : "Needs contact"}
+            </span>
+          ) : null}
         </div>
       </td>
       <td className={`!py-2.5 text-right font-semibold tabular-nums ${Number(score) >= 85 ? "text-signal-700 dark:text-signal-300" : "text-ink"}`}>{typeof score === "number" ? score : "—"}</td>

@@ -218,10 +218,48 @@ def _inside_campaign_window(policy: dict) -> bool:
 @to_async
 def _reply_requires_stop(tenant_id: str, assignment_id: str, stop_on_reply: bool = True) -> bool:
     rows = (_sb().table("email_replies").select("category")
-            .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id)
-            .in_("category", ["positive", "negative", "opt_out"]).limit(20)
+            .eq("tenant_id", tenant_id).eq("assignment_id", assignment_id).limit(50)
             .execute().data or [])
-    return any(row.get("category") == "opt_out" or stop_on_reply for row in rows)
+    # Any reply from a person stops the sequence: "question" and "unclassified" used to keep sending follow-ups to someone
+    # who had already answered. Out-of-office and bounce notices are machine mail and do not count as a reply.
+    human = [r for r in rows if str(r.get("category") or "").lower() not in {"auto_reply", "bounce", "hard_bounce", "soft_bounce"}]
+    return any(r.get("category") == "opt_out" or stop_on_reply for r in human)
+
+
+def sequence_stats(sb, tenant_id: str, enrollments: list[dict]) -> dict:
+    """Outcome rates per sequence, judged on contacted leads: replies are the signal that matters (opens are unreliable)."""
+    ids = [e["id"] for e in enrollments if e.get("id")]
+    sends = (sb.table("email_sequence_sends").select("enrollment_id").in_("enrollment_id", ids).eq("status", "sent").execute().data or []) if ids else []
+    contacted = {r["enrollment_id"] for r in sends}
+    assignments = {e["assignment_id"] for e in enrollments if e.get("id") in contacted and e.get("assignment_id")}
+    replies = (sb.table("email_replies").select("assignment_id,category").eq("tenant_id", tenant_id)
+               .in_("assignment_id", sorted(assignments)).execute().data or []) if assignments else []
+    human = [r for r in replies if str(r.get("category") or "") not in {"auto_reply", "bounce", "hard_bounce", "soft_bounce"}]
+    replied = {r["assignment_id"] for r in human}
+    positive = {r["assignment_id"] for r in human if r.get("category") == "positive"}
+    bounced = sum(1 for e in enrollments if e.get("status") == "stopped_bounce")
+    n = len(contacted)
+    pct = lambda x: round(100 * x / n, 1) if n else None  # noqa: E731
+    return {"sent": len(sends), "contacted": n, "replied": len(replied), "positive": len(positive), "bounced": bounced,
+            "reply_rate": pct(len(replied)), "positive_rate": pct(len(positive)), "bounce_rate": pct(bounced)}
+
+
+async def _thread_of_first_email(enrollment_id: str, tenant_id: str) -> tuple[Optional[str], dict]:
+    """("Re: <first subject>", In-Reply-To/References headers) so follow-ups land in the same conversation as the first email.
+
+    Sent as separate threads, each follow-up looked like a new cold email and lost the context of the first one."""
+    from app.integrations.prod.email_outreach import rfc_message_id
+    first = ((await aexec(_sb().table("email_sequence_sends").select("provider,provider_id").eq("enrollment_id", enrollment_id)
+              .eq("step_number", 1).eq("status", "sent").limit(1))).data or [])
+    if not first or not first[0].get("provider_id"):
+        return None, {}
+    pid = str(first[0]["provider_id"])
+    sent = ((await aexec(_sb().table("email_sends").select("subject").eq("tenant_id", tenant_id).eq("provider_id", pid).limit(1))).data or [])
+    subject = str((sent[0] if sent else {}).get("subject") or "").strip()
+    mid = await rfc_message_id(str(first[0].get("provider") or ""), pid)
+    if subject and not subject.lower().startswith("re:"):
+        subject = f"Re: {subject}"
+    return (subject or None), ({"In-Reply-To": mid, "References": mid} if mid else {})
 
 
 @to_async
@@ -301,6 +339,35 @@ def _finish_step(send_id: str, result: dict) -> None:
         "error": (result.get("error") or "")[:1000] or None,
         "sent_at": _iso(_now()) if result.get("ok") else None,
     }).eq("id", send_id).execute()
+
+
+async def reap_stuck_sending(older_than_minutes: int = 15, limit: int = 200) -> dict:
+    """Recover enrollments a crashed worker left in 'sending'.
+
+    A worker claims an enrollment (active -> sending) before the provider call. If it dies in between, nothing ever moved it back, so the
+    lead was stranded. Safe resolution, decided by the durable send record: sent -> advance exactly as the happy path would (never send
+    again); sending or none -> release to active so the unique per-step record keeps the retry idempotent."""
+    sb = _sb()
+    cutoff = _iso(_now() - timedelta(minutes=max(1, int(older_than_minutes))))
+    stuck = ((await aexec(sb.table("email_sequence_enrollments").select("id,sequence_id,current_step,campaign_id,locked_at")
+              .eq("status", "sending").lt("locked_at", cutoff).limit(max(1, min(int(limit), 1000))))).data or [])
+    released = advanced = 0
+    for enr in stuck:
+        step_no = int(enr.get("current_step") or 0) + 1
+        rec = ((await aexec(sb.table("email_sequence_sends").select("status").eq("enrollment_id", enr["id"]).eq("step_number", step_no).limit(1))).data or [])
+        if rec and rec[0].get("status") == "sent":
+            following = ((await aexec(sb.table("email_sequence_steps").select("step_number,delay_days").eq("sequence_id", enr["sequence_id"]).eq("step_number", step_no + 1).limit(1))).data or [])
+            update = {"current_step": step_no, "locked_at": None, "locked_by": None, "last_error": "recovered_after_worker_crash"}
+            if following:
+                update.update(status="active", next_send_at=_iso(_now() + timedelta(days=max(int(following[0].get("delay_days") or 0), MIN_FOLLOWUP_GAP_DAYS if enr.get("campaign_id") else 0))))
+            else:
+                update.update(status="completed", next_send_at=None)
+            advanced += 1
+        else:
+            update = {"status": "active", "locked_at": None, "locked_by": None, "next_send_at": _iso(_now()), "last_error": "released_after_worker_crash"}
+            released += 1
+        (await aexec(sb.table("email_sequence_enrollments").update(update).eq("id", enr["id"]).eq("status", "sending")))
+    return {"stuck": len(stuck), "released": released, "advanced": advanced}
 
 
 async def process_due_sends(limit: int = 200) -> dict:
@@ -394,10 +461,10 @@ async def process_due_sends(limit: int = 200) -> dict:
 
             lead = await _lead_for_assignment(enr["assignment_id"])
             if enr.get("campaign_id") and bool(campaign_policy.get("require_verified_email", True)):
-                verified = (
-                    lead.get("email_valid") is True
-                    or str(lead.get("email_status") or "").lower() in {"valid", "deliverable", "probable"}
-                )
+                # One definition of "verified" (contact_state.email_level) over the evidence the pipeline actually stored.
+                from app.integrations.prod.contact_state import email_level
+                from app.integrations.prod.email_outreach import load_email_evidence
+                verified = email_level(await load_email_evidence(lead)) is not None
                 if not verified:
                     (await offload(_defer, enr["id"], _iso(_now() + timedelta(hours=6)), "campaign_verified_email_required"))
                     deferred += 1
@@ -409,11 +476,13 @@ async def process_due_sends(limit: int = 200) -> dict:
                     (await aexec(_sb().table("email_sequence_enrollments").update({"status": "stopped_manual", "next_send_at": None, "last_error": "eu_uk_excluded", "locked_at": None, "locked_by": None}).eq("id", enr["id"]).eq("status", "sending")))
                     stopped += 1
                     continue
-            if enr.get("campaign_id") and enr.get("ai_copy_enabled") and not campaign_policy.get("auto_send"):
-                # Approval mode: AI drafts wait in campaign_email_copies until the operator approves them.
+            if enr.get("campaign_id") and enr.get("ai_copy_enabled"):
+                # Approval mode (auto_send off) holds every draft until the operator approves it; on an auto-send campaign a draft is still
+                # held when its claims failed validation. `approved` must be exactly True: a missing or null value is NOT approval
+                # (it used to be read as "not False" and sent unreviewed).
                 from app.integrations.prod.autonomous_copy import get_or_create_copy
                 draft = await get_or_create_copy(enr["campaign_id"], enr["id"], enr["assignment_id"], step_no, step["subject"], step["body_html"], step.get("body_text") or "")
-                if draft.get("approved") is False:
+                if draft.get("approved") is not True:
                     (await offload(_defer, enr["id"], _iso(_now() + timedelta(hours=1)), "awaiting_approval"))
                     deferred += 1
                     defer_reasons["awaiting_approval"] = defer_reasons.get("awaiting_approval", 0) + 1
@@ -466,11 +535,21 @@ async def process_due_sends(limit: int = 200) -> dict:
                         subject, body_html, body_text = copy["subject"], copy["body_html"], copy.get("body_text") or ""
                     except Exception:
                         logger.warning("AI campaign copy failed; using sequence template", exc_info=True)
+                thread_headers: dict = {}
+                if step_no > 1 and os.getenv("SEQUENCE_THREAD_FOLLOWUPS", "1") != "0":
+                    try:
+                        thread_subject, thread_headers = await _thread_of_first_email(enr["id"], enr["tenant_id"])
+                        subject = thread_subject or subject
+                    except Exception:
+                        logger.warning("follow-up threading lookup failed; sending as a new thread", exc_info=True)
                 await _asyncio.sleep(send_policy.jitter_seconds())
                 result = await send_to_lead(
                     enr["tenant_id"], enr["assignment_id"], subject,
                     body_html, body_text, enforce_policy=True, campaign_id=campaign_id,
                     provider_operation_id=f"leadx:sequence:{send_id}",
+                    extra_headers=thread_headers or None,
+                    require_verified_email=bool(campaign_policy.get("require_verified_email", True)) if campaign_id else True,
+                    exclude_eu_uk=bool(campaign_policy.get("exclude_eu_uk", True)) if campaign_id else True,
                 )
                 (await offload(_finish_step, send_id, result))
                 if campaign_id:

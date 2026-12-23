@@ -11,6 +11,19 @@ from app.memory.supabase_client import get_supabase
 logger = logging.getLogger("lead_engine.sample")
 
 
+def category_patterns(vertical: str) -> list[str]:
+    """Category fragments for a vertical: the typed word, its canonical industry, that industry's search terms and its stem.
+
+    Leads store the industry string of the run that found them ("roofer", "lawn care service"), so matching only the typed
+    word ("roofing") found nothing."""
+    import re
+    from app.integrations.prod.industry_terms import canonical, terms
+    base = canonical(vertical)
+    stem = re.sub(r"(ers|er|ing|s)$", "", base)
+    raw = [vertical, base, *terms(vertical), stem if len(stem) >= 4 else ""]
+    return sorted({re.sub(r"[^a-z0-9 ]+", "", x.lower()).strip() for x in raw if x and x.strip()} - {""})
+
+
 @to_async
 def build_sample_pack(
     *,
@@ -27,68 +40,42 @@ def build_sample_pack(
     sb = get_supabase()
     limit = max(5, min(limit, 50))
 
-    # Prefer enrichment-joined view via sequential queries for portability
-    leads = (
+    query = (
         sb.table("leads_global")
         .select(
             "id, name, phone_e164, phone_normalized, website, city, state, address, "
             "google_rating, review_count, category, business_status"
         )
-        .ilike("category", f"*{vertical}*")
-        .limit(200)
-        .execute()
-        .data
-        or []
+        .or_(",".join(f"category.ilike.*{p}*" for p in category_patterns(vertical)))
     )
-    if geo:
-        geo_l = geo.lower()
-        leads = [
-            l
-            for l in leads
-            if geo_l in (l.get("city") or "").lower()
-            or geo_l in (l.get("address") or "").lower()
-            or geo_l in (l.get("state") or "").lower()
-        ]
+    city = (geo or "").split(",")[0].strip()
+    if city:
+        query = query.ilike("city", city)  # "Dallas, TX" must match a lead whose city is "Dallas"
+    leads = [l for l in (query.limit(200).execute().data or []) if str(l.get("business_status") or "").upper() != "CLOSED"]
 
-    # Attach scores
+    ids = [l["id"] for l in leads]
+    scores = {r["lead_id"]: r for r in (sb.table("scores").select("lead_id, total_score, tier, pitch_line, intent_score").in_("lead_id", ids).execute().data or [])} if ids else {}
+    enr = {r["lead_id"]: r for r in (sb.table("enrichment").select("lead_id, email, booking_platform, pitch_line, intent_score, owner_name").in_("lead_id", ids).execute().data or [])} if ids else {}
+
     enriched = []
     for lead in leads:
-        sc = (
-            sb.table("scores")
-            .select("total_score, tier, pitch_line, intent_score")
-            .eq("lead_id", lead["id"])
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        score = int((sc[0].get("total_score") if sc else 0) or 0)
-        if score < min_score and sc:
+        sc, en = scores.get(lead["id"]), enr.get(lead["id"]) or {}
+        score = int((sc or {}).get("total_score") or 0)
+        if sc and score < min_score:
             continue
-        en = (
-            sb.table("enrichment")
-            .select("email, booking_platform, pitch_line, intent_score, owner_name")
-            .eq("lead_id", lead["id"])
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
-        row = {
+        enriched.append({
             **lead,
-            "score": score or (sc[0].get("total_score") if sc else None),
-            "tier": sc[0].get("tier") if sc else None,
-            "email": en[0].get("email") if en else None,
-            "booking_platform": en[0].get("booking_platform") if en else None,
-            "pitch_line": (en[0].get("pitch_line") if en else None)
-            or (sc[0].get("pitch_line") if sc else None),
-            "intent_score": (en[0].get("intent_score") if en else None)
-            or (sc[0].get("intent_score") if sc else None),
-            "owner_name": en[0].get("owner_name") if en else None,
-        }
-        enriched.append(row)
-        if len(enriched) >= limit:
-            break
+            "score": score if sc else None,
+            "tier": (sc or {}).get("tier"),
+            "email": en.get("email"),
+            "booking_platform": en.get("booking_platform"),
+            "pitch_line": en.get("pitch_line") or (sc or {}).get("pitch_line"),
+            "intent_score": en.get("intent_score") or (sc or {}).get("intent_score"),
+            "owner_name": en.get("owner_name"),
+        })
+    # Best first: scored leads by score, then ones with an email.
+    enriched.sort(key=lambda r: (r["score"] is not None, r["score"] or 0, bool(r["email"])), reverse=True)
+    enriched = enriched[:limit]
 
     pack_id = str(uuid4())
     try:

@@ -28,6 +28,16 @@ from app.memory.supabase_client import get_supabase
 logger = logging.getLogger("lead_engine.ses_events")
 
 SUPPRESS_BOUNCE_TYPES = ("Permanent",)
+SOFT_BOUNCE_LIMIT = 3  # transient bounces within SOFT_BOUNCE_DAYS that make an address undeliverable in practice
+SOFT_BOUNCE_DAYS = 30
+
+
+def _soft_bounces(email: str) -> int:
+    from datetime import datetime, timedelta, timezone
+    since = (datetime.now(timezone.utc) - timedelta(days=SOFT_BOUNCE_DAYS)).isoformat()
+    rows = (_sb().table("email_bounces").select("id").eq("email", email.lower()).eq("event_type", "Bounce")
+            .neq("bounce_type", "Permanent").gte("created_at", since).limit(SOFT_BOUNCE_LIMIT + 1).execute().data or [])
+    return len(rows)
 
 
 def _sb():
@@ -101,8 +111,10 @@ async def handle_bounce(message: dict[str, Any]) -> dict:
         if not email:
             continue
         tenant_id = (await offload(_tenant_for_email, email))
-        if hard:
-            await _suppress(email, f"ses_hard_bounce:{bsub}")
+        reason = f"ses_hard_bounce:{bsub}" if hard else (
+            "ses_repeated_soft_bounce" if (await offload(_soft_bounces, email)) >= SOFT_BOUNCE_LIMIT - 1 else "")  # this event is the Nth
+        if reason:
+            await _suppress(email, reason)
             suppressed += 1
         (await offload(_record, email,
             "Bounce",
@@ -110,9 +122,9 @@ async def handle_bounce(message: dict[str, Any]) -> dict:
             bounce_type=btype,
             sub_type=bsub,
             diagnostic=r.get("diagnosticCode") or "",
-            suppressed=hard,
+            suppressed=bool(reason),
             raw={"bounce": bounce}))
-    if hard and suppressed:
+    if suppressed:
         try:
             from app.integrations.prod.notifications import notify_sync
 

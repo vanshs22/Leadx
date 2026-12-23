@@ -6,6 +6,7 @@ from __future__ import annotations
 from app.services.aio import to_async
 import logging
 import os
+import time
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Callable, Awaitable, TypeVar
@@ -36,6 +37,30 @@ class KeyPoolExhausted(Exception):
     pass
 
 
+# Keys that only exist in the environment are not rows in api_key_pool, so the DB cooldown cannot hold them back:
+# every call kept retrying a provider that had already answered "Not enough credits" (216 dead Serper calls in one run).
+# This registry keeps a quota-hit key out of rotation for the cooldown, per process.
+_QUOTA_COOLDOWN: dict[tuple[str, str], float] = {}
+# When api_key_pool has no usable row for a provider (keys live only in the environment), skip the table for a minute
+# instead of paying three round trips per call plus two more in increment_usage.
+_POOL_EMPTY_UNTIL: dict[str, float] = {}
+POOL_EMPTY_TTL_S = 60.0
+
+
+def _cooling(provider: str, key: str) -> bool:
+    until = _QUOTA_COOLDOWN.get((provider, key))
+    if until is None:
+        return False
+    if until <= time.monotonic():
+        _QUOTA_COOLDOWN.pop((provider, key), None)
+        return False
+    return True
+
+
+def _cool(provider: str, key: str, minutes: int) -> None:
+    _QUOTA_COOLDOWN[(provider, key)] = time.monotonic() + max(1, minutes) * 60
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -48,8 +73,8 @@ def get_active_key(provider: str) -> tuple[str, str | None]:
     except RuntimeError:  # no database configured (scripts, benchmarks): env keys below still work
         sb = None
     try:
-        if sb is None:
-            raise LookupError("no database")
+        if sb is None or _POOL_EMPTY_UNTIL.get(provider, 0.0) > time.monotonic():
+            raise LookupError("no database or empty pool (cached)")
         sb.table("api_key_pool").update({
             "status": "active",
             "updated_at": _now().isoformat(),
@@ -66,12 +91,14 @@ def get_active_key(provider: str) -> tuple[str, str | None]:
             .limit(1)
             .execute()
         )
-        if r.data:
+        if r.data and not _cooling(provider, r.data[0]["key_value"]):
             row = r.data[0]
             sb.table("api_key_pool").update({
                 "last_used_at": _now().isoformat(),
             }).eq("id", row["id"]).execute()
             return row["key_value"], row["id"]
+        if not r.data:
+            _POOL_EMPTY_UNTIL[provider] = time.monotonic() + POOL_EMPTY_TTL_S
     except LookupError:
         pass
     except Exception as e:
@@ -89,13 +116,14 @@ def get_active_key(provider: str) -> tuple[str, str | None]:
     else:
         env_name = ENV_FALLBACK.get(provider, "")
         env_key = os.getenv(env_name, "") if env_name else ""
-        if env_key:
+        if env_key and not _cooling(provider, env_key):
             return env_key, None
     raise KeyPoolExhausted(f"No active keys for provider={provider}")
 
 
 @to_async
 def mark_quota_error(provider: str, key_value: str, error: str, cooldown_minutes: int = 30) -> None:
+    _cool(provider, key_value, cooldown_minutes)
     try:
         sb = get_supabase()
         rows = (
@@ -168,6 +196,8 @@ def mark_provider_exhausted(provider: str, error: str = "") -> None:
 
 @to_async
 def increment_usage(provider: str, key_value: str, amount: int = 1) -> None:
+    if _POOL_EMPTY_UNTIL.get(provider, 0.0) > time.monotonic():
+        return  # the key came from the environment: there is no pool row to count against
     try:
         sb = get_supabase()
         rows = (
@@ -195,6 +225,14 @@ def increment_usage(provider: str, key_value: str, amount: int = 1) -> None:
 
 def _is_quota_error(exc: Exception) -> bool:
     s = str(exc).lower()
+    # An HTTPStatusError message holds only the status line. Providers such as Serper answer an empty balance with
+    # HTTP 400 and the reason in the body ("Not enough credits"), so read a bounded slice of the body as well.
+    response = getattr(exc, "response", None)
+    if response is not None:
+        try:
+            s += " " + (response.text or "")[:300].lower()
+        except Exception:  # streaming/closed response: the status line alone is all we have
+            pass
     return any(m in s for m in QUOTA_MARKERS)
 
 

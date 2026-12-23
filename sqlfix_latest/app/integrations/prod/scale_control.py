@@ -4,13 +4,13 @@ from datetime import datetime, timezone, timedelta
 import logging
 import os
 import time
-from app.memory.supabase_client import get_supabase
+from app.memory import supabase_client
 from app.layers.telemetry import emit as emit_telemetry, error_code as telemetry_error_code
 
 logger = logging.getLogger("lead_engine.scale_control")
 
 
-def _sb(): return get_supabase()
+def _sb(): return supabase_client.get_supabase()  # looked up per call so tests and failover can swap the client
 def _now(): return datetime.now(timezone.utc).isoformat()
 
 

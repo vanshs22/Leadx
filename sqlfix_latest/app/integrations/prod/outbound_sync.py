@@ -38,12 +38,39 @@ def _link_after_push(tenant_id, assignment_id, lead_id, provider, account_id, re
     except Exception as exc:
         logger.warning("sync link after push failed: %s",exc)
 
+PUSH_PROVIDERS = ("salesforce", "hubspot", "pipedrive", "close", "gohighlevel", "webhook", "generic_http", "zapier", "make", "n8n")
+
+
+def connected_push_providers(tenant_id: str) -> list[str]:
+    rows = (_sb().table("integration_connections").select("provider").eq("tenant_id", tenant_id).eq("status", "connected")
+            .in_("provider", list(PUSH_PROVIDERS)).execute().data or [])
+    return sorted({r["provider"] for r in rows})
+
+
+def enqueue_push(tenant_id: str, assignment_id: str) -> None:
+    """Queue the CRM push for a new assignment, only when the workspace has somewhere to push to."""
+    try:
+        if not connected_push_providers(tenant_id):
+            return
+        from app.integrations.prod import jobs
+        jobs.enqueue("integration.push_assignment", {"tenant_id": tenant_id, "assignment_id": assignment_id}, tenant_id=tenant_id,
+                     created_by="assignment", idempotency_key=f"push:{assignment_id}")
+    except Exception as exc:  # the lead is already assigned and visible in the portal; a failed enqueue must not undo that
+        logger.warning("CRM push enqueue failed for %s: %s", assignment_id, type(exc).__name__)
+
+
 async def push_assignment(tenant_id:str, assignment_id:str)->dict:
     rows=(await aexec(_sb().table("lead_assignments").select("id,lead_id,tier,stage_id").eq("id",assignment_id).eq("tenant_id",tenant_id).limit(1))).data or []
     if not rows: return {"ok":False,"error":"assignment_not_found"}
     a=rows[0]; leads=(await aexec(_sb().table("leads_global").select("*").eq("id",a["lead_id"]).limit(1))).data or []
     lead=leads[0] if leads else {}
-    maps=(await aexec(_sb().table("integration_field_maps").select("provider,mapping,stage_mapping,auto_push").eq("tenant_id",tenant_id).eq("auto_push",True))).data or []
+    saved=(await aexec(_sb().table("integration_field_maps").select("provider,mapping,stage_mapping,auto_push").eq("tenant_id",tenant_id))).data or []
+    by_provider={m["provider"]:m for m in saved}
+    # A connected CRM or webhook pushes every new lead by default; a saved field map with auto_push=false opts that provider out.
+    # Before, only providers with an auto_push field map pushed, and no screen creates one, so connecting HubSpot did nothing.
+    connected=await offload(connected_push_providers, tenant_id)
+    maps=[by_provider.get(p) or {"provider":p,"mapping":{},"stage_mapping":{},"auto_push":True} for p in connected]
+    maps=[m for m in maps if m.get("auto_push") is not False]+[m for m in saved if m.get("auto_push") is True and m["provider"] not in connected]
     results=[]
     for m in maps:
         p=m["provider"]

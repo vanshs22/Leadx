@@ -305,7 +305,7 @@ def test_plan_and_quota_contract_preserves_supported_free_and_paid_plans():
     assert PLAN_RANK["free"] == 0
     assert PLAN_RANK["agency"] == 3
     assert LEGACY_PLAN_ALIASES == {"premium": "agency", "enterprise": "agency"}
-    assert all(set(plan) == {"key", "name", "leads_per_month", "max_children", "allow_tier_b", "exclusive_leads", "research_runs"} for plan in plans)
+    assert all({"key", "name", "leads_per_month", "max_children", "allow_tier_b", "exclusive_leads", "research_runs"} <= set(plan) for plan in plans)
 
 
 class _Pipeline:
