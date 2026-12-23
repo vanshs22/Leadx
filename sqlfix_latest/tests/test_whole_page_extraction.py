@@ -147,3 +147,9 @@ async def test_every_empty_field_has_a_reason(monkeypatch):
     assert raw["gaps"]["email"] == "rejected_as_wrong"
     assert raw["gaps"]["owner_name"] == "page_failed"
     assert raw["crawl"]["failed"] == [SITE + "/about/"]
+
+
+def test_only_real_phone_numbers_are_kept_and_none_are_crowded_out():
+    page = ('<svg><path d="M4.6-1.9.4-.2.7-.3.9-.3"/></svg><style>u{unicode-range:U+0102-0103}</style><time datetime="2026-12-23 03">x</time>'
+            '<div data-pos="35.276 35.851"></div><p>A 267.214.7755</p><p>B 267.409.7804</p><p>C 332.230.5545</p><p>Boston, MA 02108<br>617-477-0543</p>')
+    assert sorted(_parse_content(page, "https://a.com/")["phones"]) == ["+12672147755", "+12674097804", "+13322305545", "+16174770543"]

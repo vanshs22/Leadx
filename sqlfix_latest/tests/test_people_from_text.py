@@ -60,3 +60,56 @@ def test_business_name_with_credential_letters_is_not_a_person():
     # real false positive: the heading "Why Memphis Trusts Arbor MD" produced the owner "Trusts Arbor"
     html = "<h2>Why Memphis Trusts Arbor MD</h2><p>We are certified arborists.</p>"
     assert extract_all(html, "https://x.com/")["people"] == []
+
+
+def _names(html_text, url="https://www.example-firm.com/"):
+    return [p["name"] for p in extract_all(html_text, url)["people"]]
+
+
+@pytest.mark.parametrize("page,url", [
+    ("<div>Tampa Magazine</div><div>and a 2026 Dentist of the Year by</div>", "https://a.com/"),
+    ("<div>Indian Land</div><div>Family Dentist</div>", "https://a.com/"),
+    ("<div>Principal</div><div>Happy People</div>", "https://a.com/"),
+    ("<div>Environmental Liability</div><div>Directors</div>", "https://a.com/"),
+    ("<p>Meet Dr. Heddaya Wesley Chapel and North Tampa</p>", "https://a.com/"),
+    ("<p>President-Elect Matthew W. Howell, Alston</p>", "https://a.com/"),
+    ("<div>Fields Howell</div><div>Attorneys</div>", "https://www.fieldshowell.com/"),
+])
+def test_places_slogans_and_firm_names_are_not_people(page, url):
+    assert _names(page, url) == []
+
+
+@pytest.mark.parametrize("page,full", [
+    ("<p>Sarah Barr McAuley, DMD</p><p>Dr. Barr McAuley enjoys her work. Meet Dr. Barr McAuley</p>", "Sarah Barr McAuley"),
+    ("<p>Margaret Smart Booz, Principal</p>", "Margaret Smart Booz"),
+    ("<p>Meet Dr. Ana Marai Vales</p>", "Ana Marai Vales"),
+    ("<p>Meet Dr. John Smith Today</p>", "John Smith"),
+])
+def test_three_part_names_are_not_cut_short(page, full):
+    assert _pick_owner(extract_all(page, "https://a.com/")["people"]) == full
+
+
+def _mails(page, url):
+    return [e["value"] for e in extract_all(page, url)["emails"]]
+
+
+def test_a_firms_shorter_second_domain_counts_but_an_agency_footer_does_not():
+    assert _mails("<p>Email kim@kklinelaw.com</p><p>Site by hi@pixelagency.com</p>", "https://www.kimklinelaw.com/") == ["kim@kklinelaw.com"]
+
+
+def test_template_and_booking_platform_contacts_are_not_the_business():
+    assert _mails("<p>info@mysite.com</p>", "https://a.com/") == []
+    out = extract_all('<p>"Great tool" - Janine Jarman, Owner, Hairroin Salon</p><a href="mailto:sales@blvd.co">s</a><a href="mailto:lavish@gmail.com">e</a>',
+                      "https://www.joinblvd.com/b/lavish/widget")
+    assert [e["value"] for e in out["emails"]] == ["lavish@gmail.com"] and out["people"] == []
+
+
+def test_sentence_words_never_become_part_of_a_name():
+    assert _names("<p>Meet Dr. Ulises A. Guzman Orthodontist</p>", "https://a.com/") == ["Ulises A. Guzman"]
+    assert _names("<p>led by Know Sami Sreis, DMD</p><p>Button Jeannette Barrueta, MD Dr. Barrueta</p>", "https://a.com/") == ["Sami Sreis", "Jeannette Barrueta"]
+    assert _names("<div>Tampa Style Magazine</div><div>Director</div>", "https://a.com/") == []
+
+
+def test_titles_and_form_words_are_not_owner_names():
+    assert _names("<div>Chief Executive Officer</div><div>Owner</div><div>Select One</div><div>Doctor</div>", "https://a.com/") == []
+    assert sorted(_names("<p>Meet Dr. Kevin Delles Comprehensive</p><p>led by Help Alyssa Berman, DVM</p><p>Chuck Harbaugh President, Owner</p>", "https://a.com/")) == ["Alyssa Berman", "Chuck Harbaugh", "Kevin Delles"]

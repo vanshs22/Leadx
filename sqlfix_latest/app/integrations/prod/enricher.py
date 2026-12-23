@@ -446,7 +446,11 @@ def _pick_owner(people: list[dict], company: str = "") -> Optional[str]:
             return 1
         return 2 if re.search(r"\bdr\b|dentist|doctor|physician|\bdirector\b|\bpartner\b", title, re.I) else 9
     ranked = sorted((p for p in people if p.get("name") and rank(p) < 9), key=rank)
-    return ranked[0]["name"] if ranked else None
+    if not ranked:
+        return None
+    best = ranked[0]["name"]
+    # "Barr McAuley" and "Sarah Barr McAuley" are one person: keep the full name
+    return max((str(p["name"]) for p in people if str(p.get("name") or "").endswith(" " + best)), key=len, default=best)
 
 
 def _parse_content(content: str, page_url: str = "") -> dict:
@@ -456,10 +460,6 @@ def _parse_content(content: str, page_url: str = "") -> dict:
     found = extract_all(normalized, page_url)
     emails = [e["value"] for e in found["emails"]][:20]
     phones = [p["value"] for p in found["phones"]]
-    legacy_phones = extract_phones(normalized)  # still consulted for numbers the typed pass could not validate
-    for phone in legacy_phones:
-        if normalize_phone(phone) and normalize_phone(phone) not in {normalize_phone(x) for x in phones}:
-            phones.append(phone)
     has_booking, platform = _detect_booking(normalized)
     legacy_social = _extract_social(normalized)
     social = {k: v["handle"] for k, v in found["social"].items() if v["platform"] != "whatsapp"}

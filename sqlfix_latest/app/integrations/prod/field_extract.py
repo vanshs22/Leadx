@@ -9,11 +9,12 @@ import html as _html
 import functools
 import json
 import re
+from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from typing import Any, Iterable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from app.integrations.prod.utils import extract_phones, is_valid_email, normalize_phone, to_e164
+from app.integrations.prod.utils import PHONE_EXTRACT_RE, is_valid_email, normalize_phone, to_e164
 
 SOCIAL_HOSTS = {
     "instagram": ("instagram.com",), "facebook": ("facebook.com", "fb.com", "fb.me"), "linkedin": ("linkedin.com",),
@@ -35,10 +36,12 @@ _NOT_PROFILE = {
 }
 _PLATFORM_HANDLES = {"facebook", "instagram", "wix", "wixsite", "squarespace", "godaddy", "shopify", "wordpress", "twitter", "x", "tiktok", "youtube", "linkedin", "google", "whatsapp", "pinterest", "telegram", "weebly", "sharer", "tr"}
 
-_BAD_EMAIL_DOMAINS = {"sentry.io", "sentry-next.wixpress.com", "wixpress.com", "wix.com", "example.com", "example.org", "domain.com", "yourdomain.com", "email.com", "test.com",
+_BAD_EMAIL_DOMAINS = {"sentry.io", "sentry-next.wixpress.com", "wixpress.com", "wix.com", "example.com", "example.org", "domain.com", "yourdomain.com", "email.com", "test.com", "mysite.com", "yoursite.com",
                       "schema.org", "w3.org", "squarespace.com", "shopify.com", "godaddy.com", "wordpress.com", "weebly.com", "cloudflare.com", "googleapis.com", "gstatic.com",
                       "gravatar.com", "cloudfront.net", "amazonaws.com", "mailchimp.com", "sendgrid.net", "hubspot.com", "intercom.io"} | set(_ALL_SOCIAL_HOSTS)
 _FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "proton.me", "protonmail.com", "live.com", "msn.com", "me.com", "gmx.com", "yahoo.co.uk", "hotmail.co.uk"}
+# Booking pages carry the platform's own contacts and its customers' testimonials.
+_BOOKING_HOSTS = {"joinblvd.com", "vagaro.com", "booksy.com", "fresha.com", "mindbodyonline.com", "setmore.com", "acuityscheduling.com", "glossgenius.com"}
 _NOREPLY = re.compile(r"^(no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer[-_.]?daemon|bounce|unsubscribe|abuse|postmaster|webmaster|wordpress|root|admin@wix)", re.I)
 # form placeholders ("youremail@gmail.com"). The second set can be a real mailbox, but only on the company's own domain.
 _TEMPLATE_LOCAL = re.compile(r"^(your[-_.]?(e?mail|name|address)|(first|f)[-_.]?(name)?[-_.]?last(name)?|j[-_.]?doe|(john|jane)[-_.]?doe|someone|example)$", re.I)
@@ -302,7 +305,7 @@ _GTLDS = {"com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "io", 
 # personalised email is worse than none.
 _UP, _LOW = "A-ZÀ-ÖØ-ÞŁŚŻŽŠČ", "a-zß-öø-ÿāăąćčďđēęěğīįıłńňőœřśşšťūůűųźżž"
 _NAME_WORD = rf"(?:Mc|Mac|De|Di|O['’]|D['’])?[{_UP}][{_LOW}]+(?:[-'’][{_UP}][{_LOW}]+)?"
-_NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD})?(?![\w'’])"
+_NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD}){{0,2}}(?![\w'’])"
 _NOT_NAME = {
     "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
     "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",
@@ -319,8 +322,10 @@ _NOT_NAME = {
     "truck", "car", "auto", "law", "legal", "practice", "practices", "areas", "implants", "veneers", "whitening", "cosmetic", "emergency", "general", "service", "case",
     "results", "reviews", "gallery", "blog", "news", "careers", "financing", "insurance", "privacy", "policy", "terms", "patient", "patients", "client", "clients",
     "heights", "firm", "attorneys", "attorney", "lawyers", "lawyer", "office", "studio", "salon", "restaurant", "agency", "management", "insurance", "realty",
+    "chief", "executive", "officer", "president", "comprehensive", "select", "one", "help", "orthodontist", "know", "button", "magazine", "land", "chapel", "meadows", "happy", "people", "elect", "liability", "environmental", "day", "spa",
     "memphis", "knoxville", "raleigh", "durham", "charlotte", "greensboro", "chattanooga", "houston", "dallas", "atlanta", "florida",
 }
+_PLACE_TAIL = {"magazine", "chapel", "city", "county", "springs", "beach", "valley", "lake", "park", "heights", "hill", "land", "meadows"}
 _OWNER_PATTERNS = (
     (re.compile(rf"\b(?i:founded|started|established|opened|created)\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Founder"),
     (re.compile(rf"\b(?i:owned|operated|run|led|headed|managed)(?:\s+and\s+(?:owned|operated|run|managed))?\s+by\s+({_NAME})(?:\s+(?:and|&)\s+({_NAME}))?"), "Owner"),
@@ -329,8 +334,8 @@ _OWNER_PATTERNS = (
     # Credential suffix only after a comma ("Sarah Lee, DDS"): a bare "Name MD" is usually the business name ("Memphis Trusts Arbor MD").
     (re.compile(rf"\b({_NAME}),\s+(?:DDS|DMD|DVM|M\.D\.|MD|DO)\b"), "medical"),
     (re.compile(rf"\b({_NAME}),\s+(?:PE|CPA|Esq\.?)\b"), None),
-    (re.compile(rf"\b({_NAME})\s*[,\-–—|:]\s*(Owner|Founder|Co-Founder|President|Principal|CEO|General Manager)\b"), "title"),
-    (re.compile(rf"\b(Owner|Founder|President|Principal|CEO)\s*[:\-–—|]\s*({_NAME})\b"), "title_first"),
+    (re.compile(rf"\b({_NAME})\s*(?:[,–—|:]|\s-\s)\s*(Owner|Founder|Co-Founder|President|Principal|CEO|General Manager)\b"), "title"),
+    (re.compile(rf"\b(Owner|Founder|President|Principal|CEO)(?:\s*[:–—|]|\s+-)\s*({_NAME})\b"), "title_first"),
 )
 
 
@@ -338,6 +343,13 @@ def _clean_person(name: str) -> str | None:
     name = re.sub(r"^(?:Dr|Mr|Mrs|Ms)\.?\s+", "", (name or "").strip())
     name = re.sub(r"\s+", " ", name).strip(" ,.-")
     parts = name.split(" ")
+    # "Dr. John Smith Today": drop sentence words around a full name. A trailing place word ("Heddaya Wesley Chapel") spoils all of it.
+    if parts[-1].lower() not in _PLACE_TAIL:
+        while len(parts) > 2 and parts[-1].lower().strip(".,") in _NOT_NAME:
+            parts.pop()
+        while len(parts) > 2 and parts[0].lower().strip(".,") in _NOT_NAME:
+            parts.pop(0)
+    name = " ".join(parts)
     if not 2 <= len([x for x in parts if not re.fullmatch(r"[A-Z]\.", x)]) <= 3:
         # "Dr. Ortiz" alone is a surname without a first name: not enough to personalise on.
         return None
@@ -464,7 +476,13 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
             if a and "@" in a:
                 rejected.append({"field": "email", "value": a[:80], "reason": why})
             return
-        if why == "third_party_domain" and source in ("text", "page_source", "obfuscated_text"):
+        domain_label = a.rsplit("@", 1)[1].split(".")[0]
+        if site in _BOOKING_HOSTS and why == "third_party_domain" and domain_label in site:
+            rejected.append({"field": "email", "value": a[:80], "reason": "booking_platform_address"})
+            return
+        # kklinelaw.com on kimklinelaw.com is the same firm; an agency's footer address is nothing like the site's name
+        twin = SequenceMatcher(None, domain_label, site.split(".")[0]).ratio() >= 0.85
+        if why == "third_party_domain" and not twin and source in ("text", "page_source", "obfuscated_text"):
             rejected.append({"field": "email", "value": a[:80], "reason": "third_party_domain_in_text"})  # "site by agency@..." footers
             return
         local = a.split("@", 1)[0]
@@ -533,8 +551,10 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
             link_hubs.append(url)
         elif url.startswith("http") and any(x in _host(url) for x in _ALL_SOCIAL_HOSTS):
             rejected.append({"field": "social", "value": url[:80], "reason": "not_a_profile_url"})
-    for m in extract_phones(text):
-        add_phone(m, "text", 0.6)
+    # Block by block as well as joined: "MA 02108<br>617-477-0543" reads as one bad number once joined.
+    for part in [*p.text, text]:
+        for m in PHONE_EXTRACT_RE.findall(part):
+            add_phone(m.strip(), "text", 0.6)
 
     address = ld.get("address")
     if not address:
@@ -542,7 +562,10 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
         if m:
             address = {"streetAddress": m.group(1).strip(), "addressLocality": m.group(2).strip(), "addressRegion": m.group(3), "postalCode": m.group(4), "source": "text"}
     people = list(ld.get("people") or [])
+    label = site.rsplit(".", 1)[0]
     for x in people_from_text(text, site) + people_from_cards(p.text, site):
+        if re.sub(r"[^a-z]", "", x["name"].lower()) == label and re.search(r"(?i)\b(attorneys|lawyers|architects|partners)$", x.get("title") or ""):
+            continue  # the firm's own name over its "Attorneys" menu
         same = next((q for q in people if q["name"].lower() == x["name"].lower()), None)
         if not same:
             people.append(x)
@@ -554,6 +577,8 @@ def extract_all(content: str, page_url: str = "", *, region: str = "US") -> dict
             continue
         if name.lower().split()[0] not in {"our", "the", "meet", "contact", "about"} and not (set(re.findall(r"[a-z]+", name.lower())) & _NOT_A_NAME) and is_plausible_person(name) and not any(q["name"].lower() == name.lower().removeprefix("dr. ") for q in people):
             people.append({"name": name, "title": m.group(2), "source": "text"})
+    if site in _BOOKING_HOSTS:
+        people = []
     for q in people:
         mine = [e for e in emails.values() if not e["role"] and _email_is_persons(e["value"], q["name"])]
         if len(mine) == 1:
