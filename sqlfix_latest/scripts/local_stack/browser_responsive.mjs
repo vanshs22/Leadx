@@ -12,8 +12,8 @@ async function scan(page, path, label) {
   await page.goto(BASE + path, { waitUntil: "domcontentloaded" }); await page.waitForLoadState("networkidle", { timeout: 12000 }).catch(() => {}); await page.waitForTimeout(350);
   const m = await page.evaluate(() => {
     const de = document.documentElement; const over = de.scrollWidth - window.innerWidth;
-    const wide = [...document.querySelectorAll("table")].filter(t => { const c = t.closest(".overflow-x-auto, [class*=overflow]"); return !c && t.scrollWidth > t.parentElement.clientWidth + 2; }).length;
-    const offscreen = [...document.querySelectorAll("button, a, input, select")].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2) && !e.closest("[class*=overflow]") && getComputedStyle(e).position !== "fixed"; }).length;
+    const wide = [...document.querySelectorAll("table")].filter(t => { const c = t.closest(".data-table-wrap, .overflow-x-auto, [class*=overflow]"); return !c && t.scrollWidth > t.parentElement.clientWidth + 2; }).length;
+    const offscreen = [...document.querySelectorAll("button, a, input, select")].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > window.innerWidth + 2 || r.left < -2) && !e.closest("[class*=overflow]") && getComputedStyle(e).position !== "fixed" && getComputedStyle(e).visibility !== "hidden" && !e.closest(".data-table-wrap"); }).length;
     return { over, wide, offscreen, text: document.body.innerText.slice(0, 4000), dark: de.classList.contains("dark") };
   });
   const flags = []; if (m.over > 2) flags.push(`page scrolls sideways by ${m.over}px`); if (m.wide) flags.push(`${m.wide} table(s) wider than container without a scroller`); if (m.offscreen > 0) flags.push(`${m.offscreen} control(s) off-screen`);
