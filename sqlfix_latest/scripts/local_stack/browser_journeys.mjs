@@ -77,7 +77,11 @@ await step(C, "import a CSV: preview then run, rows land in the CRM", async p =>
 await step(C, "request new opportunities (discovery request)", async p => {
   await p.goto(BASE + "/search"); await settle(p); const ins = p.locator("main input"); await ins.nth(0).fill("physiotherapy clinic"); await ins.nth(1).fill("Austin, TX");
   await p.getByRole("button", { name: /Request opportunities/ }).first().click(); await p.waitForTimeout(2500);
-  const rows = await rest(`discovery_requests?tenant_id=eq.${seed.tenant_id}&select=vertical,status`); if (!rows.some(r => /physio/i.test(r.vertical))) throw new Error("request not stored: " + JSON.stringify(rows));
+  const rows = await rest(`discovery_requests?tenant_id=eq.${seed.tenant_id}&select=vertical,status`); if (!rows.some(r => /physio/i.test(r.vertical) && r.status !== "pending_approval")) throw new Error("request did not start by itself: " + JSON.stringify(rows));
+  // On the Managed plan the same request waits for an operator; the admin journey below approves it.
+  const plan = (value) => fetch(`${process.env.SUPABASE_URL}/rest/v1/tenants?id=eq.${seed.tenant_id}`, { method: "PATCH", headers: { ...SVC, "Content-Type": "application/json" }, body: JSON.stringify({ plan: value }) });
+  await plan("managed"); await p.goto(BASE + "/search"); await settle(p); await ins.nth(0).fill("optician"); await ins.nth(1).fill("Austin, TX");
+  await p.getByRole("button", { name: /Request opportunities/ }).first().click(); await expectText(p, "our team", 10000); await plan("growth");
 });
 await step(C, "plays: create a signal play from the builder and see it listed", async p => {
   await p.goto(BASE + "/plays"); await settle(p); await p.getByLabel("Name (optional)").fill("Redesign follow-up"); await p.getByRole("button", { name: "Create play" }).click(); await expectText(p, "Play created and active.", 10000);
@@ -93,6 +97,22 @@ await step(C, "accounts: buying committee shows roles for an account", async p =
   const co = (await rest(`companies?tenant_id=eq.${seed.tenant_id}&name=eq.Journey Dental Co&select=id`))[0]; const hdr = { ...SVC, "Content-Type": "application/json" };
   for (const [n, ti, em] of [["Pat Owner", "Owner", "pat@journeydental.test"], ["Rae Desk", "Front Desk Receptionist", null]]) await fetch(process.env.SUPABASE_URL + "/rest/v1/contacts", { method: "POST", headers: hdr, body: JSON.stringify({ tenant_id: seed.tenant_id, company_id: co.id, full_name: n, title: ti, email: em }) });
   await p.goto(BASE + "/companies"); await settle(p); await p.getByLabel(/Show activity timeline for Journey Dental Co/).click(); await expectText(p, "Buying committee", 10000); await expectText(p, "Pat Owner"); await p.screenshot({ path: `${SHOTS}/client-committee.png` });
+});
+await step(C, "billing and top bar show both kinds of lead", async p => {
+  await p.goto(BASE + "/settings/billing"); await settle(p); await expectText(p, "List leads this month"); await expectText(p, "Verified leads this month");
+  await p.screenshot({ path: `${SHOTS}/client-billing.png` });
+});
+await step(C, "clients: add a client workspace, change its share, invite the client, make a report", async p => {
+  await p.goto(BASE + "/settings/clients"); await settle(p);
+  await p.getByLabel("Name").fill("Smile Client"); await p.getByLabel("List leads a month", { exact: true }).fill("50"); await p.getByLabel("Verified leads a month", { exact: true }).fill("20");
+  await p.getByRole("button", { name: "Add client" }).click(); await expectText(p, "Client workspace created");
+  await p.getByLabel("Verified leads a month for Smile Client").fill("30"); await p.getByRole("button", { name: "Save" }).click(); await expectText(p, "now has 50 list and 30 verified");
+  const child = (await rest(`tenants?parent_tenant_id=eq.${seed.tenant_id}&select=leads_per_month_limit,list_leads_per_month_limit`))[0];
+  if (child.leads_per_month_limit !== 30 || child.list_leads_per_month_limit !== 50) throw new Error(JSON.stringify(child));
+  await p.getByLabel("Verified leads a month for Smile Client").fill("999999"); await p.getByRole("button", { name: "Save" }).click(); await expectText(p, "free to give away");
+  await p.getByRole("button", { name: "Report" }).click(); await expectText(p, "Report for Smile Client is ready");
+  const link = await p.getByLabel("Link to share").inputValue(); const r = await fetch(link); if (r.status !== 200 || !(await r.text()).includes("Smile Client")) throw new Error("report link does not open: " + link + " " + r.status);
+  await p.screenshot({ path: `${SHOTS}/client-clients.png` });
 });
 await step(C, "pricing: choosing a paid plan reaches Stripe checkout (stand-in)", async p => {
   await p.goto(BASE + "/pricing"); await settle(p);
@@ -123,11 +143,11 @@ await step(A, "admin login rejects wrong password", async p => { await login(p, 
 await step(A, "admin login succeeds", async p => { await login(p, "/admin/login", seed.admin_email, seed.password); await p.waitForURL(u => !u.pathname.includes("login"), { timeout: 20000 }); await settle(p); await p.screenshot({ path: `${SHOTS}/admin-dashboard.png` }); });
 await step(A, "admin sees the client workspace in Tenants", async p => { await p.goto(BASE + "/admin/tenants"); await settle(p); await expectText(p, "Browser Agency"); await p.screenshot({ path: `${SHOTS}/admin-tenants.png` }); });
 await step(A, "admin sees the client's opportunity request and can approve it", async p => {
-  await p.goto(BASE + "/admin/leads"); await settle(p); const found = await p.getByText(/physiotherapy/i).first().isVisible().catch(() => false);
-  if (!found) { await p.goto(BASE + "/admin/search"); await settle(p); await expectText(p, "physiotherapy", 8000); }
+  await p.goto(BASE + "/admin/leads"); await settle(p); const found = await p.getByText(/optician/i).first().isVisible().catch(() => false);
+  if (!found) { await p.goto(BASE + "/admin/search"); await settle(p); await expectText(p, "optician", 8000); }
   await p.screenshot({ path: `${SHOTS}/admin-requests.png` });
   await p.getByRole("button", { name: /Approve/ }).first().click(); await p.waitForTimeout(2500);
-  const rows = await rest(`discovery_requests?tenant_id=eq.${seed.tenant_id}&select=status`); if (!rows.some(r => /approved|queued|running|completed/i.test(r.status))) throw new Error("request not approved: " + JSON.stringify(rows));
+  const rows = await rest(`discovery_requests?tenant_id=eq.${seed.tenant_id}&vertical=eq.optician&select=status`); if (!rows.some(r => /approved|queued|running|completed/i.test(r.status))) throw new Error("request not approved: " + JSON.stringify(rows));
 });
 await step(A, "admin jobs, runs and scale pages render", async p => { for (const x of ["jobs", "runs", "scale", "usage", "health", "security"]) { await p.goto(BASE + "/admin/" + x); await settle(p); await p.waitForTimeout(300); } await p.screenshot({ path: `${SHOTS}/admin-security.png` }); });
 await step(A, "admin sign out", async p => { await p.goto(BASE + "/admin"); await settle(p); await p.getByText(/Sign out/i).first().click(); await p.waitForTimeout(2000); await p.goto(BASE + "/admin/tenants"); await p.waitForTimeout(2000); if (!p.url().includes("login")) throw new Error("admin still signed in: " + p.url()); });

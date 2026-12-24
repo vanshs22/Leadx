@@ -76,7 +76,7 @@ def test_valid_stripe_price_mapping_and_plan_display_are_preserved(monkeypatch):
     monkeypatch.setenv("STRIPE_PRICE_STARTER_MONTHLY", "price_starter_synthetic")
     assert billing_api._price_id("starter", "monthly") == "price_starter_synthetic"
     assert billing_api._plan_for_price("price_starter_synthetic") == ("starter", "monthly")
-    assert {plan["key"] for plan in public_plans()} == {"free", "starter", "growth", "agency"}
+    assert {plan["key"] for plan in public_plans()} == {"free", "starter", "growth", "agency", "managed"}
 
 
 def test_private_local_service_communication_contract_remains_supported():

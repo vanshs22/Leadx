@@ -59,9 +59,9 @@ export const DOCS: Record<string, Doc> = {
       ] },
       { id: "content", title: "Your data", body: ["You own the data you upload and the records in your workspace. You grant us the rights needed to host and process it to provide the service. Lead data we source remains subject to the source's terms and to applicable law; you may use delivered leads for your own business prospecting but not resell them as a database."] },
       { id: "billing", title: "Plans, billing and cancellation", body: [
-        "Paid plans are subscriptions billed in advance, monthly or annually, through Stripe. Each plan includes a monthly allowance of qualified leads shown on the Pricing page; unused allowance does not roll over unless the plan says so.",
+        "Paid plans are subscriptions billed in advance, monthly or annually, through Stripe. Each plan includes a monthly allowance of list leads and of verified leads, shown on the Pricing page; unused allowance does not roll over unless the plan says so.",
         "You can change or cancel your plan in the billing portal. Cancellation takes effect at the end of the paid period unless you choose immediate cancellation. Taxes are added where required.",
-        "Leads reported as invalid through the in-app bad-lead report are credited back to your allowance after review. Other refunds are at our discretion except where the law requires otherwise.",
+        "Leads reported in the app within 14 days as a wrong number, a bounced email, a closed business or a duplicate are credited back to your allowance automatically up to a monthly limit; other reports are credited after review. Other refunds are at our discretion except where the law requires otherwise.",
         "If a payment fails we may restrict outbound features after a grace period and will tell you by email.",
       ] },
       { id: "availability", title: "Availability and changes", body: ["We work to keep LeadX available but do not promise uninterrupted service. We may change features, and will give notice of material reductions to paid features."] },

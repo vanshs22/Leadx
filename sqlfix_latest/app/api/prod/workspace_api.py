@@ -10,7 +10,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.core.plans import PLAN_LIMITS
+from app.core.plans import PLAN_LIMITS, list_limit
 from app.memory.supabase_client import get_supabase
 from app.middleware.auth import AuthedUser, require_auth_only
 from app.services.aio import offload
@@ -52,6 +52,7 @@ def _create(user_id: str, email: str, name: str | None) -> dict:
         "name": (name or "").strip() or default_name(email),
         "plan": "free",
         "leads_per_month_limit": PLAN_LIMITS["free"],
+        "list_leads_per_month_limit": list_limit("free"),
         "allow_tier_b": False,
         "delivery_channel": "portal",
         "delivery_config": {},

@@ -179,10 +179,11 @@ export default function AdminTenantsPage() {
             <option value="starter">Starter</option>
             <option value="growth">Growth</option>
             <option value="agency">Agency</option>
+            <option value="managed">Managed</option>
           </select>
           <input
             type="number"
-            placeholder="Monthly lead limit"
+            placeholder="Verified leads a month" aria-label="Verified leads a month"
             className="rounded-lg border border-line bg-surface px-3 py-2 text-sm"
             value={form.leads_per_month_limit}
             onChange={(e) =>

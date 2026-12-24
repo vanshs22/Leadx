@@ -18,7 +18,8 @@ TOOLS=$TOOLS PY=python scripts/local_stack/stack.sh python scripts/local_stack/e
 | `stack.sh <cmd>` | starts DB, PostgREST, gateway, email test adapter, API, worker; runs `<cmd>`; tears down. `FRESH_DB=0` keeps data |
 | `e2e.py` | admin/auth/isolation/CRM/import/export/opportunity-request/security checks (writes `E2E_OUT` JSON) |
 | `pipeline_e2e.py` | two tenants run real pipelines concurrently; verifies persistence, CRM sync, stage moves, isolation |
-| `bulk_e2e.py [size]` | orders 50,000 leads from a fixed list, kills the worker halfway, checks every count, quota stop, opt-outs and the export |
+| `bulk_e2e.py [size]` | orders 50,000 leads from a fixed list, kills the worker halfway, checks every count, quota stop, opt-outs and the export (run the stack with `WITH_WORKER=0`) |
+| `quota_e2e.py` | the list and verified quotas, requests, agency clients and bad-lead credits under parallel use |
 | `sweep.py` | calls every GET route as admin and tenant, reports 5xx and slow routes |
 | `pipeline_probe.py`, `ai_probe.py`, `q.py` | ad-hoc probes |
 

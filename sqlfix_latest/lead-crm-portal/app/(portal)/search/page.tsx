@@ -133,7 +133,7 @@ export default function SearchPage() {
         name: `${vertical.trim()} — ${geo.trim()}`,
         save_icp: true,
       });
-      setMsg("Request submitted. It is now awaiting approval; you can leave this page and LeadX will keep the request safely queued.");
+      setMsg(`${r.message || "Your request has started."} You can leave this page.`);
       activeRequestId.current = r.request.id;
       setRunInfo({ request: r.request, request_id: r.request.id, run_id: r.run_id || null, job_id: r.job_id || null, status: r.status });
       await refreshRequests();
@@ -162,7 +162,7 @@ export default function SearchPage() {
     }
   }
 
-  const activeOperation = runInfo ? toOperationState(runInfo, { status: runInfo.status || runInfo.request?.status || "queued", stage: runInfo.request?.status || "awaiting approval", requestId: runInfo.request_id || runInfo.request?.id }) : null;
+  const activeOperation = runInfo ? toOperationState(runInfo, { status: runInfo.status || runInfo.request?.status || "queued", stage: runInfo.request?.status || "queued", requestId: runInfo.request_id || runInfo.request?.id }) : null;
 
 
   const quotaLimit = Number(quota?.limit) || 0;
@@ -179,7 +179,7 @@ export default function SearchPage() {
         eyebrow="Discover"
         title="Search & outreach"
         description="Find businesses with a problem you can solve."
-        meta={<span className="tabular-nums">{quota ? `${quota.remaining ?? "—"} of ${quota.limit ?? "—"} leads available this month` : "Loading allowance…"}</span>}
+        meta={<span className="tabular-nums">{quota ? `${quota.remaining ?? "—"} of ${quota.limit ?? "—"} verified leads left this month` : "Loading allowance…"}</span>}
         actions={<button type="button" aria-label="Refresh discovery requests" className="btn-secondary" onClick={refreshRequestState}><Icon name="refresh" size={14} />Refresh</button>}
       />
 
@@ -187,7 +187,7 @@ export default function SearchPage() {
         <Panel
           className="lg:col-span-2"
           title="New discovery request"
-          description="Pick an opportunity recipe, then describe who and where. Requests are reviewed before delivery."
+          description="Pick an opportunity recipe, then describe who and where. It starts at once and uses verified leads."
           id="discovery-form"
           footer={<>
             <span className="min-w-0"><span className="font-semibold text-ink">Evidence-first discovery:</span> source, fit, contactability and opportunity signals are evaluated before delivery.</span>
@@ -245,7 +245,7 @@ export default function SearchPage() {
           </div>
         </Panel>
 
-        <Panel title="Lead allowance" description="This month's plan credits." id="discovery-quota">
+        <Panel title="Verified leads" description="Left in your plan this month." id="discovery-quota">
           <div className="space-y-5">
             <div>
               <div className="stat-label">Available</div>
@@ -267,7 +267,7 @@ export default function SearchPage() {
               </div>
             </div>
             <KeyValue columns={1} items={[
-              { label: "Monthly lead allowance", value: <span className="tabular-nums">{quota?.limit ?? "—"}</span> },
+              { label: "Verified leads a month", value: <span className="tabular-nums">{quota?.limit ?? "—"}</span> },
               { label: "Used / reserved", value: <span className="tabular-nums">{quota ? `${quota.used} / ${quota.reserved}` : "—"}</span> },
               { label: "Available after reservations", value: <span className="tabular-nums">{quota?.remaining ?? "—"}</span> },
             ]} />

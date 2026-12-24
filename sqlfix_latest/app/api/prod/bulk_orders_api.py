@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.api.prod.engine_api import require_writer
 from app.integrations.prod import bulk_orders
+from app.integrations.prod.quota import quota
 from app.middleware.auth import TenantContext, assert_tenant_match, require_admin, require_tenant
 from app.services import shared_cache
 
@@ -48,7 +49,6 @@ async def count(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=
     """How many businesses exist. Takes up to 30 seconds the first time, so it answers "counting" and the page asks again."""
     assert_tenant_match(ctx, tenant_id)
     from app.integrations.prod.open_data import count_country, latest_release, taxonomy_terms
-    from app.integrations.prod.quality import quota_remaining
     if not taxonomy_terms(vertical):
         raise HTTPException(422, "Type an industry, for example dentist.")
     key = ":".join(["bulk_count", await latest_release(), vertical.strip().lower(), country, region.upper(), city.strip().lower()])
@@ -71,7 +71,7 @@ async def count(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=
             _counts.clear()
         _counts[key] = found
         await asyncio.to_thread(shared_cache.set_json, key, found, 7 * 86400)
-    return {"status": "ready", **found, "quota_left": await quota_remaining(str(tenant_id))}
+    return {"status": "ready", **found, "quota_left": (await asyncio.to_thread(quota, bulk_orders._sb(), str(tenant_id)))["list"]["left"]}
 
 
 @router.post("/{tenant_id}/bulk-orders")

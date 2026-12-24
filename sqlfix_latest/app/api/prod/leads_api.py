@@ -93,7 +93,8 @@ class DiscoveryRejectRequest(BaseModel):
 class CreateTenantRequest(BaseModel):
     name: str
     plan: str = "starter"
-    leads_per_month_limit: int = 100
+    leads_per_month_limit: int = Field(100, ge=0)
+    list_leads_per_month_limit: Optional[int] = Field(None, ge=0)  # None: what the plan gives
     allow_tier_b: bool = False
     delivery_channel: str = "telegram"
     delivery_config: dict = Field(default_factory=dict)
@@ -452,12 +453,14 @@ async def keys_health():
 def create_tenant(req: CreateTenantRequest):
     from app.memory.supabase_client import get_supabase
     from app.integrations.prod.crypto_config import store_delivery_config
+    from app.core.plans import list_limit
 
     sb = get_supabase()
     r = sb.table("tenants").insert({
         "name": req.name,
         "plan": req.plan,
         "leads_per_month_limit": req.leads_per_month_limit,
+        "list_leads_per_month_limit": list_limit(req.plan) if req.list_leads_per_month_limit is None else req.list_leads_per_month_limit,
         "allow_tier_b": req.allow_tier_b,
         "delivery_channel": req.delivery_channel,
         "delivery_config": {},  # never store secrets plaintext
@@ -682,69 +685,19 @@ def admin_discovery_requests(status: Optional[str] = None, tenant_id: Optional[s
 @router.post("/admin/discovery-requests/{request_id}/approve")
 def admin_approve_discovery(request_id: str, body: DiscoveryApprovalRequest, background_tasks: BackgroundTasks):
     from app.memory.supabase_client import get_supabase
-    from app.integrations.prod.discovery_requests import transition_request
+    from app.integrations.prod.discovery_requests import approve_and_queue
     sb = get_supabase()
-    actor = (body.approved_by or "control-plane").strip()
-    decision = transition_request(
-        sb=sb, request_id=request_id, decision="approve", actor=actor,
-        reason=body.reason.strip(), approved_leads=int(body.approved_leads),
-    )
+    try:
+        decision = approve_and_queue(sb=sb, request_id=request_id, approved_leads=int(body.approved_leads),
+                                     actor=(body.approved_by or "control-plane").strip(), reason=body.reason.strip())
+    except RuntimeError as exc:
+        raise HTTPException(503, "Durable discovery queue unavailable; reservation release recorded") from exc
     if not decision.get("ok"):
         if decision.get("reason") == "not_found":
             raise HTTPException(404, "discovery request not found")
         raise HTTPException(409, f"request is {decision.get('status') or decision.get('reason')}")
-    req = decision.get("request") or {}
-    approved = int(req.get("approved_leads") or body.approved_leads)
-    now = req.get("decision_at") or __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
-    from app.integrations.prod import jobs
-    import app.integrations.prod.job_handlers  # noqa: F401
-    payload = {
-        "tenant_id": req["tenant_id"], "icp_id": req.get("icp_id"),
-        "industry": req["vertical"], "locations": req.get("locations") or [],
-        "queries": req.get("keywords") or [], "allow_tier_b": True, "deliver": True,
-        "include_linkedin": True, "include_instagram": True,
-        "include_yelp": True, "include_facebook": True,
-        "social_limit_per_source": 15,
-        "target_new_leads": approved, "max_assignments": approved,
-        "exhaustive_discovery": False,
-        "discovery_request_id": request_id,
-    }
-    try:
-        handoff = jobs.submit(
-            "pipeline.run", payload, tenant_id=req["tenant_id"],
-            idempotency_key=f"discovery-request:{request_id}",
-            operation_kind="pipeline.run", actor_scope=actor,
-            created_by="admin-discovery-approval", provider_required=True,
-            max_attempts=1,
-        )
-        job_id = jobs.accepted_job_id(handoff)
-        updated = (sb.table("discovery_requests").update({"status": "queued", "job_id": job_id, "updated_at": now})
-                   .eq("id", request_id).eq("status", "approved").execute().data or [])
-        if not updated:
-            raise RuntimeError("approved discovery request could not be queued")
-    except Exception as exc:
-        # Queue handoff is after approval persistence. A keyed settlement releases
-        # the reservation once; no provider work is started by this failure path.
-        try:
-            from app.integrations.prod.discovery_runtime import settle_reservation
-            reservation_id = req.get("reservation_id")
-            if reservation_id:
-                settled = settle_reservation(
-                    sb, reservation_id=str(reservation_id), tenant_id=str(req["tenant_id"]),
-                    settlement_key=f"discovery:{request_id}:queue-failure", billable=0,
-                    reserved=approved,
-                )
-                if not settled.ok:
-                    raise RuntimeError(settled.reason or "reservation_release_failed")
-            sb.table("discovery_requests").update({
-                "status": "failed", "rejection_reason": str(exc)[:1000],
-                "transition_error": "durable_queue_unavailable", "updated_at": now,
-            }).eq("id", request_id).eq("status", "approved").execute()
-        except Exception:
-            logger.exception("discovery queue handoff/release failed request_id=%s", request_id)
-        raise HTTPException(503, "Durable discovery queue unavailable; reservation release recorded") from exc
-    return {"ok": True, "request": {**req, "status": "queued", "job_id": job_id},
-            "message": f"Approved {approved} leads. Discovery queued.", "job_id": job_id}
+    return {"ok": True, "request": decision["request"], "job_id": decision["job_id"],
+            "message": f"Approved {decision['approved']} leads. Discovery queued."}
 
 
 @router.post("/admin/discovery-requests/{request_id}/reject")
@@ -803,7 +756,7 @@ def list_tenants(status: Optional[str] = None, limit: int = 100):
 
     limit = min(max(int(limit or 100), 1), 500)
     selects = [
-        "id, name, plan, status, leads_per_month_limit, allow_tier_b, "
+        "id, name, plan, status, leads_per_month_limit, list_leads_per_month_limit, allow_tier_b, "
         "delivery_channel, stripe_customer_id, brand_name, created_at, updated_at",
         "id, name, plan, status, leads_per_month_limit, allow_tier_b, "
         "delivery_channel, created_at, updated_at",
@@ -874,7 +827,8 @@ class UpdateTenantRequest(BaseModel):
     name: Optional[str] = None
     plan: Optional[str] = None
     status: Optional[str] = None
-    leads_per_month_limit: Optional[int] = None
+    leads_per_month_limit: Optional[int] = Field(None, ge=0)
+    list_leads_per_month_limit: Optional[int] = Field(None, ge=0)
     allow_tier_b: Optional[bool] = None
     delivery_channel: Optional[str] = None
     delivery_config: Optional[dict] = None

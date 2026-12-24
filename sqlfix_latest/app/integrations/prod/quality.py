@@ -355,51 +355,9 @@ def check_exclusivity_conflict(
 
 @to_async
 def quota_remaining(tenant_id: str) -> int:
-    sb = get_supabase()
-    rpc_value: int | None = None
-    try:
-        r = sb.rpc("tenant_quota_remaining", {"p_tenant_id": tenant_id}).execute()
-        if r.data is not None:
-            rpc_value = max(0, int(r.data))
-    except Exception as exc:
-        __import__("logging").getLogger(__name__).debug("suppressed optional quota RPC failure: %s", exc)
-    # Read the tenant and usage ledger directly as the compatibility authority.
-    # Older deployed RPCs can legally return 0 when usage_log has no current
-    # period row, even when the tenant has a positive plan limit. Trusting that
-    # stale zero caused fresh real tenants to fail before discovery began.
-    try:
-        t = sb.table("tenants").select("leads_per_month_limit").eq("id", tenant_id).limit(1).execute().data
-        if not t:
-            return rpc_value or 0
-        lim = int(t[0].get("leads_per_month_limit") or 0)
-        period = datetime.now(timezone.utc).replace(day=1).date().isoformat()
-        try:
-            u = (
-                sb.table("usage_log")
-                .select("leads_delivered, quota_reserved, rollover_credits")
-                .eq("tenant_id", tenant_id)
-                .eq("period", period)
-                .limit(1)
-                .execute()
-                .data
-            )
-        except Exception:
-            u = (
-                sb.table("usage_log")
-                .select("leads_delivered, quota_reserved")
-                .eq("tenant_id", tenant_id)
-                .eq("period", period)
-                .limit(1)
-                .execute()
-                .data
-            )
-        row = u[0] if u else {}
-        used = int(row.get("leads_delivered") or 0)
-        reserved = int(row.get("quota_reserved") or 0)
-        rollover = int(row.get("rollover_credits") or 0)
-        return max(lim + rollover - used - reserved, 0)
-    except Exception:
-        return rpc_value or 0
+    """Verified leads left this month."""
+    from app.integrations.prod.quota import quota
+    return quota(get_supabase(), tenant_id)["verified"]["left"]
 
 
 async def _tenant_exclusivity_entitled(tenant_id: str) -> bool:

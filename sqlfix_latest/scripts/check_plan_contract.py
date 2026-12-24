@@ -3,9 +3,9 @@ from pathlib import Path
 import ast, re, sys
 ROOT=Path(__file__).resolve().parents[1]
 plans=(ROOT/'app/core/plans.py').read_text()
-current={m.group(1) for m in re.finditer(r'^\s*"(free|starter|growth|agency)"\s*:\s*\{', plans, re.M)}
+current={m.group(1) for m in re.finditer(r'^\s*"(free|starter|growth|agency|managed)"\s*:\s*\{', plans, re.M)}
 legacy={m.group(1) for m in re.finditer(r'"(premium|enterprise)"\s*:', plans)}
-if current != {'free','starter','growth','agency'} or legacy != {'premium','enterprise'}:
+if current != {'free','starter','growth','agency','managed'} or legacy != {'premium','enterprise'}:
     raise SystemExit(f'plan source incomplete: current={current} legacy={legacy}')
 violations=[]
 for p in (ROOT/'app').rglob('*.py'):

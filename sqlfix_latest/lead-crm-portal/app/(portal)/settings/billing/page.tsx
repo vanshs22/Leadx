@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { billing } from "@/lib/api";
+import { billing, crm } from "@/lib/api";
+import { getTenantId } from "@/lib/tenant";
 import { EmptyState, ErrorState } from "@/components/ui/States";
 import { Badge, PageHeader, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
@@ -10,19 +11,20 @@ import { FreshnessNote } from "@/components/ui/SurfaceMeta";
 
 export default function BillingSettingsPage() {
   const [data, setData] = useState<any>(null);
+  const [quota, setQuota] = useState<Awaited<ReturnType<typeof crm.searchQuota>> | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const load = () => {
     setLoading(true);
     setError(null);
-    billing.status().then(setData).catch(setError).finally(() => setLoading(false));
+    Promise.all([billing.status(), crm.searchQuota(getTenantId())]).then(([status, quota]) => { setData(status); setQuota(quota); }).catch(setError).finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, []);
-  // Usage and invoices are rendered only when the billing API actually returns them.
-  const limit = Number(data?.leads_per_month_limit || 0);
-  const usedRaw = data?.leads_used_this_month ?? data?.usage?.leads ?? null;
-  const used = typeof usedRaw === "number" ? usedRaw : null;
-  const usedPct = used != null && limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : null;
+  const kinds = quota ? [
+    { name: "List leads", hint: "From open business data, used by Order leads.", used: quota.list?.used || 0, reserved: 0, total: (quota.list?.limit || 0) + (quota.list?.extra || 0) },
+    { name: "Verified leads", hint: "Website read, contacts checked, fit scored.", used: quota.used, reserved: quota.reserved, total: quota.limit + (quota.rollover || 0) },
+  ] : [];
+  // Invoices are rendered only when the billing API actually returns them.
   const invoices: any[] = Array.isArray(data?.invoices) ? data.invoices : [];
   const status = data?.billing_status || "free";
   return <div className="page max-w-5xl">
@@ -41,21 +43,21 @@ export default function BillingSettingsPage() {
               <div className="stat-label">Plan</div>
               <div className="mt-1.5 flex items-center gap-2"><span className="font-display text-[1.625rem] font-semibold capitalize leading-none text-ink">{data.plan}</span>{data.billing_interval ? <Badge tone="neutral" className="capitalize">{data.billing_interval}</Badge> : null}</div>
             </div>
-            <div className="text-right">
-              <div className="stat-label">Lead capacity</div>
-              <div className="mt-1.5 text-[1.25rem] font-semibold tabular-nums text-ink">{limit.toLocaleString()}</div>
-              <div className="text-xs text-ink-faint">qualified leads / month</div>
-            </div>
           </div>
-          <div className="mt-6">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-ink">Qualified leads this month</span>
-              <span className="tabular-nums text-ink-muted">{used != null ? `${used.toLocaleString()} / ${limit.toLocaleString()}` : `— / ${limit.toLocaleString()}`}</span>
-            </div>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-3" role="meter" aria-label="Monthly lead usage" aria-valuemin={0} aria-valuemax={limit || 0} aria-valuenow={used ?? 0}>
-              <div className={`h-full rounded-full ${usedPct != null && usedPct >= 90 ? "bg-amber-500" : "bg-brand-600 dark:bg-brand-300"}`} style={{ width: `${usedPct ?? 0}%` }} />
-            </div>
-            <p className="field-hint">{used != null ? <span className="tabular-nums">{usedPct}% of monthly capacity used.</span> : "Usage for the current period isn't returned by the billing API yet."}</p>
+          <div className="mt-6 space-y-5">
+            {kinds.map((k) => {
+              const spent = k.used + k.reserved, pct = k.total > 0 ? Math.min(100, Math.round((spent / k.total) * 100)) : 0;
+              return <div key={k.name}>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-ink">{k.name} this month</span>
+                  <span className="tabular-nums text-ink-muted">{spent.toLocaleString()} / {k.total.toLocaleString()}</span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-3" role="meter" aria-label={`${k.name} used this month`} aria-valuemin={0} aria-valuemax={k.total} aria-valuenow={Math.min(spent, k.total)}>
+                  <div className={`h-full rounded-full ${pct >= 90 ? "bg-amber-500" : "bg-brand-600 dark:bg-brand-300"}`} style={{ width: `${pct}%` }} />
+                </div>
+                <p className="field-hint">{k.hint}{k.reserved ? ` ${k.reserved.toLocaleString()} are held for running requests.` : ""}</p>
+              </div>;
+            })}
           </div>
         </Panel>
         <Panel title="Payment" description="Managed by Stripe.">

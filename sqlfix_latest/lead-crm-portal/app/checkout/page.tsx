@@ -4,13 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { billing } from "@/lib/api";
 import { getSessionFast } from "@/lib/auth";
+import { PLANS, count } from "@/lib/plans";
 import { Icon } from "@/components/ui/Icon";
-
-const PLANS: Record<string, { name: string; monthly: number; annual: number; leads: string }> = {
-  starter: { name: "Starter", monthly: 49, annual: 39, leads: "500 qualified leads / month" },
-  growth: { name: "Growth", monthly: 149, annual: 119, leads: "2,500 qualified leads / month" },
-  agency: { name: "Agency", monthly: 399, annual: 319, leads: "8,000 qualified leads / month" },
-};
 
 export default function CheckoutPage() {
   const [planKey, setPlanKey] = useState("growth");
@@ -26,9 +21,9 @@ export default function CheckoutPage() {
     getSessionFast().then((s) => setSignedIn(!!s));
   }, []);
 
-  const plan = PLANS[planKey] || PLANS.growth;
-  const price = interval === "annual" ? plan.annual : plan.monthly;
-  const yearlyTotal = interval === "annual" ? price * 12 : plan.monthly * 12;
+  const plan = PLANS.find((x) => x.key === planKey) || PLANS.find((x) => x.key === "growth")!;
+  const price = interval === "annual" ? plan.annual : plan.price;
+  const yearlyTotal = price * 12;
 
   async function pay() {
     setBusy(true); setError("");
@@ -68,11 +63,11 @@ export default function CheckoutPage() {
         <section className="pt-2">
           <p className="eyebrow inline-flex items-center gap-1.5 text-brand-700 dark:text-brand-300"><Icon name="security" size={13} /> Secure checkout</p>
           <h1 className="mt-3 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">Upgrade your LeadX workspace.</h1>
-          <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">One subscription covers discovery, enrichment, research and the CRM workspace. Your final card details are handled by Stripe.</p>
+          <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">One subscription covers finding leads, checking them, the CRM and email outreach. Your final card details are handled by Stripe.</p>
           <div className="mt-8 grid gap-3 sm:grid-cols-2">
             <div className="card-pad">
               <p className="stat-label">Included</p>
-              <p className="mt-2 text-sm font-semibold tabular-nums text-ink">{plan.leads}</p>
+              <p className="mt-2 text-sm font-semibold tabular-nums text-ink">{count(plan.list)} list leads and {count(plan.verified)} verified leads / month</p>
             </div>
             <div className="card-pad">
               <p className="stat-label">Billing</p>

@@ -4,7 +4,7 @@ The billing code is complete and was tested against a local Stripe stand-in (che
 from the Stripe **price id**, replay safety, portal session). It has **not** been run against real Stripe, because no keys were available.
 
 ## 1. Create products and prices (Stripe dashboard, test mode first)
-Create three products (Starter, Growth, Agency), each with a monthly and an annual recurring price. Copy the six `price_...` ids.
+Create four products (Starter, Growth, Agency, Managed), each with a monthly and an annual recurring price. Copy the eight `price_...` ids.
 
 ## 2. Set environment variables (API and worker, never the browser)
 ```
@@ -13,6 +13,7 @@ STRIPE_WEBHOOK_SECRET=whsec_...          # from step 3
 STRIPE_PRICE_STARTER_MONTHLY=price_...   STRIPE_PRICE_STARTER_ANNUAL=price_...
 STRIPE_PRICE_GROWTH_MONTHLY=price_...    STRIPE_PRICE_GROWTH_ANNUAL=price_...
 STRIPE_PRICE_AGENCY_MONTHLY=price_...    STRIPE_PRICE_AGENCY_ANNUAL=price_...
+STRIPE_PRICE_MANAGED_MONTHLY=price_...    STRIPE_PRICE_MANAGED_ANNUAL=price_...
 APP_PUBLIC_URL=https://your-portal-domain   # success/cancel/portal return URLs are built from this
 ```
 A missing price returns a clear 503 for that plan only; a missing secret key returns 503 "Stripe payments are not configured yet" and the rest of the app keeps working.

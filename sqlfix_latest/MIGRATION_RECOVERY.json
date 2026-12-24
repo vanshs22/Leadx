@@ -440,6 +440,22 @@
           "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce','outscraper','dataforseo') GROUP BY provider;"
         }
       ]
+    },
+    "20261225000100_leadx_two_quotas.sql": {
+      "existing_data": "the new plan lists only add the name 'managed', and the new limit column starts empty, so no existing row can break a rule; the probes must return 0 rows",
+      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/quota_e2e.py, bulk_e2e.py and e2e.py passed; run the probes on the live database before applying",
+      "recovery": "the migration runs in one transaction, so a failure leaves the old functions and constraints in place; fix the offending rows and re-run",
+      "rollback": "move 'managed' customers to another plan, re-create both constraints with the previous list, and re-create the functions from migrations 20260930000000, 20261001001150, 20261020001500, 20261020001600 and 20261224000700; the new columns can stay",
+      "probes": [
+        {
+          "statement": "ADD CONSTRAINT tenants_plan_check_15_4",
+          "probe": "SELECT plan, count(*) FROM public.tenants WHERE plan NOT IN ('free','starter','growth','agency','managed') GROUP BY plan;"
+        },
+        {
+          "statement": "ADD CONSTRAINT tenants_pending_plan_check_15_5",
+          "probe": "SELECT pending_plan, count(*) FROM public.tenants WHERE pending_plan NOT IN ('free','starter','growth','agency','managed') GROUP BY pending_plan;"
+        }
+      ]
     }
   },
   "limitations": [

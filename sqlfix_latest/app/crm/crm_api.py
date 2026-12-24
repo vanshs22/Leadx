@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.core.runtime_config import MAX_LEADS_PER_RUN
+from app.integrations.prod.quota import quota
 from app.middleware.auth import require_crm_access, require_tenant, require_admin, require_auth_only, TenantContext, AuthedUser, assert_tenant_match
 from app.services.shared_cache import get_json as cache_get, set_json as cache_set, delete_prefix as cache_delete_prefix
 
@@ -332,9 +333,10 @@ async def dashboard(tenant_id: UUID):
             _usage(),
             _tenant(),
             _delivered(),
+            quota(sb, tid),
         )
 
-    stages, cards, tasks, activities, usage, tenant, delivered = await run_in_threadpool(_all)
+    stages, cards, tasks, activities, usage, tenant, delivered, quotas = await run_in_threadpool(_all)
 
     by_stage: dict[str, int] = {}
     by_tier: dict[str, int] = {"A": 0, "B": 0, "C": 0}
@@ -386,16 +388,11 @@ async def dashboard(tenant_id: UUID):
             for s in (stages or [])
         ],
         "usage": usage[0] if usage else None,
-        "quota_limit": (tenant[0].get("leads_per_month_limit") if tenant else None),
-        "quota_reserved": int((usage[0].get("quota_reserved") or 0) if usage else 0),
-        "quota_used": int((usage[0].get("leads_delivered") or 0) if usage else 0),
-        "quota_remaining": max(
-            int((tenant[0].get("leads_per_month_limit") or 0) if tenant else 0)
-            + int((usage[0].get("rollover_credits") or 0) if usage else 0)
-            - int((usage[0].get("leads_delivered") or 0) if usage else 0)
-            - int((usage[0].get("quota_reserved") or 0) if usage else 0),
-            0,
-        ),
+        "quota_limit": quotas["verified"]["limit"],
+        "quota_reserved": quotas["verified"]["reserved"],
+        "quota_used": quotas["verified"]["used"],
+        "quota_remaining": quotas["verified"]["left"],
+        "list_quota": quotas["list"],
         "tasks_due": tasks or [],
         "recent_activity": activities or [],
         "trend": trend,
@@ -1410,8 +1407,10 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
     credit_result = {"ok": False, "credited": 0}
     try:
         credit_result = await credit_dead_contact(
-            tid, aid, credit_type, {"report_id": report.get("id"), "source": "client_report"}
-        )
+            tid, aid, credit_type, {"report_id": report.get("id"), "source": "client_report"}, by_client=True
+        ) if credit_type != "manual" else {"ok": False, "credited": 0, "error": "needs_review"}
+        if credit_result.get("credited"):  # already paid back, so it is not waiting for a person
+            await aexec(sb.table("bad_lead_reports").update({"status": "credited", "resolved_at": datetime.now(timezone.utc).isoformat()}).eq("id", report["id"]))
     except Exception:
         credit_result = {"ok": False, "credited": 0, "error": "credit_failed"}
 
@@ -1426,7 +1425,7 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
             "message": (
                 "Already credited earlier for this lead."
                 if credit_result.get("already_credited")
-                else ("1 lead credited to your quota." if credited else "Report received — credit pending review.")
+                else ("1 lead credited to your quota." if credited else "Report received. Our team will check it.")
             ),
         },
     }
@@ -2192,8 +2191,7 @@ def withdraw_discovery_request(tenant_id: UUID, request_id: str, ctx: TenantCont
 
 @router.post("/{tenant_id}/discovery-requests")
 def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: TenantContext = Depends(require_tenant)):
-    from app.integrations.prod.discovery_requests import create_request
-    from fastapi import HTTPException
+    from app.integrations.prod.discovery_requests import HOLD_MESSAGES, QuotaExhausted, approve_and_queue, create_request, hold_reason
     if str(tenant_id) != ctx.tenant_id:
         raise HTTPException(403, "Tenant mismatch")
     vertical = body.vertical.strip()
@@ -2204,16 +2202,14 @@ def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: T
     offer = (body.offer_category or "lead_gen_service").strip().lower().replace(" ", "_")
     sb = _sb()
     from app.core.plans import exclusive_leads_entitled
-    tenant_rows = sb.table("tenants").select("leads_per_month_limit, plan, settings").eq("id", str(tenant_id)).limit(1).execute().data or []
-    tenant_row = tenant_rows[0] if tenant_rows else {}
-    plan_limit = int((tenant_row.get("leads_per_month_limit") if tenant_row else 0) or 0)
+    tenant_row = (sb.table("tenants").select("plan, settings").eq("id", str(tenant_id)).limit(1).execute().data or [{}])[0]
     requested_exclusivity = body.exclusivity.strip().lower()
     if requested_exclusivity == "exclusive" and not exclusive_leads_entitled(tenant_row.get("plan"), tenant_row.get("settings")):
-        raise HTTPException(403, "Exclusive lead delivery is not enabled for this plan. Use shared delivery or add the exclusivity capability.")
-    if plan_limit > 0 and body.requested_leads > plan_limit:
-        raise HTTPException(400, f"Your plan allows up to {plan_limit} qualified leads per month. Request up to that amount; admin can approve a smaller batch.")
-    if plan_limit <= 0:
-        logger.warning("tenant %s has leads_per_month_limit=0 — allowing request for admin approval", tenant_id)
+        raise HTTPException(402, "Exclusive delivery is part of the Growth plan and higher. Choose shared delivery, or upgrade your plan.")
+    left = quota(sb, str(tenant_id))["verified"]["left"]
+    if body.requested_leads > left:
+        # 402 and no word that telemetry.public_error blanks: the portal shows this text to the customer
+        raise HTTPException(402, f"Your plan has {max(0, left)} left this month. Ask for that many or fewer, or upgrade your plan.")
     icp_id = None
     if body.save_icp:
         icp_name = body.name or f"{vertical} — {', '.join(geos[:2]) or 'search'}"
@@ -2226,17 +2222,24 @@ def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: T
             icp_id = created[0]["id"] if created else None
     try:
         req = create_request(tenant_id=str(tenant_id), vertical=vertical, locations=geos, keywords=keywords, requested_leads=body.requested_leads, offer_category=offer, icp_id=icp_id, requested_by=ctx.user_id)
+    except QuotaExhausted as e:  # another request took the last leads between the check and the reservation
+        raise HTTPException(402, "Your plan does not have enough left this month. Ask for fewer, or upgrade your plan.") from e
     except Exception as e:
         logger.exception("create discovery request: %s", e)
-        raise HTTPException(503, f"Could not save discovery request: {str(e)[:180]}. Run discovery_requests SQL migration if table is missing.")
-    return {
-        "request": req,
-        "request_id": req.get("id"),
-        "status": "pending_approval",
-        "run_id": req.get("pipeline_run_id"),
-        "job_id": None,
-        "message": "Your discovery request is awaiting approval.",
-    }
+        raise HTTPException(503, "Could not save the request. Please try again.") from e
+    rid = req["id"]
+    held = hold_reason(sb, str(tenant_id), tenant_row.get("plan"))
+    if held:
+        sb.table("discovery_requests").update({"meta": {**(req.get("meta") or {}), "hold_reason": held}}).eq("id", rid).execute()
+        return {"request": req, "request_id": rid, "status": "pending_approval", "run_id": None, "job_id": None, "hold_reason": held, "message": HOLD_MESSAGES[held]}
+    try:
+        started = approve_and_queue(sb=sb, request_id=rid, approved_leads=body.requested_leads, actor=f"auto:{ctx.user_id}", reason="within plan quota")
+    except RuntimeError as e:
+        raise HTTPException(503, "The lead queue is not available. No leads were used. Please try again in a few minutes.") from e
+    if not started.get("ok"):
+        raise HTTPException(409, f"request is {started.get('status') or started.get('reason')}")
+    return {"request": started["request"], "request_id": rid, "status": "queued", "run_id": None, "job_id": started["job_id"],
+            "message": "Your request has started. Leads appear here as they pass the checks."}
 
 
 class SamplePackBody(BaseModel):
@@ -2261,12 +2264,13 @@ class SearchRunBody(BaseModel):
 
 @router.post("/{tenant_id}/search-run")
 def crm_search_run(tenant_id: UUID, body: SearchRunBody, ctx: TenantContext = Depends(require_tenant)):
-    """Legacy compatibility endpoint. Client requests are now queued for operator approval."""
-    from app.integrations.prod.discovery_requests import create_request
-    if str(tenant_id) != ctx.tenant_id:
-        raise HTTPException(403, "Tenant mismatch")
-    req = create_request(tenant_id=str(tenant_id), vertical=body.vertical.strip(), locations=body.geo or [], keywords=body.keywords or [], requested_leads=body.target_new_leads or body.limit_per_location, offer_category=body.offer_category or "lead_gen_service", requested_by=ctx.user_id)
-    return {"count": 0, "leads": [], "run": None, "request": req, "status": "pending_approval", "message": "Your discovery request is awaiting approval."}
+    """Older address of the same request; it follows the same rules."""
+    result = create_discovery_request(tenant_id, DiscoveryRequestBody(
+        vertical=body.vertical, geo=body.geo, keywords=body.keywords, offer_category=body.offer_category, name=body.name, save_icp=body.save_icp,
+        requested_leads=body.target_new_leads or body.limit_per_location), ctx)
+    return {"count": 0, "leads": [], "run": None, **result}
+
+
 @router.post("/{tenant_id}/sample-pack")
 async def crm_sample_pack(tenant_id: UUID, body: SamplePackBody):
     """
@@ -2345,42 +2349,17 @@ async def crm_territory(
 
 @router.get("/{tenant_id}/search-quota")
 def crm_search_quota(tenant_id: UUID, requested: int = Query(0, ge=0, le=MAX_LEADS_PER_RUN)):
-    """Return one quota truth: limit, used, reserved, remaining, and request capacity."""
+    """What is left this month. The flat fields are verified leads; ``list`` is the bulk order quota."""
     sb = _sb(); tid = str(tenant_id)
-    period = datetime.now(timezone.utc).replace(day=1).date().isoformat()
-    limit = used = reserved = rollover = 0
-    plan = None
-    try:
-        tenant = sb.table("tenants").select("leads_per_month_limit, plan").eq("id", tid).limit(1).execute().data or []
-        if tenant:
-            limit = int(tenant[0].get("leads_per_month_limit") or 0)
-            plan = tenant[0].get("plan")
-    except Exception as e:
-        logger.warning("search-quota tenants: %s", e)
-    try:
-        usage = sb.table("usage_log").select("leads_delivered, quota_reserved, rollover_credits").eq("tenant_id", tid).eq("period", period).limit(1).execute().data or []
-    except Exception:
-        # Older installs may not have rollover_credits yet; preserve the core
-        # used/reserved truth instead of returning a misleading zero snapshot.
-        try:
-            usage = sb.table("usage_log").select("leads_delivered, quota_reserved").eq("tenant_id", tid).eq("period", period).limit(1).execute().data or []
-        except Exception as e:
-            logger.warning("search-quota usage_log unavailable: %s", e)
-            usage = []
-    try:
-        if usage:
-            used = int(usage[0].get("leads_delivered") or 0)
-            reserved = int(usage[0].get("quota_reserved") or 0)
-            rollover = int(usage[0].get("rollover_credits") or 0)
-    except Exception as e:
-        logger.warning("search-quota usage_log: %s", e)
-    remaining = max(limit + rollover - used - reserved, 0)
+    tenant = sb.table("tenants").select("plan").eq("id", tid).limit(1).execute().data or [{}]
+    quotas = quota(sb, tid); v = quotas["verified"]
     return {
-        "ok": True, "period_start": period, "plan": plan,
-        "limit": limit, "monthly_limit": limit, "used": used, "reserved": reserved,
-        "rollover": rollover, "remaining": remaining, "requested": requested,
-        "available": max(remaining - requested, 0),
+        "ok": True, "period_start": datetime.now(timezone.utc).replace(day=1).date().isoformat(), "plan": tenant[0].get("plan"),
+        "limit": v["limit"], "monthly_limit": v["limit"], "used": v["used"], "reserved": v["reserved"],
+        "rollover": v["extra"], "remaining": v["left"], "requested": requested,
+        "available": max(v["left"] - requested, 0), "list": quotas["list"],
     }
+
 
 def _public_ses_status(status: dict) -> dict:
     """Expose only non-secret SES readiness fields to tenant clients."""

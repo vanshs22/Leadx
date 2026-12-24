@@ -149,7 +149,7 @@ export default function OrdersPage() {
               <StatCard label="With phone" value={n(count.phone)} />
               <StatCard label="With email" value={n(count.email)} hint="More are found on websites" />
               <StatCard label="With website" value={n(count.website)} />
-              <StatCard label="Left in your plan" value={n(count.quota_left)} hint="Leads this month" />
+              <StatCard label="Left in your plan" value={n(count.quota_left)} hint="List leads this month" />
             </StatGrid>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -171,7 +171,7 @@ export default function OrdersPage() {
             {deliverable < size ? (
               <Notice tone="warning">{exist < size
                 ? `Only ${n(exist)} businesses match, so you will receive fewer than ${n(size)}.`
-                : `Your plan has ${n(count.quota_left)} leads left this month. The rest waits until you upgrade or the month changes.`}</Notice>
+                : `Your plan has ${n(count.quota_left)} list leads left this month. The rest waits until you upgrade or the month changes.`}</Notice>
             ) : null}
             <button type="button" className="btn-primary" disabled={busy !== "" || exist === 0} aria-busy={busy === "order"} onClick={() => void order()}>{busy === "order" ? "Ordering…" : `Order ${n(size)} leads`}</button>
           </div>

@@ -55,7 +55,7 @@ sb = bo._sb()
 
 def tenant(limit: int) -> str:
     tid = str(uuid.uuid4())
-    sb.table("tenants").insert({"id": tid, "name": "Bulk test", "slug": tid, "leads_per_month_limit": limit}).execute()
+    sb.table("tenants").insert({"id": tid, "name": "Bulk test", "slug": tid, "leads_per_month_limit": 7, "list_leads_per_month_limit": limit}).execute()
     return tid
 
 
@@ -126,8 +126,8 @@ def main() -> None:
         print({k: r[k] for k in ("found", "delivered", "rejected", "already_yours", "waiting", "reasons", "adds_up")})
         assert r["adds_up"] and r["delivered"] == SIZE == count("lead_assignments", tenant_id=big)
         assert {"opted_out", "on_your_block_list", "duplicate"} <= set(r["reasons"]) and r["already_yours"] > 0
-        used = sb.table("usage_log").select("leads_delivered").eq("tenant_id", big).execute().data[0]["leads_delivered"]
-        assert used == SIZE, f"charged {used}"
+        used = sb.table("usage_log").select("list_delivered,leads_delivered").eq("tenant_id", big).execute().data[0]
+        assert used == {"list_delivered": SIZE, "leads_delivered": 0}, f"charged {used}"   # list leads never touch the verified quota
         file = asyncio.run(export(big, o["id"]))
         phones = {x["phone"] for x in file}
         assert len(file) == SIZE == len(phones), f"export {len(file)} rows, {len(phones)} businesses"
@@ -139,7 +139,7 @@ def main() -> None:
         q = wait(q, lambda r: r["status"] == "quota", 120)
         assert q["delivered"] == 950, q["delivered"]                 # 1,000 a month, 50 used above
         assert bo.receipt(q)["waiting"] > 0
-        sb.table("tenants").update({"leads_per_month_limit": 5000}).eq("id", small).execute()
+        sb.table("tenants").update({"list_leads_per_month_limit": 5000}).eq("id", small).execute()
         bo.change(q, "resume")
         q = wait(q, lambda r: r["status"] == "completed", 120)
         r = bo.receipt(q)

@@ -253,8 +253,8 @@ class LocalStore:
     def rpc(self, fn: str, params: dict | None = None) -> _Result:
         """Emulate the few RPCs the app calls; unknown ones return empty."""
         params = params or {}
-        if fn == "tenant_quota_remaining":
-            return _Result(999)
+        if fn == "leadx_quota":
+            return _Result({k: {"limit": 999, "extra": 0, "used": 0, "reserved": 0, "left": 999} for k in ("verified", "list")})
         if fn == "seed_default_stages":
             self._seed_stages(params.get("p_tenant_id"))
             return _Result([])

@@ -183,7 +183,7 @@ export default function GrowthPage() {
         name: `${form.vertical.trim()} — ${form.geo.trim()}`,
         save_icp: true,
       });
-      setNotice(request.message || "Target saved. Your discovery request is awaiting approval.");
+      setNotice(request.message || "Target saved. Your discovery request has started.");
       await refresh(true);
     } catch (e) {
       setError(e instanceof Error ? e : new Error(String(e)));

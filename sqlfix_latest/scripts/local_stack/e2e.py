@@ -147,7 +147,7 @@ def _():
 def _(): assert a.get(f"/crm/{TA}/export/csv").status_code == 200; assert a.get(f"/crm/{TA}/data/export").status_code == 200
 
 # ---------------- opportunity (discovery) requests ----------------
-@check("opportunity request: client creates, sees in list, admin approves, client withdraws other")
+@check("opportunity request: starts by itself; other tenant cannot see it; over quota is refused; managed plan waits for an operator")
 def _():
     r = ok(a.post(f"/crm/{TA}/discovery-requests", json={"vertical": "dental clinic", "geo": ["Austin, TX"], "requested_leads": 10, "name": "Austin dentists"}))
     rid = (r.get("request") or r).get("id") or r.get("request_id"); assert rid, r; S["req"] = rid
@@ -155,7 +155,28 @@ def _():
     assert rid not in b.get(f"/crm/{TB}/discovery-requests").text
     assert b.get(f"/crm/{TB}/discovery-requests/{rid}/status").status_code in (403, 404)
     assert rid in ca.get("/leads/v2/admin/discovery-requests").text
-    ok(ca.post(f"/leads/v2/admin/discovery-requests/{rid}/approve", json={"approved_leads": 10, "reason": "e2e"}))
+    assert r["status"] == "queued" and r["job_id"], r
+    left = ok(a.get(f"/crm/{TA}/search-quota"))["remaining"]
+    over = a.post(f"/crm/{TA}/discovery-requests", json={"vertical": "dental clinic", "requested_leads": left + 1}); assert over.status_code == 402 and str(left) in over.text, over.text
+    db("PATCH", f"tenants?id=eq.{TA}", json={"plan": "managed"})
+    held = ok(a.post(f"/crm/{TA}/discovery-requests", json={"vertical": "dental clinic", "geo": ["Waco, TX"], "requested_leads": 5}))
+    db("PATCH", f"tenants?id=eq.{TA}", json={"plan": "agency"})
+    assert held["status"] == "pending_approval" and held["hold_reason"] == "operator_reviewed" and held["job_id"] is None, held
+    ok(ca.post(f"/leads/v2/admin/discovery-requests/{held['request_id']}/approve", json={"approved_leads": 5, "reason": "e2e"}))
+@check("agency: client gets part of both quotas, the agency's own quota shrinks, too much is refused and leaves no empty client")
+def _():
+    db("PATCH", f"tenants?id=eq.{TA}", json={"list_leads_per_month_limit": 1000})
+    before = ok(a.get(f"/crm/{TA}/search-quota"))
+    c = ok(a.post(f"/agency/{TA}/clients", json={"name": "Smile Client", "quota": 100, "list_quota": 300}))["client"]
+    after = ok(a.get(f"/crm/{TA}/search-quota")); assert before["remaining"] - after["remaining"] == 100 and before["list"]["left"] - after["list"]["left"] == 300, (before, after)
+    n = len(ok(a.get(f"/agency/{TA}/clients"))["clients"])
+    r = a.post(f"/agency/{TA}/clients", json={"name": "Too Big", "quota": 100000}); assert r.status_code == 402 and "free to give away" in r.text, r.text
+    assert len(ok(a.get(f"/agency/{TA}/clients"))["clients"]) == n
+    i = ok(a.post(f"/agency/{TA}/clients/{c['id']}/invite", json={"email": "owner@smile.example.test"})); assert "/accept-invite?token=" in i["invite_url"], i
+    assert b.post(f"/agency/{TB}/clients/{c['id']}/invite", json={"email": "thief@example.test"}).status_code == 404
+    d = ok(a.patch(f"/agency/{TA}/clients/{c['id']}/quota", json={"quota": 0})); assert d["quota"] == 0 and d["list_quota"] == 300, d
+    assert b.patch(f"/agency/{TB}/clients/{c['id']}/quota", json={"quota": 1}).status_code in (403, 404, 409)
+    ok(a.patch(f"/agency/{TA}/clients/{c['id']}/quota", json={"quota": 0, "list_quota": 0}))
 @check("opportunity request: other tenant cannot withdraw it")
 def _(): assert b.post(f"/crm/{TB}/discovery-requests/{S['req']}/withdraw").status_code in (403, 404)
 
@@ -220,7 +241,7 @@ class _H(BaseHTTPRequestHandler):
     def log_message(self, *x): pass
     def do_GET(self):
         b = SITE["html"].encode(); self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-_srv = ThreadingHTTPServer(("127.0.0.1", 54350), _H); threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_srv = ThreadingHTTPServer(("127.0.0.1", 18350), _H); threading.Thread(target=_srv.serve_forever, daemon=True).start()
 def seed_lead(T, name, city, cat, tier, score, website=None, email=None, phone=None):
     g = db("POST", "leads_global", json={"name": name, "city": city, "state": "TX", "category": cat, "website": website, "email": email, "phone_normalized": phone, "phone_e164": ("+1" + phone) if phone else None,
                                          "fingerprint": uuid.uuid4().hex, "google_rating": 4.6})[0]
@@ -231,7 +252,7 @@ def seed_lead(T, name, city, cat, tier, score, website=None, email=None, phone=N
 L = {}
 @check("lead tools: seed leads for tenant A and B")
 def _():
-    L["bright"], L["bright_lead"] = seed_lead(TA, "Austin Bright Dental", "Austin", "dental", "A", 85, "http://127.0.0.1:54350/", "info@brightdental.test", "5125550111")
+    L["bright"], L["bright_lead"] = seed_lead(TA, "Austin Bright Dental", "Austin", "dental", "A", 85, "http://127.0.0.1:18350/", "info@brightdental.test", "5125550111")
     L["dallas"], _x = seed_lead(TA, "Dallas Dental Care", "Dallas", "dental", "B", 60)
     L["gym"], _x = seed_lead(TA, "Austin Iron Gym", "Austin", "gym", "C", 30, "https://irongym.test")
     L["b_lead"], _x = seed_lead(TB, "Beta Austin Dental", "Austin", "dental", "A", 90, "https://beta.test", "x@beta.test", "5125550999")
@@ -364,7 +385,7 @@ def _():
     sub = {"id": "sub_1", "customer": "cus_1", "status": "active", "metadata": {"tenant_id": TB}, "items": {"data": [{"price": {"id": "price_growth_m"}}]}, "current_period_start": int(time.time()), "current_period_end": int(time.time()) + 2592000, "cancel_at_period_end": False}
     body, sig = stripe_event("customer.subscription.created", sub, "evt_fixed_1")
     r = httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig}); assert r.status_code == 200, r.text
-    t = db("GET", f"tenants?id=eq.{TB}&select=plan,billing_status,leads_per_month_limit,stripe_subscription_id")[0]; assert t["plan"] == "growth" and t["billing_status"] == "active" and t["stripe_subscription_id"] == "sub_1", t
+    t = db("GET", f"tenants?id=eq.{TB}&select=plan,billing_status,leads_per_month_limit,list_leads_per_month_limit,stripe_subscription_id")[0]; assert (t["leads_per_month_limit"], t["list_leads_per_month_limit"]) == (1500, 25000), t; assert t["plan"] == "growth" and t["billing_status"] == "active" and t["stripe_subscription_id"] == "sub_1", t
     r2 = httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig}); assert r2.status_code == 200 and r2.json().get("duplicate") is True, r2.text
     forged = {**sub, "metadata": {"tenant_id": TB, "plan": "agency"}}  # metadata must not grant a plan: the price decides
     body, sig = stripe_event("customer.subscription.updated", forged); httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig})

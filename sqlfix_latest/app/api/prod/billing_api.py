@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from app.middleware.auth import TenantContext, require_admin, require_tenant
 from app.core.plans import (
     PLANS, PLAN_LIMITS, PLAN_ENV_KEYS, LEGACY_PLAN_ALIASES, normalize_plan,
-    plan_limit, plan_rank, public_plans, PLAN_CATALOG_VERSION,
+    list_limit, plan_limit, plan_rank, public_plans, PLAN_CATALOG_VERSION,
     catalog_snapshot, entitlement_from_snapshot,
 )
 from app.memory.supabase_client import get_supabase
@@ -106,7 +106,7 @@ def billing_status(ctx: TenantContext = Depends(require_tenant)):
     result = {
         "ok": True,
         "plan": entitlement["plan"],
-        "leads_per_month_limit": int(entitlement["limits"]["leads_per_month"]),
+        "leads_per_month_limit": int(entitlement["limits"]["leads_per_month"]),  # what the plan offers; /crm/{tenant}/search-quota is what is left
         "stripe_configured": bool(os.getenv("STRIPE_SECRET_KEY")),
         "billing_status": row.get("billing_status") or "",
         "billing_interval": row.get("billing_interval") or "",
@@ -186,7 +186,7 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
     interval = body.interval.strip().lower()
     if plan == "free":
         return {"ok": True, "free": True, "redirect_url": "/dashboard"}
-    if plan not in {"starter", "growth", "agency"} or interval not in {"monthly", "annual"}:
+    if plan not in PLANS or interval not in {"monthly", "annual"}:
         raise HTTPException(400, "Invalid plan selection")
 
     stripe = _stripe()
@@ -344,7 +344,7 @@ async def stripe_webhook(request: Request):
             tenant_id = rows[0]["id"] if rows else None
         if tenant_id:
             event_created = int(event.get("created") or 0)
-            current_rows = (await aexec(_sb().table("tenants").select("plan,leads_per_month_limit,billing_grace_until,stripe_event_created,stripe_current_period_start,pending_plan,pending_leads_per_month_limit").eq("id", tenant_id).limit(1))).data or []
+            current_rows = (await aexec(_sb().table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_event_created,stripe_current_period_start,pending_plan,pending_leads_per_month_limit").eq("id", tenant_id).limit(1))).data or []
             current = current_rows[0] if current_rows else {}
             if int(current.get("stripe_event_created") or 0) > event_created:
                 await release_event_on_failure()
@@ -383,15 +383,19 @@ async def stripe_webhook(request: Request):
                     updates["plan"] = plan
                     if new_cycle or plan_rank(plan) <= plan_rank(current_plan):
                         updates["leads_per_month_limit"] = plan_limit(plan)
+                        updates["list_leads_per_month_limit"] = list_limit(plan)
                     else:
+                        updates["list_leads_per_month_limit"] = _prorated_upgrade_limit(int(current.get("list_leads_per_month_limit") or list_limit(current_plan)), list_limit(plan), updates.get("stripe_current_period_start"), updates.get("stripe_current_period_end"))
                         updates["leads_per_month_limit"] = _prorated_upgrade_limit(int(current.get("leads_per_month_limit") or plan_limit(current_plan)), plan_limit(plan), updates.get("stripe_current_period_start"), updates.get("stripe_current_period_end"))
                     updates["allow_tier_b"] = bool(PLANS[plan]["allow_tier_b"])
                     updates["billing_grace_until"] = None
                     updates["pending_plan"] = None
                     updates["pending_leads_per_month_limit"] = None
+                    updates["pending_list_leads_per_month_limit"] = None
                 elif plan_rank(plan) < plan_rank(current_plan):
                     updates["pending_plan"] = plan
                     updates["pending_leads_per_month_limit"] = plan_limit(plan)
+                    updates["pending_list_leads_per_month_limit"] = list_limit(plan)
                     updates["pending_billing_interval"] = price_interval or updates.get("billing_interval")
             elif status in {"paused", "incomplete", "incomplete_expired"}:
                 updates["billing_status"] = status
@@ -405,9 +409,9 @@ async def stripe_webhook(request: Request):
                     grace = now + timedelta(days=3)
                     updates["billing_grace_until"] = grace.isoformat()
                 elif grace <= now:
-                    updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "allow_tier_b": False, "billing_grace_until": None})
+                    updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "list_leads_per_month_limit": list_limit("free"), "allow_tier_b": False, "billing_grace_until": None})
             elif status in {"canceled", "unpaid"}:
-                updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "allow_tier_b": False, "billing_grace_until": None, "pending_plan": None, "pending_leads_per_month_limit": None})
+                updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "allow_tier_b": False, "list_leads_per_month_limit": list_limit("free"), "billing_grace_until": None, "pending_plan": None, "pending_leads_per_month_limit": None, "pending_list_leads_per_month_limit": None})
             # Persist the exact catalog contract when the additive columns exist;
             # the retry below keeps old tenant schemas compatible.
             updates["billing_catalog_version"] = PLAN_CATALOG_VERSION
@@ -422,7 +426,7 @@ async def stripe_webhook(request: Request):
                 # Older schemas can still reconcile provider state through the
                 # legacy columns. Never fail a valid webhook only on projections.
                 compatible_updates = dict(updates)
-                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state"):
+                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
                     compatible_updates.pop(optional, None)
                 try:
                     updated = await aexec(_sb().table("tenants").update(compatible_updates).eq("id", tenant_id))

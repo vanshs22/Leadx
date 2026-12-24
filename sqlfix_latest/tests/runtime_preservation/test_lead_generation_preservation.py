@@ -135,7 +135,9 @@ def test_assignment_crm_delivery_quota_and_lease_contracts_remain_replay_safe(mo
     monkeypatch.setattr(credits, "_sb", lambda: fake)
 
     jobs.fail("job-synthetic", "controlled preservation failure", attempts=1, max_attempts=3, worker_id="worker-synthetic")
+    fake.rpc_returns["leadx_credit_lead"] = {"ok": True, "credited": 1, "kind": "verified", "lead_id": "lead-synthetic"}
     first = asyncio.run(credits.credit_dead_contact("tenant-synthetic-a", "assignment-synthetic", "dead_email"))
+    fake.rpc_returns["leadx_credit_lead"] = {"ok": True, "already_credited": True}
     second = asyncio.run(credits.credit_dead_contact("tenant-synthetic-a", "assignment-synthetic", "dead_email"))
     assert fake.rows("jobs")[0]["status"] == "queued"
     assert first["credited"] == 1

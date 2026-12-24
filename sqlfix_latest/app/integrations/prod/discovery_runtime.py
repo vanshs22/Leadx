@@ -683,8 +683,8 @@ def reserve_request_quota(sb, *, reservation_id: str, tenant_id: str, request_id
             "p_settlement_key": settlement_key,
         }).execute()
         data = getattr(response, "data", None)
-        if isinstance(data, dict) and data.get("ok"):
-            return data
+        if isinstance(data, dict) and "ok" in data:
+            return data  # a refusal (quota used up) is an answer, not an outage: never reserve around it
     except Exception as exc:
         # Compatibility fallback is intentional, but never silently swallow a
         # failed RPC; keep diagnostics type-only and secret-free.

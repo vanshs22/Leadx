@@ -197,7 +197,7 @@ export default function DashboardPage() {
             </span>
             {limit > 0 ? (
               <span className="tabular-nums">
-                {Number(used).toLocaleString()} used · {Number(reserved).toLocaleString()} reserved · {Number(available).toLocaleString()} available of {Number(limit).toLocaleString()} monthly leads
+                {Number(used).toLocaleString()} used · {Number(reserved).toLocaleString()} reserved · {Number(available).toLocaleString()} available of {Number(limit).toLocaleString()} verified leads this month
               </span>
             ) : null}
           </>
@@ -258,7 +258,7 @@ export default function DashboardPage() {
           {limit > 0 && (
             <div className="mt-6 border-t border-line pt-4">
               <div className="flex items-center justify-between text-xs text-ink-muted">
-                <span className="font-medium">Monthly quota</span>
+                <span className="font-medium">Verified leads this month</span>
                 <span className="tabular-nums">
                   {Number(used).toLocaleString()} used · {Number(reserved).toLocaleString()} reserved · {Number(available).toLocaleString()} available / {Number(limit).toLocaleString()} · {quotaPct}% used
                 </span>

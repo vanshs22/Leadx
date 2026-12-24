@@ -4,6 +4,7 @@ A key is shown once and stored as a SHA-256 hash. It reads one workspace and can
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from app.integrations.prod.quota import quota
 from app.memory.supabase_client import get_supabase
 from app.middleware.auth import TenantContext, assert_tenant_match, require_tenant
 from app.middleware.rate_limit import check_rate_limit_async
@@ -89,12 +91,10 @@ async def _leads(tenant_id: str, after: Optional[str] = None, limit: int = 100, 
 
 async def _usage(tenant_id: str) -> dict:
     sb = get_supabase()
-    plan = (await aexec(sb.table("tenants").select("plan,leads_per_month_limit").eq("id", tenant_id).limit(1))).data or [{}]
-    period = datetime.now(timezone.utc).date().replace(day=1).isoformat()
-    used = (await aexec(sb.table("usage_log").select("leads_delivered,rollover_credits").eq("tenant_id", tenant_id).eq("period", period).limit(1))).data or [{}]
-    limit = int(plan[0].get("leads_per_month_limit") or 0) + int(used[0].get("rollover_credits") or 0)
-    delivered = int(used[0].get("leads_delivered") or 0)
-    return {"plan": plan[0].get("plan"), "month_limit": limit, "delivered": delivered, "remaining": max(0, limit - delivered)}
+    plan = (await aexec(sb.table("tenants").select("plan").eq("id", tenant_id).limit(1))).data or [{}]
+    both = await asyncio.to_thread(quota, sb, tenant_id); v = both["verified"]
+    return {"plan": plan[0].get("plan"), "month_limit": v["limit"] + v["extra"], "delivered": v["used"], "remaining": v["left"],
+            "verified": v, "list": both["list"]}
 
 
 @router.get("/v1/leads")

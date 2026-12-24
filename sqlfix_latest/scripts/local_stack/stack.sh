@@ -39,8 +39,10 @@ if [ "${WITH_SEARXNG:-0}" = 1 ]; then  # optional self-hosted SearXNG (see READM
 fi
 (cd "$ROOT" && exec "$PY" -m uvicorn app.app_service:app --host 0.0.0.0 --port "$APIPORT" --log-level warning >"$TOOLS/api.log" 2>&1 </dev/null) &
 API_PID=$!
-(cd "$ROOT" && exec "$PY" -m app.worker --concurrency "${WORKER_CONCURRENCY:-4}" >"$TOOLS/worker.log" 2>&1 </dev/null) &
-WORKER_PID=$!
+if [ "${WITH_WORKER:-1}" = 1 ]; then  # bulk_e2e.py starts its own worker with a fixed source; a second one would take its jobs
+  (cd "$ROOT" && exec "$PY" -m app.worker --concurrency "${WORKER_CONCURRENCY:-4}" >"$TOOLS/worker.log" 2>&1 </dev/null) &
+  WORKER_PID=$!
+fi
 if [ "${WITH_PORTAL:-0}" = 1 ]; then
   ANON_JWT="$("$PY" "$HERE/mkjwt.py" "$JWT_SECRET" role=anon iss=supabase)"
   PORTAL="$ROOT/lead-crm-portal"; export PORTAL_URL="http://127.0.0.1:${PORTALPORT:-3000}"

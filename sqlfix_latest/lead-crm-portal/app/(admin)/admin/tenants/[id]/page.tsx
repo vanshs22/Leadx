@@ -160,8 +160,8 @@ export default function AdminTenantDetailPage() {
               <dd className="text-ink">{t.status}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-ink-faint">Monthly limit</dt>
-              <dd className="text-ink">{t.leads_per_month_limit}</dd>
+              <dt className="text-ink-faint">Verified / list leads a month</dt>
+              <dd className="text-ink">{t.leads_per_month_limit} / {t.list_leads_per_month_limit ?? t.leads_per_month_limit}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-ink-faint">Delivery</dt>

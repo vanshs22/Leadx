@@ -65,11 +65,16 @@ def create_request(*, tenant_id: str, vertical: str, locations: list[str], keywo
             amount=int(requested_leads or 0), settlement_key=identity["settlement_key"],
         )
         if not reservation.get("ok"):
-            sb.table("discovery_requests").update({"status": "failed", "rejection_reason": "quota_reservation_unavailable"}).eq("id", request_id).execute()
+            spent = reservation.get("reason") == "quota_exhausted"
+            sb.table("discovery_requests").update({"status": "failed", "rejection_reason": "quota_exhausted" if spent else "quota_reservation_unavailable"}).eq("id", request_id).execute()
+            if spent:
+                raise QuotaExhausted("quota_exhausted")
             raise RuntimeError("discovery quota reservation could not be persisted")
         row_out = dict(r[0])
         row_out.update({"reservation": reservation})
         return row_out
+    except QuotaExhausted:
+        raise
     except Exception as e:
         logger.exception("create_request failed: %s", e)
         raise
@@ -169,6 +174,86 @@ def transition_request(*, sb, request_id: str, decision: str, actor: str,
         else:
             result["released"] = settled.released
     return result
+
+
+class QuotaExhausted(Exception):
+    """The customer has fewer verified leads left than the request asks for."""
+
+
+MAX_ACTIVE_REQUESTS = 5
+HOLD_MESSAGES = {
+    "operator_reviewed": "Your request is with our team. They check it before it starts.",
+    "too_many_requests": f"You have {MAX_ACTIVE_REQUESTS} requests running. Our team will look at this one.",
+}
+
+
+def hold_reason(sb, tenant_id: str, plan: str | None) -> str | None:
+    """Why a new request waits for an operator instead of starting by itself. Quota is already reserved; a workspace needs a confirmed email to exist."""
+    from app.core.plans import plan_spec
+    if plan_spec(plan).get("operator_reviewed"):
+        return "operator_reviewed"
+    active = sb.table("discovery_requests").select("id").eq("tenant_id", tenant_id).in_("status", ["approved", "queued", "running"]).limit(MAX_ACTIVE_REQUESTS).execute().data or []
+    return "too_many_requests" if len(active) >= MAX_ACTIVE_REQUESTS else None
+
+
+def approve_and_queue(*, sb, request_id: str, approved_leads: int, actor: str, reason: str) -> dict:
+    """Approve one waiting request and hand it to the worker queue. Used by operators and by requests that start by themselves.
+
+    Returns the refusal of ``transition_request`` as it is; raises RuntimeError when the queue does not take the job, after giving the quota back."""
+    decision = transition_request(sb=sb, request_id=request_id, decision="approve", actor=actor, reason=reason, approved_leads=approved_leads)
+    if not decision.get("ok"):
+        return decision
+    req = decision.get("request") or {}
+    approved = int(req.get("approved_leads") or approved_leads)
+    now = req.get("decision_at") or _now()
+    from app.integrations.prod import jobs
+    import app.integrations.prod.job_handlers  # noqa: F401
+    payload = {
+        "tenant_id": req["tenant_id"], "icp_id": req.get("icp_id"),
+        "industry": req["vertical"], "locations": req.get("locations") or [],
+        "queries": req.get("keywords") or [], "allow_tier_b": True, "deliver": True,
+        "include_linkedin": True, "include_instagram": True,
+        "include_yelp": True, "include_facebook": True,
+        "social_limit_per_source": 15,
+        "target_new_leads": approved, "max_assignments": approved,
+        "exhaustive_discovery": False,
+        "discovery_request_id": request_id,
+    }
+    try:
+        handoff = jobs.submit(
+            "pipeline.run", payload, tenant_id=req["tenant_id"],
+            idempotency_key=f"discovery-request:{request_id}",
+            operation_kind="pipeline.run", actor_scope=actor,
+            created_by="discovery-approval", provider_required=True,
+            max_attempts=1,
+        )
+        job_id = jobs.accepted_job_id(handoff)
+        updated = (sb.table("discovery_requests").update({"status": "queued", "job_id": job_id, "updated_at": now})
+                   .eq("id", request_id).eq("status", "approved").execute().data or [])
+        if not updated:
+            raise RuntimeError("approved discovery request could not be queued")
+    except Exception as exc:
+        # Queue handoff is after approval persistence. A keyed settlement releases
+        # the reservation once; no provider work is started by this failure path.
+        try:
+            from app.integrations.prod.discovery_runtime import settle_reservation
+            reservation_id = req.get("reservation_id")
+            if reservation_id:
+                settled = settle_reservation(
+                    sb, reservation_id=str(reservation_id), tenant_id=str(req["tenant_id"]),
+                    settlement_key=f"discovery:{request_id}:queue-failure", billable=0,
+                    reserved=approved,
+                )
+                if not settled.ok:
+                    raise RuntimeError(settled.reason or "reservation_release_failed")
+            sb.table("discovery_requests").update({
+                "status": "failed", "rejection_reason": str(exc)[:1000],
+                "transition_error": "durable_queue_unavailable", "updated_at": now,
+            }).eq("id", request_id).eq("status", "approved").execute()
+        except Exception:
+            logger.exception("discovery queue handoff/release failed request_id=%s", request_id)
+        raise RuntimeError("discovery_queue_unavailable") from exc
+    return {"ok": True, "request": {**req, "status": "queued", "job_id": job_id}, "job_id": job_id, "approved": approved}
 
 
 def expire_pending_requests(*, sb, limit: int = 100, actor: str = "approval-expiry") -> dict:

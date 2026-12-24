@@ -284,24 +284,28 @@ def test_credit_refund_is_idempotent_for_matching_assignment(monkeypatch):
     )
     monkeypatch.setattr(credits, "_sb", lambda: fake)
 
+    # leadx_credit_lead checks "already credited" and writes the credit under one lock; Python must not write a second one.
+    fake.rpc_returns["leadx_credit_lead"] = {"ok": True, "credited": 1, "kind": "verified", "lead_id": "lead-synthetic"}
     first = asyncio.run(credits.credit_dead_contact("tenant-synthetic-a", "assignment-synthetic", "dead_email"))
+    fake.rpc_returns["leadx_credit_lead"] = {"ok": True, "already_credited": True}
     second = asyncio.run(credits.credit_dead_contact("tenant-synthetic-a", "assignment-synthetic", "dead_email"))
 
     assert first["ok"] is True and first["credited"] == 1
     assert second == {"ok": True, "already_credited": True}
-    assert len(fake.rows("lead_credits")) == 1
-    assert fake.rpc_calls == [
-        ("credit_tenant_usage", {"p_tenant_id": "tenant-synthetic-a", "p_period": first["period"], "p_amount": 1})
-    ]
+    assert fake.rows("lead_credits") == []
+    call = ("leadx_credit_lead", {"p_tenant_id": "tenant-synthetic-a", "p_assignment_id": "assignment-synthetic",
+                                  "p_type": "dead_email", "p_detail": {}, "p_by_client": False})
+    assert fake.rpc_calls == [call, call]
 
 
 def test_plan_and_quota_contract_preserves_supported_free_and_paid_plans():
-    from app.core.plans import LEGACY_PLAN_ALIASES, PLAN_RANK, plan_limit, public_plans
+    from app.core.plans import LEGACY_PLAN_ALIASES, PLAN_RANK, list_limit, plan_limit, public_plans
 
     plans = public_plans()
     keys = [plan["key"] for plan in plans]
-    assert keys == ["free", "starter", "growth", "agency"]
-    assert [plan_limit(key) for key in keys] == [100, 500, 2500, 8000]
+    assert keys == ["free", "starter", "growth", "agency", "managed"]
+    assert [plan_limit(key) for key in keys] == [10, 100, 1500, 6000, 1000]
+    assert [list_limit(key) for key in keys] == [100, 5000, 25000, 100000, 25000]
     assert PLAN_RANK["free"] == 0
     assert PLAN_RANK["agency"] == 3
     assert LEGACY_PLAN_ALIASES == {"premium": "agency", "enterprise": "agency"}

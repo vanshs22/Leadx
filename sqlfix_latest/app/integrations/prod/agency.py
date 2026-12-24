@@ -75,7 +75,7 @@ def rollup(children: list[dict], stats_by_child: dict[str, dict]) -> dict:
         s = stats_by_child.get(str(c["id"]), {})
         for k in tot:
             tot[k] += s.get(k, 0) or 0
-        rows.append({"id": c["id"], "name": c.get("name"), "quota": c.get("leads_per_month_limit"),
+        rows.append({"id": c["id"], "name": c.get("name"), "quota": c.get("leads_per_month_limit"), "list_quota": c.get("list_leads_per_month_limit"),
                      "status": c.get("status"), **{k: s.get(k, 0) for k in tot},
                      "booked_rate": round(s.get("booked", 0) / s["delivered"], 4) if s.get("delivered") else None})
     return {"clients": rows, "totals": tot}

@@ -510,7 +510,7 @@ export default function LeadDetailPage() {
             </div>
           </Panel>
 
-          <Panel title="Report bad lead" description="Wrong numbers and closed businesses are credited back after review.">
+          <Panel title="Report bad lead" description="Wrong numbers, bounces, closed businesses and duplicates are credited back at once, up to a monthly limit.">
             <div className="flex gap-2">
               <select className="select h-9 flex-1" value={badReason} onChange={(e) => setBadReason(e.target.value)} aria-label="Bad lead reason">
                 <option value="wrong_number">Wrong number</option>

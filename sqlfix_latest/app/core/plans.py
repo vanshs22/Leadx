@@ -2,40 +2,48 @@
 
 All application plan decisions flow through this module. Legacy names are
 accepted only for backwards-compatible reads/migrations and are normalized to
-one of the four current commercial plans.
+one of the current commercial plans.
 """
 from __future__ import annotations
 from typing import Any
 
+# Prices are USD a month (annual: a month, billed yearly) and are only shown; the payment provider's price is what is charged.
+# leads_per_month: verified leads (website read, contacts checked, scored). list_leads_per_month: list leads from open data (bulk orders).
 PLANS: dict[str, dict[str, Any]] = {
     "free": {
-        "name": "Free", "leads_per_month": 100, "max_children": 0,
+        "name": "Free", "price_monthly": 0, "price_annual": 0, "leads_per_month": 10, "list_leads_per_month": 100, "max_children": 0,
         "allow_tier_b": False, "exclusive_leads": False, "research_runs": 10,
         "stripe_env_keys": {},
     },
     "starter": {
-        "name": "Starter", "leads_per_month": 500, "max_children": 0,
+        "name": "Starter", "price_monthly": 29, "price_annual": 23, "leads_per_month": 100, "list_leads_per_month": 5000, "max_children": 0,
         "allow_tier_b": False, "exclusive_leads": False, "research_runs": 50,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_STARTER_MONTHLY", "annual": "STRIPE_PRICE_STARTER_ANNUAL"},
     },
     "growth": {
-        "name": "Growth", "leads_per_month": 2500, "max_children": 5,
+        "name": "Growth", "price_monthly": 149, "price_annual": 119, "leads_per_month": 1500, "list_leads_per_month": 25000, "max_children": 5,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 300,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_GROWTH_MONTHLY", "annual": "STRIPE_PRICE_GROWTH_ANNUAL"},
     },
     "agency": {
-        "name": "Agency", "leads_per_month": 8000, "max_children": 25,
+        "name": "Agency", "price_monthly": 399, "price_annual": 319, "leads_per_month": 6000, "list_leads_per_month": 100000, "max_children": 25,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 1500,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_AGENCY_MONTHLY", "annual": "STRIPE_PRICE_AGENCY_ANNUAL"},
+    },
+    # Verified requests of this plan wait for an operator, who runs and reviews them.
+    "managed": {
+        "name": "Managed", "price_monthly": 699, "price_annual": 559, "leads_per_month": 1000, "list_leads_per_month": 25000, "max_children": 0,
+        "allow_tier_b": True, "exclusive_leads": True, "research_runs": 1500, "operator_reviewed": True,
+        "stripe_env_keys": {"monthly": "STRIPE_PRICE_MANAGED_MONTHLY", "annual": "STRIPE_PRICE_MANAGED_ANNUAL"},
     },
 }
 
 LEGACY_PLAN_ALIASES = {"premium": "agency", "enterprise": "agency"}
-PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "agency": 3}
+PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "agency": 3, "managed": 4}
 # This version identifies the catalog used to display and enforce entitlements.
 # Price IDs remain environment values; the catalog never invents customer-facing
 # prices when a Stripe mapping is pending.
-PLAN_CATALOG_VERSION = "2026-10-30.v1"
+PLAN_CATALOG_VERSION = "2026-12-25.v1"
 PLAN_CATALOG_STATUS = "active"
 PLAN_LIMITS = {k: int(v["leads_per_month"]) for k, v in PLANS.items()}
 PLAN_ENV_KEYS = {(plan, interval): env for plan, spec in PLANS.items() for interval, env in spec["stripe_env_keys"].items()}
@@ -51,7 +59,7 @@ def catalog_snapshot(value: str | None, interval: str | None = None, price_id: s
         "plan": plan,
         "name": PLANS[plan]["name"],
         "interval": normalized_interval,
-        "limits": {"leads_per_month": plan_limit(plan), "research_runs": int(PLANS[plan]["research_runs"])},
+        "limits": {"leads_per_month": plan_limit(plan), "list_leads_per_month": list_limit(plan), "research_runs": int(PLANS[plan]["research_runs"])},
         "features": {
             "max_children": int(PLANS[plan]["max_children"]),
             "allow_tier_b": bool(PLANS[plan]["allow_tier_b"]),
@@ -85,6 +93,10 @@ def plan_limit(value: str | None) -> int:
     return int(plan_spec(value)["leads_per_month"])
 
 
+def list_limit(value: str | None) -> int:
+    return int(plan_spec(value)["list_leads_per_month"])
+
+
 def plan_rank(value: str | None) -> int:
     return PLAN_RANK[normalize_plan(value)]
 
@@ -108,6 +120,7 @@ def exclusive_leads_entitled(value: str | None, settings: dict[str, Any] | None 
 def public_plans() -> list[dict[str, Any]]:
     return [
         {"key": key, "name": spec["name"], "leads_per_month": spec["leads_per_month"],
+         "list_leads_per_month": spec["list_leads_per_month"], "price_monthly": spec["price_monthly"], "price_annual": spec["price_annual"], "operator_reviewed": spec.get("operator_reviewed", False),
          "max_children": spec["max_children"], "allow_tier_b": spec["allow_tier_b"],
          "exclusive_leads": spec.get("exclusive_leads", False), "research_runs": spec["research_runs"],
          "catalog_version": PLAN_CATALOG_VERSION, "status": PLAN_CATALOG_STATUS,

@@ -16,6 +16,7 @@ function SettingsNav() {
     { href: "/settings/integrations", label: "Integrations" },
     { href: "/settings/billing", label: "Billing" },
     { href: "/team", label: "Team" },
+    { href: "/settings/clients", label: "Client workspaces" },
   ];
   return <nav aria-label="Settings sections" className="flex flex-wrap gap-1.5">{items.map((item) => <Link key={item.href} href={item.href} className="btn-ghost btn-sm">{item.label}</Link>)}</nav>;
 }

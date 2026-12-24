@@ -278,11 +278,12 @@ def _require_agency_admin(ctx: TenantContext, tenant_id: UUID) -> None:
 
 class ChildCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    quota: int = Field(0, ge=0, le=1_000_000)
+    quota: int = Field(0, ge=0, le=1_000_000)          # verified leads a month
+    list_quota: int = Field(0, ge=0, le=1_000_000)     # list leads a month
 
 
 def _load_children(sb, parent_id: str) -> list[dict]:
-    return sb.table("tenants").select("id,name,slug,plan,status,leads_per_month_limit,parent_tenant_id,created_at").eq("parent_tenant_id", parent_id).execute().data or []
+    return sb.table("tenants").select("id,name,slug,plan,status,leads_per_month_limit,list_leads_per_month_limit,parent_tenant_id,created_at").eq("parent_tenant_id", parent_id).execute().data or []
 
 
 @agency_router.get("/{tenant_id}/clients")
@@ -290,12 +291,15 @@ def list_clients(tenant_id: UUID, days: int = Query(30, ge=1, le=365), ctx: Tena
     _require_agency_admin(ctx, tenant_id)
     sb = _sb(); pid = str(tenant_id)
     children = _load_children(sb, pid)
-    from app.integrations.prod.agency import allocatable_quota, rollup
-    parent = (sb.table("tenants").select("plan,leads_per_month_limit").eq("id", pid).limit(1).execute().data or [{}])[0]
+    from app.integrations.prod.agency import max_children, rollup
+    from app.integrations.prod.quota import quota
+    parent = (sb.table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit").eq("id", pid).limit(1).execute().data or [{}])[0]
     stats = {str(c["id"]): _child_metrics(sb, str(c["id"]), days) for c in children}
     out = rollup(children, stats)
-    out["quota"] = {"pool": parent.get("leads_per_month_limit"), "unallocated": allocatable_quota(
-        int(parent.get("leads_per_month_limit") or 0), [int(c.get("leads_per_month_limit") or 0) for c in children])}
+    left = quota(sb, pid)  # what the agency can still use itself or hand out
+    out["quota"] = {"pool": parent.get("leads_per_month_limit"), "unallocated": left["verified"]["left"],
+                    "list_pool": parent.get("list_leads_per_month_limit"), "unallocated_list": left["list"]["left"]}
+    out["max_clients"] = max_children(parent.get("plan", "free"))
     return {"ok": True, **out}
 
 
@@ -307,35 +311,59 @@ def create_client(tenant_id: UUID, req: ChildCreate, ctx: TenantContext = Depend
     if not parent:
         raise HTTPException(404, "tenant not found")
     from app.integrations.prod.agency import slugify, validate_child_request
-    ok, why = validate_child_request(parent, _load_children(sb, pid), req.name, req.quota)
+    ok, why = validate_child_request(parent, _load_children(sb, pid), req.name, 0)  # the quota itself is checked under a lock in _set_quota
+    if why in ("child_limit_reached_for_plan", "plan_does_not_include_sub_accounts"):
+        raise HTTPException(402, "Your plan has no room for another client workspace. Upgrade to add one.")
     if not ok:
-        raise HTTPException(409 if "limit" in why or "quota" in why else 400, why)
+        raise HTTPException(400, why)
     row = {"name": req.name.strip(), "slug": f"{slugify(req.name)}-{secrets.token_hex(2)}", "plan": "starter",
-           "leads_per_month_limit": req.quota, "parent_tenant_id": pid, "status": "active"}
-    created = sb.table("tenants").insert(row).execute().data or []
-    return {"ok": True, "client": created[0] if created else row}
+           "leads_per_month_limit": 0, "list_leads_per_month_limit": 0, "parent_tenant_id": pid, "status": "active"}
+    client = (sb.table("tenants").insert(row).execute().data or [row])[0]
+    try:
+        _set_quota(sb, pid, str(client["id"]), req.quota, req.list_quota)
+    except HTTPException:
+        sb.table("tenants").delete().eq("id", client["id"]).execute()  # created a moment ago and empty
+        raise
+    return {"ok": True, "client": {**client, "leads_per_month_limit": req.quota, "list_leads_per_month_limit": req.list_quota}}
+
+
+def _set_quota(sb, parent_id: str, child_id: str, verified: int, listed: Optional[int]) -> dict:
+    """The database checks and writes under a lock, so two requests at once cannot give the same leads to two clients."""
+    result = sb.rpc("leadx_set_client_quota", {"p_parent": parent_id, "p_client": child_id, "p_verified": verified, "p_list": listed}).execute().data or {}
+    if result.get("ok"):
+        return result
+    reason = str(result.get("reason") or "quota_unavailable")
+    if "free" in result:  # 402: the portal shows this text as it is
+        raise HTTPException(402, f"Only {max(0, int(result['free']))} {result['kind']} are free to give away this month. Choose a smaller number.")
+    raise HTTPException(404 if reason == "client_not_found" else 409, reason)
 
 
 class QuotaUpdate(BaseModel):
     quota: int = Field(ge=0, le=1_000_000)
+    list_quota: Optional[int] = Field(None, ge=0, le=1_000_000)
 
 
 @agency_router.patch("/{tenant_id}/clients/{child_id}/quota")
 def set_client_quota(tenant_id: UUID, child_id: UUID, req: QuotaUpdate, ctx: TenantContext = Depends(require_tenant)):
     _require_agency_admin(ctx, tenant_id)
     sb = _sb(); pid = str(tenant_id)
-    children = _load_children(sb, pid)
-    child = next((c for c in children if str(c["id"]) == str(child_id)), None)
-    from app.integrations.prod.agency import allocatable_quota, can_manage_child
-    if not child or not can_manage_child(pid, ctx.role, child):
+    done = _set_quota(sb, pid, str(child_id), req.quota, req.list_quota)
+    return {"ok": True, "quota": done["verified"], "list_quota": done["list"], "unallocated": done["unallocated"], "unallocated_list": done["unallocated_list"]}
+
+
+class ClientInvite(BaseModel):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@agency_router.post("/{tenant_id}/clients/{child_id}/invite")
+async def invite_client(tenant_id: UUID, child_id: UUID, req: ClientInvite, ctx: TenantContext = Depends(require_tenant)):
+    """Give a person at the client admin access to the client's own workspace, and to nothing else."""
+    _require_agency_admin(ctx, tenant_id)
+    children = await run_in_threadpool(_load_children, _sb(), str(tenant_id))
+    if str(child_id) not in {str(c["id"]) for c in children}:
         raise HTTPException(404, "client not found")
-    parent = (sb.table("tenants").select("leads_per_month_limit").eq("id", pid).limit(1).execute().data or [{}])[0]
-    others = [int(c.get("leads_per_month_limit") or 0) for c in children if str(c["id"]) != str(child_id)]
-    free = allocatable_quota(int(parent.get("leads_per_month_limit") or 0), others)
-    if req.quota > free:
-        raise HTTPException(409, f"quota_exceeds_available:{free}")
-    sb.table("tenants").update({"leads_per_month_limit": req.quota}).eq("id", str(child_id)).eq("parent_tenant_id", pid).execute()
-    return {"ok": True, "quota": req.quota, "unallocated": free - req.quota}
+    from app.integrations.prod.team_invites import create_invite
+    return await create_invite(str(child_id), req.email, "admin", ctx.user_id)
 
 
 def _child_metrics(sb, child_id: str, days: int) -> dict:

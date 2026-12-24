@@ -19,83 +19,25 @@ def _sb():
     return get_supabase()
 
 
-def _period_start() -> str:
-    return datetime.now(timezone.utc).replace(day=1).date().isoformat()
-
-
 @to_async
 def credit_dead_contact(
     tenant_id: str,
     assignment_id: str,
-    credit_type: str,  # dead_phone | dead_email | bounce | closed_business
+    credit_type: str,  # dead_phone | dead_email | bounce | closed_business | duplicate | manual
     detail: Optional[dict] = None,
+    by_client: bool = False,
 ) -> dict:
-    """
-    1. Insert lead_credits row
-    2. Decrement usage_log for current period
-    3. Optionally mark assignment status
-    """
+    """Give one lead back to the quota it came from, once per lead whatever the reason (leadx_credit_lead).
+
+    by_client: the customer's own report, which is automatic only inside the guarantee window and the monthly cap."""
     if credit_type not in ("dead_phone", "dead_email", "bounce", "closed_business", "duplicate", "manual"):
         return {"ok": False, "error": "invalid_credit_type"}
-
-    sb = _sb()
-    period = _period_start()
-
-    row = (
-        sb.table("lead_assignments")
-        .select("id, lead_id, status")
-        .eq("id", assignment_id)
-        .eq("tenant_id", tenant_id)
-        .limit(1)
-        .execute()
-        .data
-    )
-    if not row:
-        return {"ok": False, "error": "assignment_not_found"}
-
-    # Idempotent: don't double-credit same assignment + type
-    existing = (
-        sb.table("lead_credits")
-        .select("id")
-        .eq("assignment_id", assignment_id)
-        .eq("credit_type", credit_type)
-        .limit(1)
-        .execute()
-        .data or []
-    )
-    if existing:
-        return {"ok": True, "already_credited": True}
-
-    sb.table("lead_credits").insert({
-        "tenant_id": tenant_id,
-        "assignment_id": assignment_id,
-        "lead_id": row[0].get("lead_id"),
-        "credit_type": credit_type,
-        "amount": 1,
-        "period": period,
-        "detail": detail or {},
-    }).execute()
-
-    try:
-        sb.rpc("credit_tenant_usage", {
-            "p_tenant_id": tenant_id,
-            "p_period": period,
-            "p_amount": 1,
-        }).execute()
-    except Exception:
-        # Fallback manual update
-        usage = (
-            sb.table("usage_log")
-            .select("id, leads_delivered")
-            .eq("tenant_id", tenant_id)
-            .eq("period", period)
-            .limit(1)
-            .execute()
-            .data
-        )
-        if usage:
-            new_val = max(0, int(usage[0].get("leads_delivered") or 0) - 1)
-            sb.table("usage_log").update({"leads_delivered": new_val}).eq("id", usage[0]["id"]).execute()
+    result = _sb().rpc("leadx_credit_lead", {
+        "p_tenant_id": tenant_id, "p_assignment_id": assignment_id, "p_type": credit_type,
+        "p_detail": detail or {}, "p_by_client": by_client,
+    }).execute().data or {"ok": False, "error": "credit_unavailable"}
+    if not result.get("credited"):
+        return result
 
     # The canonical replacement request is additive and idempotent.  The
     # legacy lead_credits/usage transaction above remains authoritative.
@@ -104,7 +46,7 @@ def credit_dead_contact(
         request_replacement(
             tenant_id=tenant_id,
             assignment_id=assignment_id,
-            lead_id=row[0].get("lead_id"),
+            lead_id=result.get("lead_id"),
             reason=credit_type,
             credit_reason=credit_type,
             credit_amount=1,
@@ -130,7 +72,7 @@ def credit_dead_contact(
     except Exception as exc:
         logger.debug("refund ledger projection skipped: %s", type(exc).__name__)
 
-    return {"ok": True, "credited": 1, "period": period, "credit_type": credit_type}
+    return result
 
 
 async def verify_and_credit_if_dead(
