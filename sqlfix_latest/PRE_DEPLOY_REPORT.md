@@ -22,7 +22,7 @@ This is not a certified penetration test.
 - Browser: 24/24 user journeys, 26/26 public pages, 60 pages walked, 210 layout views (phone, tablet, desktop, light, dark) with no problems.
 - Bulk order of 3,000 leads with the worker killed halfway: all passed.
 - Load test: 50,000 plus five 5,000 orders all delivered, median batch 0.56 s; health view for 1,500 customers 85 ms.
-- `ruff`, `tsc`, portal build: pass. Full `pytest`: passed serially before the last small fixes; a final run was still going when this was written.
+- `ruff`, `tsc`, portal build: pass. Full `pytest`: passed (serial run).
 - Scanners: `npm audit` 0; `gitleaks` over all history found only test placeholders; `bandit` and `semgrep` showed nothing else exploitable.
 - Live database (read only): signed-out and signed-in visitors have no rights on any table. Advisors: no errors.
 
