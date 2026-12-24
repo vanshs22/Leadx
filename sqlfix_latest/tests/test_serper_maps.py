@@ -8,6 +8,10 @@ from app.integrations.prod import exhaustive_discovery as maps
 from app.integrations.prod import key_pool
 
 
+async def _nothing_saved(vertical, location):
+    return []
+
+
 def _serper(monkeypatch, handler, keys=("k1", "k2")):
     seen: list[dict] = []
     dead: set[str] = set()
@@ -35,6 +39,7 @@ def _serper(monkeypatch, handler, keys=("k1", "k2")):
     monkeypatch.setattr(key_pool, "mark_exhausted", exhaust)
     monkeypatch.setattr(key_pool, "increment_usage", nothing)
     monkeypatch.setattr(maps, "_record_global_coverage", nothing)
+    monkeypatch.setattr(maps, "_saved_places", _nothing_saved)
     monkeypatch.setattr(maps.asyncio, "sleep", nothing)
     monkeypatch.delenv("LOCAL_VALIDATION_MODE", raising=False)
     monkeypatch.delenv("NO_NETWORK", raising=False)
@@ -86,3 +91,17 @@ def test_city_and_state_from_the_address(address, location, expected):
 def test_number_without_plus_is_read_by_country():
     lead = maps._normalize({"title": "Asha Salon", "phoneNumber": "098765 43210"}, "salon", "Pune, India", "maps_serper")
     assert lead["phone_e164"] == "+919876543210"
+
+
+def test_a_recent_search_costs_nothing_and_returns_saved_places(monkeypatch):
+    seen = _serper(monkeypatch, _pages)
+
+    async def saved(vertical, location):
+        return [{"name": "Kept", "fingerprint": "k"}]
+
+    async def recent(*a):
+        return True
+
+    monkeypatch.setattr(maps, "_saved_places", saved)
+    monkeypatch.setattr(maps, "_searched_recently", recent)
+    assert [r["name"] for r in _run()] == ["Kept"] and not seen

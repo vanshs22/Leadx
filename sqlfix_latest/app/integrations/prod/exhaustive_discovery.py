@@ -82,6 +82,34 @@ NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/
 GOOGLE_PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
 FSQ_SEARCH_URL = "https://places-api.foursquare.com/places/search"
 
+SEARCH_MEMORY_DAYS = int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30"))
+
+
+@to_async
+def _searched_recently(vertical: str, source: str, location: str, query: str) -> bool:
+    """True when this exact search was run to its end lately, so its places are already saved."""
+    try:
+        from app.memory.supabase_client import get_supabase
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - SEARCH_MEMORY_DAYS * 86400))
+        return bool(get_supabase().table("global_discovery_coverage").select("id").match(
+            {"vertical_key": vertical.strip().lower(), "source": source, "location_key": location.strip().lower(), "query_key": query.strip().lower()[:1000]}
+        ).eq("exhausted", True).gte("last_run_at", since).limit(1).execute().data)
+    except Exception as exc:
+        logger.debug("search memory unavailable: %s", type(exc).__name__)
+        return False
+
+
+@to_async
+def _saved_places(vertical: str, location: str) -> list[dict]:
+    try:
+        from app.memory.supabase_client import get_supabase
+        rows = get_supabase().table("leads_global").select("*").eq("category", vertical).eq("raw_data->>searched", location.strip().lower()).neq("business_status", "CLOSED").limit(1000).execute().data or []
+    except Exception as exc:
+        logger.debug("saved places unavailable: %s", type(exc).__name__)
+        return []
+    return [{**r, "company_name": r.get("name"), "industry": vertical, "sources_hit": ["maps_serper"]} for r in rows]
+
+
 @to_async
 def _record_global_coverage(vertical: str, source: str, location: str, query: str, *, page_reached: int, raw_found: int, unique_new: int, exhausted: bool, error: str | None = None) -> None:
     """Persist source/geo/query frontier globally so later tenants reuse coverage."""
@@ -184,7 +212,7 @@ def _normalize(raw: dict, industry: str, location: str, source: str, country: Op
         "fingerprint": fp,
         "sources_hit": [source],
         "source_ids": {source: str(place_id)} if place_id else {},
-        "raw_data": raw,
+        "raw_data": {**raw, "searched": (location or "").strip().lower()},
     }, route_cell={"source": source, "source_family": source, "sub_icp_id": industry,
                    "geography": location, "query": industry, "result_budget": 1},
        raw=raw, requested_limit=1, cursor={"page": 1, "token": None}, page=1,
@@ -274,7 +302,15 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
     matrix = list({q.strip().lower(): q.strip() for q in (queries or [industry]) if q and q.strip()}.values())
     configured = max_pages if max_pages is not None else int(os.getenv("SERPER_MAX_PAGES") or 10)
     calls = 0
+    # A search run to its end lately is not paid for again: its places come from what was saved.
+    saved = await _saved_places(industry, location)
+    if saved:
+        matrix = [q for q in matrix if not await _searched_recently(industry, "maps_serper", location, q)]
+        for lead in saved:
+            seen.add(lead.get("fingerprint")); out.append(lead)
     for q in matrix:
+        if max_calls is not None and calls >= max_calls:
+            break
         previous_page_keys: set[str] = set()
         stale_pages = 0
         page = 1
@@ -282,7 +318,10 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
         unique_new_q = 0
         terminated_exhausted = False
         while True:
-            if (configured > 0 and page > configured) or (max_calls is not None and calls >= max_calls):
+            if configured > 0 and page > configured:
+                terminated_exhausted = True  # as deep as searches go
+                break
+            if max_calls is not None and calls >= max_calls:
                 break
             try:
                 calls += 1
