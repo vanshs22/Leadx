@@ -50,7 +50,7 @@ export function Sidebar() {
       <span className="brand-mark h-7 w-7 text-[9px]">LX</span><span className="brand-wordmark">LeadX</span><span className="ml-auto"><NotificationBell /></span>
     </div>
     {open && <button type="button" aria-label="Close navigation" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-[rgb(10_15_25/.4)] md:hidden" />}
-    <aside id="client-navigation" aria-label="Client workspace navigation" className={`workspace-rail fixed inset-y-0 left-0 z-50 flex h-screen w-[244px] shrink-0 flex-col border-r border-[rgb(var(--sidebar-border))] transition-transform md:sticky md:top-0 md:z-auto md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside id="client-navigation" aria-label="Client workspace navigation" className={`workspace-rail fixed inset-y-0 left-0 z-50 flex h-screen w-[244px] shrink-0 flex-col border-r border-[rgb(var(--sidebar-border))] transition-[transform,visibility] md:sticky md:top-0 md:z-auto md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full max-md:invisible"}`}>
       <Link href="/dashboard" className="flex h-14 items-center gap-2.5 px-4" onClick={() => setOpen(false)}>
         <span className="brand-mark">LX</span>
         <span className="min-w-0"><span className="brand-wordmark block leading-tight">LeadX</span><span className="block truncate text-xs text-ink-faint">{tenantName}</span></span>

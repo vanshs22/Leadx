@@ -5,7 +5,7 @@ const BASE = process.env.PORTAL_URL; const R = [];
 const PAGES = ["/", "/pricing", "/sample", "/privacy", "/terms", "/dpa", "/security", "/cookies", "/acceptable-use", "/subprocessors", "/contact", "/login", "/signup"];
 const b = await chromium.launch({ executablePath: process.env.LEADX_E2E_CHROMIUM || undefined }); const page = await (await b.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
 const errs = []; page.on("pageerror", e => errs.push(String(e).slice(0, 100))); page.on("console", m => { if (m.type() === "error" && !/realtime|favicon|403|401/.test(m.text())) errs.push("console: " + m.text().slice(0, 120)); });
-const links = new Set();
+const links = new Set(); page.on("response", r => { if (r.status() === 404 && !/definitely-not/.test(r.url())) errs.push("404 " + r.url()); });
 for (const p of PAGES) {
   errs.length = 0; const resp = await page.goto(BASE + p, { waitUntil: "domcontentloaded" }); await page.waitForLoadState("networkidle").catch(() => {});
   const url = new URL(page.url()); const h1 = await page.locator("h1").count(); const body = (await page.locator("body").innerText()).length;

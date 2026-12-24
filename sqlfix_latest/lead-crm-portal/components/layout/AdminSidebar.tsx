@@ -55,7 +55,7 @@ export function AdminSidebar() {
       <span className="font-display text-sm font-semibold">LeadX Operator</span><span className="ml-auto"><NotificationBell scope="admin" /></span>
     </div>
     {open && <button aria-label="Close operator navigation" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/50 md:hidden" />}
-    <aside id="admin-navigation" aria-label="Operator control plane navigation" className={`operator-rail fixed inset-y-0 left-0 z-50 flex h-screen w-[244px] shrink-0 flex-col border-r transition-transform md:sticky md:top-0 md:z-auto md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside id="admin-navigation" aria-label="Operator control plane navigation" className={`operator-rail fixed inset-y-0 left-0 z-50 flex h-screen w-[244px] shrink-0 flex-col border-r transition-[transform,visibility] md:sticky md:top-0 md:z-auto md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full max-md:invisible"}`}>
       <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
         <span className="operator-brand-mark flex h-8 w-8 items-center justify-center rounded-lg font-display text-[10px] font-semibold">LX</span>
         <div className="min-w-0"><div className="brand-wordmark leading-tight">LeadX</div><div className="text-[11px] text-ink-faint">Control plane</div></div>
