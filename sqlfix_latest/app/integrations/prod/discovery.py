@@ -17,10 +17,10 @@ from app.integrations.prod.utils import (
 )
 from app.integrations.prod.discovery_runtime import annotate_route_result, route_page, route_cell_id
 
+from app.integrations.prod.exhaustive_discovery import _serper_maps_page  # noqa: F401  (one Maps call, in one place)
+
 logger = logging.getLogger("lead_engine.discovery")
 
-# /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
-SERPER_MAPS = "https://google.serper.dev/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 
 DEFAULT_QUERIES = {
@@ -30,99 +30,6 @@ DEFAULT_QUERIES = {
     "dental": ["dentist", "dental clinic", "cosmetic dentist"],
     "wellness": ["wellness center", "chiropractic", "massage therapy"],
 }
-
-
-def normalize_maps_result(raw: dict, industry: str, location: str) -> dict:
-    phone = raw.get("phoneNumber") or raw.get("phone") or ""
-    website = (raw.get("website") or "").strip()
-    if website and not website.startswith("http"):
-        website = "https://" + website
-    name = (raw.get("title") or raw.get("name") or "").strip()
-    status = (raw.get("businessStatus") or "OPERATIONAL").upper()
-    if status not in ("OPERATIONAL", "CLOSED", "TEMPORARILY_CLOSED"):
-        status = "UNKNOWN"
-
-    return annotate_route_result({
-        "name": name,
-        "company_name": name,
-        "phone": phone,
-        "phone_normalized": normalize_phone(phone),
-        "phone_e164": to_e164(phone),
-        "address": raw.get("address") or "",
-        "city": location.split(",")[0].strip() if location else None,
-        "state": None,
-        "website": website or None,
-        "website_domain": extract_domain(website),
-        "category": raw.get("category") or industry,
-        "business_status": status,
-        "google_rating": raw.get("rating"),
-        "review_count": int(raw.get("ratingCount") or raw.get("reviews") or 0),
-        "google_place_id": raw.get("placeId"),
-        "source": "google_maps_serper",
-        "industry": industry,
-        "location": location,
-        "fingerprint": fingerprint(name, phone, website),
-        "has_website": bool(website),
-        "raw_data": {
-            k: raw.get(k) for k in ("title", "address", "phoneNumber", "website", "rating", "ratingCount", "placeId", "category", "businessStatus")
-            if raw.get(k) is not None
-        },
-    }, route_cell={"source": "google_maps_serper", "source_family": "local", "geography": location,
-                   "query": industry, "result_budget": 1}, raw=raw, requested_limit=1,
-       cursor={"page": 1, "token": None}, page=1, exhausted=False,
-       evidence_level="L1", billable=False)
-
-
-async def _serper_maps_page(api_key: str, query: str, location: str, page: int, num: int) -> list[dict]:
-    from app.integrations.prod.discovery_runtime import assert_provider_allowed
-    assert_provider_allowed("serper_maps")
-    async with httpx.AsyncClient(timeout=45.0) as client:
-        resp = await client.post(
-            SERPER_MAPS,
-            headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
-            json={"q": f"{query} {location}".strip(), "page": page},
-        )
-        if resp.status_code in (402, 429):
-            raise Exception(f"Serper quota/rate: {resp.status_code} {resp.text[:200]}")
-        resp.raise_for_status()
-        return resp.json().get("places") or []
-
-
-async def search_maps_paginated(
-    query: str,
-    location: str,
-    total: int = 100,
-    industry: str = "medspa",
-    per_page: int = 20,
-    page_delay: float = 0.7,
-) -> list[dict]:
-    all_raw: list[dict] = []
-    page = 1
-    while len(all_raw) < total:
-        try:
-            batch = await with_key_rotation(
-                "serper",
-                lambda key, p=page: _serper_maps_page(key, query, location, p, per_page),
-            )
-        except KeyPoolExhausted:
-            logger.error("Serper key pool exhausted during maps search")
-            break
-        if not batch:
-            break
-        all_raw.extend(batch)
-        page += 1
-        if len(all_raw) < total:
-            await asyncio.sleep(page_delay)
-    return [annotate_route_result(
-        normalize_maps_result(raw, industry, location),
-        route_cell={"source": "google_maps_serper", "source_family": "local", "geography": location,
-                    "query": query, "result_budget": min(max(0, int(total or 0)), max(1, int(per_page or 1)))},
-        page=(index // max(1, int(per_page or 1))) + 1,
-        cursor={"page": (index // max(1, int(per_page or 1))) + 1, "token": None},
-        requested_limit=max(0, int(per_page or 0)),
-        next_cursor={"page": (index // max(1, int(per_page or 1))) + 2, "token": None} if index + 1 < min(len(all_raw), total) else None,
-        exhausted=index + 1 >= min(len(all_raw), total), evidence_level="L1", billable=False,
-    ) for index, raw in enumerate(all_raw[:total])]
 
 
 async def discover_leads(

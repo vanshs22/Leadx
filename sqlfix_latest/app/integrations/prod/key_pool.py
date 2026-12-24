@@ -236,6 +236,15 @@ def _is_quota_error(exc: Exception) -> bool:
     return any(m in s for m in QUOTA_MARKERS)
 
 
+async def has_key(provider: str) -> bool:
+    """A key in the pool or in the environment."""
+    try:
+        await get_active_key(provider)
+        return True
+    except KeyPoolExhausted:
+        return False
+
+
 async def with_key_rotation(
     provider: str,
     call_fn: Callable[[str], Awaitable[T]],
@@ -262,6 +271,10 @@ async def with_key_rotation(
             return result
         except Exception as e:
             last_err = e
+            if provider == "serper" and getattr(getattr(e, "response", None), "status_code", None) in (401, 403):
+                logger.warning("Serper rejected a key; taking it out of the pool")
+                await mark_exhausted(provider, key, "key rejected (401/403)")
+                continue
             if _is_quota_error(e):
                 logger.warning("Quota on %s key=%s… attempt=%s: %s", provider, key[:8], attempt + 1, e)
                 await mark_quota_error(provider, key, str(e), cooldown_minutes)

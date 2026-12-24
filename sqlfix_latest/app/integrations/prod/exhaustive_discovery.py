@@ -26,13 +26,14 @@ from typing import Any, Optional
 import httpx
 
 from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
-from app.integrations.prod.utils import normalize_phone, to_e164, extract_domain, fingerprint
+from app.integrations.prod.utils import normalize_phone, to_e164, extract_domain, fingerprint, _parse_phone
 from app.integrations.prod.discovery_runtime import annotate_route_result, route_cell_id, route_page, RouteBatch, typed_route_error, stable_route_dedupe
 
 logger = logging.getLogger("lead_engine.exhaustive_discovery")
 
 # /places pages deep, 10 per page (verified live to page 8+). /maps gives 20 on page 1 and nothing on page 2+, so it cannot be paged.
-SERPER_MAPS = "https://google.serper.dev/places"
+SERPER_BASE = os.getenv("SERPER_BASE_URL", "https://google.serper.dev").rstrip("/")  # a test stand-in can take its place
+SERPER_MAPS = SERPER_BASE + "/places"
 SERPER_SEARCH = "https://google.serper.dev/search"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 # Mirrors tried in order; Overpass answers 406 to clients with no User-Agent, so every call sends HTTP_HEADERS.
@@ -121,7 +122,29 @@ def _safe_name(raw: dict) -> str:
     return (raw.get("title") or raw.get("name") or raw.get("display_name") or "").strip()
 
 
-def _normalize(raw: dict, industry: str, location: str, source: str) -> Optional[dict]:
+COUNTRY_NAMES = {"india": "IN", "united kingdom": "GB", "uk": "GB", "england": "GB", "canada": "CA", "australia": "AU",
+                 "new zealand": "NZ", "ireland": "IE", "germany": "DE", "france": "FR", "united arab emirates": "AE", "uae": "AE",
+                 "singapore": "SG", "usa": "US", "united states": "US"}
+
+
+def _country_of(location: str) -> str:
+    """The country named at the end of a location ("Pune, India"); US when none is named."""
+    return COUNTRY_NAMES.get((location or "").rsplit(",", 1)[-1].strip().lower(), "US")
+
+
+def _city_state(address: str, location: str) -> tuple[Optional[str], Optional[str]]:
+    """City and state as the address says them. The searched place is only the fallback for the city."""
+    parts = [p.strip() for p in (address or "").split(",") if p.strip()]
+    if parts and parts[-1].lower() in COUNTRY_NAMES:
+        parts.pop()
+    if len(parts) >= 2:
+        m = re.fullmatch(r"([A-Z]{2})(?: \d{5}(?:-\d{4})?)?", parts[-1]) or re.fullmatch(r"(\D+?) \d{6}", parts[-1])
+        if m:
+            return parts[-2], m.group(1)
+    return (location.split(",")[0].strip() if location else None), None
+
+
+def _normalize(raw: dict, industry: str, location: str, source: str, country: Optional[str] = None) -> Optional[dict]:
     name = _safe_name(raw)
     if len(name) < 2:
         return None
@@ -131,6 +154,13 @@ def _normalize(raw: dict, industry: str, location: str, source: str) -> Optional
         website = "https://" + website
     address = raw.get("address") or raw.get("formattedAddress") or raw.get("display_name") or ""
     place_id = raw.get("placeId") or raw.get("id") or raw.get("fsq_place_id")
+    country = country or _country_of(location)
+    if phone and country != "US":  # a number without + belongs to its own country
+        parsed, lib = _parse_phone(phone, country)
+        if parsed is not None:
+            phone = lib.format_number(parsed, lib.PhoneNumberFormat.E164)
+    city, state = _city_state(address, location)
+    status = raw.get("businessStatus") or raw.get("status")
     fp = fingerprint(name, phone, website)
     lead = annotate_route_result({
         "name": name[:200],
@@ -139,12 +169,13 @@ def _normalize(raw: dict, industry: str, location: str, source: str) -> Optional
         "phone_normalized": normalize_phone(phone),
         "phone_e164": to_e164(phone),
         "address": address[:500] if address else None,
-        "city": location.split(",")[0].strip() if location else None,
+        "city": city,
+        "state": state,
         "website": website or None,
         "website_domain": extract_domain(website) if website else None,
         "category": industry,
         "industry": industry,
-        "business_status": str(raw.get("businessStatus") or raw.get("status") or "OPERATIONAL").upper(),
+        "business_status": str(status).upper() if status else None,  # not reported is not "open"
         "google_rating": raw.get("rating"),
         "review_count": raw.get("ratingCount") or raw.get("reviews") or 0,
         "google_place_id": place_id if source.startswith("google") or source == "maps" else None,
@@ -207,33 +238,42 @@ def _discovery_query_matrix(industry: str, location: str, queries: list[str]) ->
     return list(dict.fromkeys(x.strip() for x in out if x.strip()))
 
 
-async def _serper_maps_page(key: str, query: str, location: str, page: int, num: int = 20) -> list[dict]:
+async def _serper_maps_page(key: str, query: str, location: str, page: int, num: int = 10, country: Optional[str] = None) -> list[dict]:
+    """One page of Maps places (Serper gives 10 a page, so ``num`` is not sent). One retry on a server error."""
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("serper_maps")
     async with httpx.AsyncClient(timeout=45) as client:
-        r = await client.post(
-            SERPER_MAPS,
-            headers={"X-API-KEY": key, "Content-Type": "application/json"},
-            json={"q": f"{query} {location}".strip(), "page": page},
-        )
-        r.raise_for_status()
-        return (r.json() or {}).get("places") or []
+        for attempt in (1, 2):
+            try:
+                r = await client.post(
+                    SERPER_MAPS,
+                    headers={"X-API-KEY": key, "Content-Type": "application/json"},
+                    json={"q": f"{query} {location}".strip(), "page": page, "location": location,
+                          "gl": (country or _country_of(location)).lower()},
+                )
+                r.raise_for_status()
+                return (r.json() or {}).get("places") or []
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                if attempt == 2 or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500):
+                    raise
+                await asyncio.sleep(1.0)
+    return []
 
 
-async def serper_maps_exhaustive(industry: str, location: str, queries: list[str], max_pages: Optional[int] = None) -> list[dict]:
-    """Deep-paginate Maps partitions until the provider is exhausted/saturated.
+async def serper_maps_exhaustive(industry: str, location: str, queries: list[str], max_pages: Optional[int] = None, *,
+                                 max_calls: Optional[int] = None, country: Optional[str] = None) -> list[dict]:
+    """Page through Maps for each search term until a page brings nothing new.
 
-    There is intentionally no Acelune 100/500/1000 result ceiling. A page ceiling can
-    still be supplied operationally through SERPER_MAX_PAGES, but its default is
-    provider-driven exhaustion rather than a product quota.
+    Every page is a paid call: ``max_calls`` is the order's budget, ``max_pages`` (SERPER_MAX_PAGES, 10) the depth per term.
     """
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("serper_maps")
     out: list[dict] = []
     seen: set[str] = set()
     route_events: list[dict[str, Any]] = []
-    matrix = _discovery_query_matrix(industry, location, queries)
-    configured = max_pages if max_pages is not None else int(os.getenv("SERPER_MAX_PAGES", "0"))
+    matrix = list({q.strip().lower(): q.strip() for q in (queries or [industry]) if q and q.strip()}.values())
+    configured = max_pages if max_pages is not None else int(os.getenv("SERPER_MAX_PAGES") or 10)
+    calls = 0
     for q in matrix:
         previous_page_keys: set[str] = set()
         stale_pages = 0
@@ -242,10 +282,11 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
         unique_new_q = 0
         terminated_exhausted = False
         while True:
-            if configured > 0 and page > configured:
+            if (configured > 0 and page > configured) or (max_calls is not None and calls >= max_calls):
                 break
             try:
-                batch = await with_key_rotation("serper", lambda key, p=page: _serper_maps_page(key, q, location, p, 20))
+                calls += 1
+                batch = await with_key_rotation("serper", lambda key, p=page: _serper_maps_page(key, q, location, p, country=country))
             except KeyPoolExhausted as exc:
                 route_events.append({"route_cell_id": route_cell_id("maps_serper", sub_icp=industry, geography=location, query=q),
                                      "typed_error": typed_route_error(exc, category="quota_exhausted", retryable=False),
@@ -265,7 +306,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
             new = 0
             page_keys: set[str] = set()
             for raw in batch:
-                lead = _normalize(raw, industry, location, "maps_serper")
+                lead = _normalize(raw, industry, location, "maps_serper", country)
                 if not lead:
                     continue
                 k = lead["fingerprint"]
@@ -286,7 +327,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
         await _record_global_coverage(industry, "maps_serper", location, q, page_reached=max(0,page-1), raw_found=raw_found_q, unique_new=unique_new_q, exhausted=terminated_exhausted)
     return RouteBatch(out, contract={"contract_version": "leadx-route-result-v1", "source": "maps_serper",
                                       "source_family": "local", "actual_result_count": len(out),
-                                      "exhausted": not route_events}, route_events=route_events)
+                                      "exhausted": not route_events, "calls": calls}, route_events=route_events)
 
 
 async def serper_web_exhaustive(industry: str, location: str, queries: list[str], max_pages: Optional[int] = None) -> list[dict]:

@@ -78,6 +78,7 @@ async def run_core_discovery(*, industry: str, locations: list[str], queries: li
     # This prevents paid credits from being spent before free coverage is exhausted.
     sf = source_flags or {}
     from app.integrations.prod.exhaustive_discovery import discover_exhaustive, serper_maps_exhaustive
+    from app.integrations.prod.key_pool import has_key
 
     # 1A. Free geographic source first. No Serper/paid lanes are enabled here.
     free_geo = await discover_exhaustive(
@@ -93,7 +94,7 @@ async def run_core_discovery(*, industry: str, locations: list[str], queries: li
     _need = int(want) if want else 10**9
     _paid_ok_for_lanes, _ = paid_stage_allowed(
         free_geo, _need,
-        credential_available=bool(os.getenv("SERPER_API_KEY") or os.getenv("DECODO_API_KEY") or os.getenv("APOLLO_API_KEY") or os.getenv("HUNTER_API_KEY")),
+        credential_available=bool(await has_key("serper") or os.getenv("DECODO_API_KEY") or os.getenv("APOLLO_API_KEY") or os.getenv("HUNTER_API_KEY")),
         unmet_gap=not free_is_sufficient(free_geo, _need),
         remaining_quota=int(os.getenv("LEADX_DISCOVERY_REMAINING_QUOTA", str(_need))),
     )
@@ -127,20 +128,24 @@ async def run_core_discovery(*, industry: str, locations: list[str], queries: li
     # paid_stage_allowed(free_pool, _need) is evaluated with all durable gates.
     paid_ok, paid_reason = paid_stage_allowed(
         free_pool, _need,
-        credential_available=bool(os.getenv("SERPER_API_KEY") or os.getenv("DECODO_API_KEY") or os.getenv("APOLLO_API_KEY") or os.getenv("HUNTER_API_KEY")),
+        credential_available=bool(await has_key("serper") or os.getenv("DECODO_API_KEY") or os.getenv("APOLLO_API_KEY") or os.getenv("HUNTER_API_KEY")),
         unmet_gap=not free_is_sufficient(free_pool, _need),
         remaining_quota=int(os.getenv("LEADX_DISCOVERY_REMAINING_QUOTA", str(_need))),
     )
     telemetry["paid_stage"] = {"allowed": paid_ok, "reason": paid_reason, "free_candidates": len(free_pool), "wanted": want}
     if not paid_ok:
         telemetry["sources"]["serper_maps_fallback"] = {"hits": 0, "mode": "paid_fallback", "skipped": paid_reason}
-    elif os.getenv("SERPER_API_KEY") and sf.get("maps", True):
+    elif await has_key("serper") and sf.get("maps", True):
         maps_rows = []
+        # Paid calls for this order: twice what the shortfall needs at 10 places a page.
+        budget = -(-max(1, _need - len(free_pool)) // 10) * 2 if want else None
         for location in expanded_locations:
-            maps_rows.extend(await serper_maps_exhaustive(
-                industry, location, expanded_queries,
-                max_pages=None,
-            ))
+            if budget is not None and budget <= 0:
+                break
+            rows = await serper_maps_exhaustive(industry, location, expanded_queries, max_calls=budget)
+            maps_rows.extend(rows)
+            if budget is not None:
+                budget -= rows.contract.get("calls", 0)
         all_leads.extend(maps_rows)
         telemetry["sources"]["serper_maps_fallback"] = {"hits": len(maps_rows), "mode": "paid_fallback"}
     else:
