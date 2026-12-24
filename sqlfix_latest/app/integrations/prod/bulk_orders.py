@@ -166,7 +166,17 @@ async def _maps_places(order: dict, short: int) -> list[dict]:
     return [{"id": r.get("google_place_id") or r["fingerprint"], "source": "maps_serper", "name": r.get("name"),
              "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "address": r.get("address"),
              "city": r.get("city"), "region": r.get("state"), "source_url": r.get("website"),
-             "searched": (r.get("raw_data") or {}).get("searched")} for r in rows]
+             "searched": (r.get("raw_data") or {}).get("searched")} for r in rows
+            if "CLOSED" not in str(r.get("business_status") or "").upper() and _inside(order, r)]
+
+
+def _inside(order: dict, row: dict) -> bool:
+    """Maps also returns neighbouring towns, which a city or state order did not ask for."""
+    city = (order.get("city") or "").strip().lower()
+    if city:
+        return city == str(row.get("city") or "").lower() or city in str(row.get("address") or "").lower()
+    region = str(order.get("region") or "").removeprefix(order["country"] + "-").lower()
+    return not region or not row.get("state") or str(row["state"]).lower() == region
 
 
 STALE_DAYS = 90
@@ -177,6 +187,9 @@ async def _website_gone(url: str) -> bool:
     """Only an address that no longer exists counts. A slow or refusing site proves nothing."""
     from app.integrations.prod.net_safety import safe_get
     response, error = await safe_get(url, timeout=8.0, max_bytes=20_000)
+    if error == "blocked:dns_failure":  # one resolver hiccup is not a vanished site
+        await asyncio.sleep(1.0)
+        response, error = await safe_get(url, timeout=8.0, max_bytes=20_000)
     return error == "blocked:dns_failure" or (response is not None and response.status_code in (404, 410))
 
 

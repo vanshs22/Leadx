@@ -40,10 +40,26 @@ def _serper(monkeypatch, handler, keys=("k1", "k2")):
     monkeypatch.setattr(key_pool, "increment_usage", nothing)
     monkeypatch.setattr(maps, "_record_global_coverage", nothing)
     monkeypatch.setattr(maps, "_saved_places", _nothing_saved)
+    monkeypatch.setattr(maps, "_pages_bought", _no_pages)
     monkeypatch.setattr(maps.asyncio, "sleep", nothing)
     monkeypatch.delenv("LOCAL_VALIDATION_MODE", raising=False)
     monkeypatch.delenv("NO_NETWORK", raising=False)
     return seen
+
+
+async def _no_pages(*a):
+    return 0
+
+
+def test_a_search_cut_short_carries_on_from_the_next_page(monkeypatch):
+    seen = _serper(monkeypatch, _pages)
+
+    async def two(*a):
+        return 2
+
+    monkeypatch.setattr(maps, "_pages_bought", two)
+    asyncio.run(maps.serper_maps_exhaustive("gym", "Jersey City NJ", ["gym"], max_calls=1))
+    assert [r["page"] for r in seen] == [3]
 
 
 def _place(n):
@@ -62,7 +78,7 @@ def test_plain_terms_pages_until_nothing_new_and_address_wins(monkeypatch):
     seen = _serper(monkeypatch, _pages)
     rows = _run()
     assert [r["q"] for r in seen] == ["Gym Jersey City NJ"] * 4 + ["fitness Jersey City NJ"]
-    assert seen[0]["location"] == "Jersey City NJ" and seen[0]["gl"] == "us"
+    assert "location" not in seen[0] and "gl" not in seen[0]  # no country given: none guessed
     assert [(r["city"], r["state"], r["business_status"]) for r in rows] == [("Hoboken", "NJ", None)] * 3
     assert rows.contract["calls"] == 5
 
@@ -139,3 +155,12 @@ def test_only_a_vanished_website_counts_as_gone(monkeypatch):
 
     monkeypatch.setattr(net_safety, "safe_get", safe_get)
     assert [asyncio.run(bo._website_gone(u)) for u in answers] == [True, True, False, False, False]
+
+
+def test_maps_top_up_keeps_to_the_ordered_place():
+    from app.integrations.prod import bulk_orders as bo
+    near = {"city": "Hoboken", "state": "NJ", "address": "1 Main St, Hoboken, NJ 07030"}
+    assert bo._inside({"country": "US", "city": "hoboken"}, near)
+    assert not bo._inside({"country": "US", "city": "Newark"}, near)
+    assert bo._inside({"country": "US", "region": "US-NJ"}, near)
+    assert not bo._inside({"country": "US", "region": "NY"}, near)

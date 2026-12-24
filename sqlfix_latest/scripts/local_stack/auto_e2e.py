@@ -1,12 +1,13 @@
 """Automatic leads, fair sharing and turns against the real API, worker and Postgres. Run: PLACES_FIXTURE=1 stack.sh python scripts/local_stack/auto_e2e.py
 
 Proves: a target delivers by itself and at once; a due round runs once with 4 workers; a used-up area says so and suggests places nearby;
-one business goes to at most 5 customers, least-sold first; new leads go to teammates in turn; nobody sees or changes another customer's targets.
+one business goes to at most 3 sellers of a kind, 14 days apart, least-sold first; new leads go to teammates in turn; nobody sees or changes another customer's targets.
 """
 import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 from e2e_lib import client, db, seed_tenant
 
@@ -71,20 +72,22 @@ ok(u.post(f"/crm/{U}/auto-leads", json=target(amount=30))); wait(order_done(U))
 assert not {r["lead_id"] for r in leads(T)} & {r["lead_id"] for r in leads(U)} and len(leads(U)) == 30
 print("least-sold leads first: ok")
 
-# 5. At most 5 customers per business; the sixth is told that the area is used up and where to go on.
-more = [customer(f"Auto Rr {i}") for i in range(6)]
+# 5. At most 3 sellers of one kind per business (a customer who states no offer is the general kind); the fourth is told the area is used up.
+more = [customer(f"Auto Rr {i}") for i in range(4)]
 for tid, c in more:
     ok(c.post(f"/crm/{tid}/auto-leads", json=target(city="Round Rock", amount=12)))
     wait(order_done(tid))
+    for held, _ in more:  # a business is not sold again within 14 days, so each sale is moved back past that
+        db("PATCH", f"lead_assignments?tenant_id=eq.{held}", json={"delivered_at": (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()})
 got = [len(leads(tid)) for tid, _ in more]
-assert got == [12] * 5 + [0], got
+assert got == [12] * 3 + [0], got
 last, c = more[-1]
 shown = ok(c.get(f"/crm/{last}/auto-leads"))["rows"][0]
 assert shown["used_up"] and shown["delivered"] == 0, shown
 places = wait(lambda: (lambda r: r if r["status"] == "ready" else None)(ok(c.get(f"/crm/{last}/bulk-orders/more-places", params={"vertical": "dentist", "country": "US", "region": "TX", "city": "Round Rock"}))))
 assert [p["city"] for p in places["nearby"]] == ["Austin"], places
 assert {"vertical": "chiropractor", "total": 30} in ok(c.get(f"/crm/{last}/bulk-orders/more-places", params={"vertical": "dentist", "country": "US", "region": "TX", "city": "Austin"}))["related"]
-print("five customers per business, then honest shortage with places nearby: ok")
+print("three sellers of a kind per business, then honest shortage with places nearby: ok")
 
 # 6. Teammates in turn: equal shares, nothing for a viewer, and off means off.
 V, v = customer("Auto Team")

@@ -68,5 +68,9 @@ age(15)
 sql(f"update lead_assignments set exclusive_until = now() + interval '9 days' where lead_id = {ROSE} and offer_category = 'cream'")
 assert sql(f"select leadx_lead_reuse_ok({ROSE}, gen_random_uuid(), 'cream')") == "held_exclusively"
 assert sql(f"select coalesce(leadx_lead_reuse_ok({ROSE}, gen_random_uuid(), 'seo'), 'ok')") == "ok"
+# An expired sale still counts, and saving again what a customer already has is not a new sale.
+sql(f"update lead_assignments set status = 'expired', exclusive_until = null where lead_id = {ROSE}")
+assert sql(f"select leadx_lead_reuse_ok({ROSE}, gen_random_uuid(), 'pos')") == "category_limit"
+sql(f"insert into lead_assignments (lead_id, tenant_id, vertical, status) select lead_id, tenant_id, vertical, 'new' from lead_assignments where lead_id = {ROSE} limit 1 on conflict (lead_id, tenant_id) do update set status = excluded.status")
 assert sql("select saved, sellable_now from leadx_bank_stats where city = 'Bankville'") == "3|1"
 print("ALL PASSED")

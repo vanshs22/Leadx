@@ -19,7 +19,7 @@ ARGS = [int(x) for x in sys.argv[1:] if x.isdigit()]
 CUSTOMERS, EACH, BIG, BIG_EACH = ARGS + [1000, 50, 10, 2000][len(ARGS):] if ARGS or sys.argv[1:] != ["worker"] else json.loads(os.environ["CAPACITY_ARGS"])
 KINDS = ["dentist", "lawyer", "plumber", "roofing", "gym", "accountant", "hvac", "electrician", "chiropractor", "salon"]
 STATES = ["TX", "CA", "FL", "NY", "IL", "OH", "GA", "NC", "AZ", "CO", "TN", "MO", "IN", "PA", "MI", "VA", "MA", "NJ", "MN", "WI", "OR", "NV", "UT", "OK", "SC"]
-SUPPLY = 120       # businesses per industry and state: few, so that customers with the same search share some
+SUPPLY = 5 * EACH + 20  # businesses per industry and state: enough for the 4 who search alike (1 in 5 may have no usable contact, none is sold twice in 14 days)
 SUPPLY_BIG = 4000  # in the searches that also have a large order
 READ_SECONDS = 0.01  # made-up time to read one website
 
@@ -70,7 +70,7 @@ def main() -> None:
                                     for n, t in enumerate(ids[i:i + 500], i)]).execute()
     size = int(sql("select pg_database_size('leadx_e2e')"))
     sql("insert into worker_clock (kind, last_at) values ('quality.guarantee_tick', now() - interval '2 days') on conflict (kind) do update set last_at = excluded.last_at")
-    # one search for every 4 customers, so each business stays under its limit of 5
+    # one search for every 4 customers
     searches = min(len(KINDS) * len(STATES), max(1, CUSTOMERS // 4))
 
     def order(n: int) -> None:
@@ -116,8 +116,8 @@ def main() -> None:
     assert sql("select count(*) from jobs where status = 'failed'") == "0", sql("select kind, left(error, 200), count(*) from jobs where status = 'failed' group by 1, 2")
     assert sql("select count(*) from tenants t join usage_log u on u.tenant_id = t.id where u.list_delivered > t.list_leads_per_month_limit") == "0"
     assert sql("select count(*) from lead_assignments a join bulk_orders o on o.tenant_id = a.tenant_id join leads_global g on g.id = a.lead_id where g.category <> o.vertical or g.state <> o.region") == "0"
-    assert int(sql("select max(n) from (select count(*) n from lead_assignments group by lead_id) x")) <= 5
-    assert reads["reused"] > 0 and int(sql("select count(*) from bulk_order_items where state = 'waiting'")) == 0
+    assert int(sql("select max(n) from (select count(*) n from lead_assignments group by lead_id) x")) == 1  # 14 days between sales
+    assert reads["read"] > 0 and int(sql("select count(*) from bulk_order_items where state = 'waiting'")) == 0
     assert small_end < done or not BIG, "large orders held up the small ones"
     owners = sql("select count(distinct owner) from job_attempts")
     assert sql("select count(*) from jobs where kind = 'quality.guarantee_tick'") == "1" and owners == "1", owners  # one computer here, so one name; copies in containers have their own

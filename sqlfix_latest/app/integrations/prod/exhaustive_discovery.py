@@ -86,6 +86,22 @@ SEARCH_MEMORY_DAYS = int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30"))
 
 
 @to_async
+def _pages_bought(vertical: str, source: str, location: str, query: str) -> int:
+    """Pages of an unfinished search already paid for lately."""
+    from datetime import datetime, timedelta, timezone
+    since = (datetime.now(timezone.utc) - timedelta(days=SEARCH_MEMORY_DAYS)).isoformat()
+    try:
+        from app.memory.supabase_client import get_supabase
+        rows = get_supabase().table("global_discovery_coverage").select("page_reached").match(
+            {"vertical_key": vertical.strip().lower(), "source": source, "location_key": location.strip().lower(), "query_key": query.strip().lower()[:1000]}
+        ).eq("exhausted", False).gte("last_run_at", since).limit(1).execute().data
+        return int(rows[0].get("page_reached") or 0) if rows else 0
+    except Exception as exc:
+        logger.debug("search memory unavailable: %s", exc)
+        return 0
+
+
+@to_async
 def _searched_recently(vertical: str, source: str, location: str, query: str) -> bool:
     """True when this exact search was run to its end lately, so its places are already saved."""
     try:
@@ -282,8 +298,8 @@ async def _serper_maps_page(key: str, query: str, location: str, page: int, num:
                 r = await client.post(
                     SERPER_MAPS,
                     headers={"X-API-KEY": key, "Content-Type": "application/json"},
-                    json={"q": f"{query} {location}".strip(), "page": page, "location": location,
-                          "gl": (country or _country_of(location)).lower()},
+                    # The place is in the words: Serper's "location" takes only its own place names, and a guessed "gl" biases results.
+                    json={"q": f"{query} {location}".strip(), "page": page, **({"gl": country.lower()} if country else {})},
                 )
                 r.raise_for_status()
                 return (r.json() or {}).get("places") or []
@@ -319,7 +335,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
             break
         previous_page_keys: set[str] = set()
         stale_pages = 0
-        page = 1
+        page = 1 + await _pages_bought(industry, "maps_serper", location, q)  # a budget stops mid-search; carry on from there
         raw_found_q = 0
         unique_new_q = 0
         terminated_exhausted = False

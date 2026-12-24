@@ -58,34 +58,39 @@ RETURNS TABLE (lead_id uuid, reason text) LANGUAGE sql STABLE SECURITY DEFINER S
     CROSS JOIN LATERAL (
       SELECT count(DISTINCT s.tenant_id) AS customers, count(DISTINCT s.tenant_id) FILTER (WHERE s.same) AS same,
              count(DISTINCT s.tenant_id) FILTER (WHERE s.at > now() - make_interval(days => l.window_days)) AS recent,
-             max(s.at) AS last_at, COALESCE(bool_or(s.same AND s.exclusive), false) AS held
-        FROM (SELECT a.tenant_id, COALESCE(a.delivered_at, a.created_at) AS at,
+             max(s.at) AS last_at, COALESCE(bool_or(s.same AND s.exclusive AND s.status <> 'expired'), false) AS held
+        FROM (SELECT a.tenant_id, a.status, COALESCE(a.delivered_at, a.created_at) AS at,
                      leadx_norm_offer(COALESCE(NULLIF(a.offer_category, ''), i.offer_category)) = leadx_norm_offer(p_offer) AS same,
                      COALESCE(a.exclusive_until > now(), false) OR lower(COALESCE(i.exclusivity, 'shared')) = 'exclusive' AS exclusive
                 FROM lead_assignments a LEFT JOIN icp_profiles i ON i.id = a.icp_id
-               WHERE a.lead_id = g.id AND a.tenant_id IS DISTINCT FROM p_tenant_id AND a.status NOT IN ('rejected', 'expired')) s) sold
+               WHERE a.lead_id = g.id AND a.tenant_id IS DISTINCT FROM p_tenant_id AND a.status <> 'rejected') s) sold  -- an expired sale still happened
 $$;
 
 -- The same answer for one business, and nobody else can sell it until this transaction ends.
 CREATE OR REPLACE FUNCTION public.leadx_lead_reuse_ok(p_lead_id uuid, p_tenant_id uuid, p_offer text DEFAULT NULL)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET jit = off AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended(p_lead_id::text, 0));
+  PERFORM 1 FROM leads_global WHERE id = p_lead_id FOR NO KEY UPDATE;  -- a row lock: no limit on how many
   RETURN (SELECT r.reason FROM leadx_reuse_reasons(ARRAY[p_lead_id], p_tenant_id, p_offer) r);
 END $$;
 
 -- assign_lead checks and inserts in two requests, so the check is repeated in the transaction of the insert. Bulk parts check their own set.
 CREATE OR REPLACE FUNCTION public.leadx_assignment_reuse()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE v_reason text := leadx_lead_reuse_ok(NEW.lead_id, NEW.tenant_id,
-  COALESCE(NULLIF(NEW.offer_category, ''), (SELECT offer_category FROM icp_profiles WHERE id = NEW.icp_id)));
+DECLARE v_reason text;
 BEGIN
+  -- Saving again what the customer already has is not a new sale (an upsert fires this too).
+  IF EXISTS (SELECT 1 FROM lead_assignments WHERE lead_id = NEW.lead_id AND tenant_id = NEW.tenant_id) THEN RETURN NEW; END IF;
+  -- Customer row before business row, the order bulk parts use, so the two cannot block each other.
+  PERFORM 1 FROM tenants WHERE id = NEW.tenant_id FOR NO KEY UPDATE;
+  v_reason := leadx_lead_reuse_ok(NEW.lead_id, NEW.tenant_id,
+    COALESCE(NULLIF(NEW.offer_category, ''), (SELECT offer_category FROM icp_profiles WHERE id = NEW.icp_id)));
   IF v_reason IS NOT NULL THEN RAISE EXCEPTION 'leadx_reuse:%', v_reason USING ERRCODE = 'P0001'; END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_assignment_reuse ON public.lead_assignments;
 CREATE TRIGGER trg_assignment_reuse BEFORE INSERT ON public.lead_assignments FOR EACH ROW
-  WHEN (NEW.assignment_idempotency_key IS NOT NULL AND NEW.assignment_idempotency_key NOT LIKE 'bulk:%') EXECUTE FUNCTION public.leadx_assignment_reuse();
+  WHEN (NEW.assignment_idempotency_key IS NULL OR NEW.assignment_idempotency_key NOT LIKE 'bulk:%') EXECUTE FUNCTION public.leadx_assignment_reuse();
 
 -- Same function as before: leftovers go to the bank first.
 CREATE OR REPLACE FUNCTION public.leadx_bulk_tidy(p_order_id uuid)
@@ -127,8 +132,6 @@ BEGIN
 END $$;
 
 -- Fill the waiting list of an order up to p_n businesses from the bank. Returns how many wait afterwards, so a repeat after a crash adds nothing.
--- The reuse rules ask who already has a business, once for every business looked at.
-CREATE INDEX IF NOT EXISTS idx_assignments_lead ON public.lead_assignments (lead_id);
 CREATE INDEX IF NOT EXISTS idx_leads_global_bank ON public.leads_global (lower(category), (raw_data->>'country'), lower(city));
 CREATE OR REPLACE FUNCTION public.leadx_bulk_from_bank(p_order_id uuid, p_n integer)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET jit = off AS $$
@@ -141,7 +144,8 @@ BEGIN
   SELECT count(*) FILTER (WHERE state = 'waiting'), COALESCE(max(seq) + 1, 0) INTO v_waiting, v_seq FROM bulk_order_items WHERE order_id = o.id;
   IF v_waiting >= p_n THEN RETURN v_waiting; END IF;
   -- Fewest customers first, then the longest since the last sale, then the best score.
-  SELECT array_agg(g.id ORDER BY s.sold, s.last_at NULLS FIRST, sc.total_score DESC NULLS LAST, g.id) INTO v_ids
+  SELECT array_agg(g.id ORDER BY s.sold, s.last_at NULLS FIRST, sc.total_score DESC NULLS LAST,
+                   COALESCE(g.last_verified_at, g.last_discovered_at) DESC NULLS LAST, g.id) INTO v_ids
     FROM leads_global g LEFT JOIN scores sc ON sc.lead_id = g.id
     CROSS JOIN LATERAL (SELECT count(DISTINCT a.tenant_id) AS sold, max(COALESCE(a.delivered_at, a.created_at)) AS last_at, COALESCE(bool_or(a.tenant_id = o.tenant_id), false) AS mine
                           FROM lead_assignments a WHERE a.lead_id = g.id) s
@@ -314,9 +318,8 @@ BEGIN
   UPDATE _part p SET state = CASE WHEN a.assignment_idempotency_key LIKE 'bulk:' || o.id || ':%' THEN 'rejected' ELSE 'already_yours' END,
                      reason = CASE WHEN a.assignment_idempotency_key LIKE 'bulk:' || o.id || ':%' THEN 'duplicate' ELSE 'delivered_before' END
     FROM lead_assignments a WHERE p.state IS NULL AND a.tenant_id = o.tenant_id AND a.lead_id = p.lead_id;
-  -- Reuse rules. The locks are taken in one order, so two parts cannot block each other, and the check after them sees every finished sale.
-  PERFORM pg_advisory_xact_lock(hashtextextended(s.id::text, 0))
-     FROM (SELECT DISTINCT lead_id AS id FROM _part WHERE state IS NULL AND lead_id IS NOT NULL ORDER BY 1) s;
+  -- Reuse rules. Row locks, taken in one order, so two parts cannot block each other; the check after them sees every finished sale.
+  PERFORM 1 FROM leads_global WHERE id IN (SELECT lead_id FROM _part WHERE state IS NULL AND lead_id IS NOT NULL) ORDER BY id FOR NO KEY UPDATE;
   UPDATE _part p SET state = 'rejected', reason = r.reason
     FROM leadx_reuse_reasons((SELECT array_agg(lead_id) FROM _part WHERE state IS NULL), o.tenant_id, o.offer_category) r
    WHERE p.state IS NULL AND r.lead_id = p.lead_id AND r.reason IS NOT NULL;
