@@ -9,7 +9,7 @@ PY="${PY:-python3}"; PGPORT="${PGPORT:-54329}"; RESTPORT="${RESTPORT:-54331}"; A
 RUNAS=(); [ "$(id -u)" = 0 ] && RUNAS=(setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp)
 export JWT_SECRET="${JWT_SECRET:-local-test-jwt-secret-0123456789abcdef0123456789}"
 PSQL=("$PB/psql" -h 127.0.0.1 -p "$PGPORT" -U postgres -q -v ON_ERROR_STOP=1)
-cleanup() { [ -n "${API_PID:-}" ] && kill "$API_PID" 2>/dev/null; [ -n "${REST_PID:-}" ] && kill "$REST_PID" 2>/dev/null
+cleanup() { for p in "${API_PID:-}" "${REST_PID:-}" "${GW_PID:-}" "${VAL_PID:-}" "${STRIPE_PID:-}" "${WORKER_PID:-}" "${PORTAL_PID:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
   "${RUNAS[@]}" "$PB/pg_ctl" -D "$TOOLS/pgdata" stop -m fast >/dev/null 2>&1; }
 trap cleanup EXIT
 rm -f "$TOOLS/pgdata/postmaster.pid"; mkdir -p "$TOOLS/pglog"
@@ -24,11 +24,11 @@ PGRST_DB_URI="postgres://authenticator:authenticator@127.0.0.1:$PGPORT/leadx_e2e
   PGRST_JWT_SECRET="$JWT_SECRET" PGRST_SERVER_PORT="$RESTPORT" PGRST_DB_POOL=30 PGRST_DB_MAX_ROWS=100000 "$PGREST" >"$TOOLS/postgrest.log" 2>&1 &
 REST_PID=$!
 "$PY" "$HERE/gateway.py" "$GWPORT" "$RESTPORT" >"$TOOLS/gw.log" 2>&1 &
+GW_PID=$!
 "$PY" "$HERE/test_email_validator.py" 54340 >"$TOOLS/validator.log" 2>&1 &
 VAL_PID=$!
 "$PY" "$HERE/fake_stripe.py" 54360 >"$TOOLS/stripe.log" 2>&1 &
 STRIPE_PID=$!
-GW_PID=$!
 for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$RESTPORT/" -H "apikey: $SERVICE_JWT" >/dev/null && break; sleep 0.5; done
 export STRIPE_SECRET_KEY=sk_test_local_fake STRIPE_WEBHOOK_SECRET=whsec_local_fake STRIPE_API_BASE=http://127.0.0.1:54360 STRIPE_PRICE_STARTER_MONTHLY=price_starter_m STRIPE_PRICE_GROWTH_MONTHLY=price_growth_m STRIPE_PRICE_GROWTH_ANNUAL=price_growth_a STRIPE_PRICE_AGENCY_MONTHLY=price_agency_m CORS_ORIGINS="http://127.0.0.1:${PORTALPORT:-3000},http://localhost:${PORTALPORT:-3000}" LEADX_EMAIL_VALIDATOR_URL="http://127.0.0.1:54340/" LEADX_SMTP_PROBE=0 ALLOW_PRIVATE_OUTBOUND=1 LEADX_DEBUG_TRACEBACKS=1 ENVIRONMENT=development SUPABASE_URL="http://127.0.0.1:$GWPORT" SUPABASE_SERVICE_KEY="$SERVICE_JWT" SUPABASE_ANON_KEY="$SERVICE_JWT" \
   SUPABASE_JWT_SECRET="$JWT_SECRET" LEAD_ENGINE_SERVICE_KEY="local-engine-service-key-0123456789abcdef" API_URL="http://127.0.0.1:$APIPORT" PGPORT TOOLS PB
@@ -47,7 +47,7 @@ if [ "${WITH_PORTAL:-0}" = 1 ]; then
   if [ "${REBUILD_PORTAL:-1}" = 1 ]; then  # NEXT_PUBLIC_* values are inlined at build time
     (cd "$PORTAL" && NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_JWT" API_UPSTREAM="http://127.0.0.2:$APIPORT" NEXT_TELEMETRY_DISABLED=1 npx next build >"$TOOLS/portal-build.log" 2>&1) || { echo "portal build failed"; tail -20 "$TOOLS/portal-build.log"; exit 1; }
   fi
-  (cd "$PORTAL" && NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_JWT" API_UPSTREAM="http://127.0.0.2:$APIPORT" exec npx next start -p "${PORTALPORT:-3000}" >"$TOOLS/portal.log" 2>&1 </dev/null) &
+  (cd "$PORTAL" && NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_JWT" API_UPSTREAM="http://127.0.0.2:$APIPORT" exec node_modules/.bin/next start -p "${PORTALPORT:-3000}" >"$TOOLS/portal.log" 2>&1 </dev/null) &
   PORTAL_PID=$!
   for i in $(seq 1 60); do curl -sf "$PORTAL_URL/login" >/dev/null && break; sleep 0.5; done
 fi
