@@ -10,11 +10,12 @@ import { DataState, EmptyState, LoadingRows } from "@/components/ui/States";
 import { Icon } from "@/components/ui/Icon";
 
 export default function TeamPage() {
-  const [members, setMembers] = useState<any[]>([]), [invites, setInvites] = useState<any[]>([]), [email, setEmail] = useState(""), [role, setRole] = useState("member"), [msg, setMsg] = useState(""), [lastLink, setLastLink] = useState(""), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true), [error, setError] = useState<unknown>(null);
-  const load = useCallback(async () => { setLoading(true); setError(null); try { const r = await crm.teamMembers(getTenantId()); setMembers(r.members || []); setInvites(r.invites || []); } catch (caught) { setError(caught); } finally { setLoading(false); } }, []);
+  const [members, setMembers] = useState<any[]>([]), [invites, setInvites] = useState<any[]>([]), [email, setEmail] = useState(""), [role, setRole] = useState("member"), [msg, setMsg] = useState(""), [lastLink, setLastLink] = useState(""), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true), [error, setError] = useState<unknown>(null), [inTurn, setInTurn] = useState(false);
+  const load = useCallback(async () => { setLoading(true); setError(null); try { const r = await crm.teamMembers(getTenantId()); setMembers(r.members || []); setInvites(r.invites || []); setInTurn(Boolean(r.assign_in_turn)); } catch (caught) { setError(caught); } finally { setLoading(false); } }, []);
   useEffect(() => { void load(); }, [load]);
   useCrmChange(() => { void load(); }, { tables: ["tenant_members", "tenant_invites"] });
   async function share() { setBusy(true); setMsg(""); try { const r = await crm.shareLeads(getTenantId()); setMsg(r.shared ? `${r.shared} leads shared among ${r.members} people.` : "Every lead already has an owner."); } catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not share the leads."); } finally { setBusy(false); } }
+  async function turn(on: boolean) { setBusy(true); setMsg(""); setInTurn(on); try { setInTurn((await crm.assignInTurn(getTenantId(), on)).assign_in_turn); setMsg(on ? "New leads now go to your team in turn." : "New leads now stay unassigned."); } catch (caught) { setInTurn(!on); setMsg(caught instanceof Error ? caught.message : "Could not change this."); } finally { setBusy(false); } }
   async function invite() { if (!email.trim()) return; setBusy(true); setMsg(""); setLastLink(""); try { const r: any = await crm.teamInvite(getTenantId(), { email: email.trim(), role, send_email: true }); if (r?.error) setMsg(String(r.error)); else { setLastLink(r.invite_url || ""); setMsg(r.email_sent ? `Invite email sent to ${email} (role: ${role}).` : r.email_hint || r.email_error || "Email not sent. Copy the invite link and share it."); setEmail(""); await load(); } } catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not send invite."); } finally { setBusy(false); } }
   async function copyLink() { try { await navigator.clipboard.writeText(lastLink); setMsg("Invite link copied."); } catch { setMsg("Copy failed. Select the link and copy it manually."); } }
   const roleTone = (r: unknown) => (String(r).toLowerCase() === "owner" || String(r).toLowerCase() === "admin" ? "brand" : "neutral") as "brand" | "neutral";
@@ -41,6 +42,12 @@ export default function TeamPage() {
                   </table>
                 </div>
               ) : <EmptyState title="No members yet" hint="Workspace members will appear here after an invite is accepted." />}
+            </Panel>
+            <Panel title="New leads">
+              <label className="flex items-start gap-2 text-[0.8125rem] text-ink-muted">
+                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-700" checked={inTurn} disabled={busy} onChange={(e) => void turn(e.target.checked)} />
+                <span><span className="font-medium text-ink">Give new leads to the team in turn.</span> Every active member except viewers gets the same share.</span>
+              </label>
             </Panel>
             <Panel title="Pending invites" description="Invites that have not been accepted yet." bodyClassName="p-0">
               {invites.length ? (

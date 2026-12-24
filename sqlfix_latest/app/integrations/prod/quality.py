@@ -485,6 +485,12 @@ async def assign_lead(
         if not contact_ok(candidate, load_policy(tenant_id)):
             return {"assigned": False, "reason": "no_verified_contact"}
 
+    try:
+        if (await aexec(sb.rpc("leadx_lead_is_full", {"p_lead_id": str(lead_id), "p_tenant_id": str(tenant_id)}))).data is True:
+            return {"assigned": False, "reason": "shared_limit"}
+    except Exception:  # a sharing preference, not a safety rule: delivery goes on without it
+        logger.warning("shared lead limit could not be read", exc_info=True)
+
     # 9.0: a run-level atomic slot prevents retries/concurrent workers from
     # delivering more than the explicit "Total leads this run" target.
     run_slot_claimed = False

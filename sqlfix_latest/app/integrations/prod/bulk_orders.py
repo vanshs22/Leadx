@@ -158,6 +158,7 @@ async def _find(order: dict) -> dict:
     if done:  # map data is used up, so top up from state and national registers
         raws += await register_places(order["vertical"], order["country"], order.get("region"), order.get("city"))
     await asyncio.to_thread(_save_items, order, raws)
+    await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
     change = {"scanned": order["scanned"] + len(raws), "source_done": done, "status": "delivering", "updated_at": _now()}
     # Only a still-running order moves on: the customer may have stopped it during the read.
     await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())

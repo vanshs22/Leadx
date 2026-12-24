@@ -131,7 +131,7 @@ last_month = "2020-01-01"
 db("PATCH", f"usage_log?tenant_id=eq.{T}&period=eq.{month}", json={"period": last_month})
 assert left("verified") == 10 + 70, left("verified")  # before the first lead of the new month
 db("POST", "usage_log", json={"tenant_id": T, "period": month}); assert left("verified") == 10 + 70, left("verified")
-assert any("100 verified" in i["number"] for i in ok(a.get("/billing/invoices"))["invoices"])
+assert any("100 verified" in (i["number"] or "") for i in ok(a.get("/billing/invoices"))["invoices"])
 db("DELETE", f"usage_log?tenant_id=eq.{T}")
 page = ok(a.post("/billing/lead-pack", json={"pack": "list_5000"}))["redirect_url"].split("/")[-1]; at_razorpay(page, status="paid")
 assert razorpay.sync_due()["failed"] == 0 and left("list") == 5100, left("list")  # webhook lost

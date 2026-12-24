@@ -198,22 +198,61 @@ def _country_where(industry: str, country: str, region: Optional[str], city: Opt
     return " AND ".join(where), args
 
 
-def _country_sql(sql: str, args: list[Any]) -> list[tuple]:
+_BUILD = threading.Lock()
+
+
+def _country_files(release: str, country: str) -> list[str]:
+    """With LEADX_PLACES_DIR set, one local file per country: made on first use in about the time of one remote search (US: 40 s, 1.4 GB),
+    after that a search takes 2 to 3 seconds instead of 50. Without it, or when the copy cannot be made, the public files."""
+    folder = os.getenv("LEADX_PLACES_DIR")
+    if not folder:
+        return _files(release)
+    if not re.fullmatch(r"[A-Z]{2}", country) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.\d+", release):
+        raise ValueError("invalid country or release")
+    path = os.path.join(folder, f"{country}-{release}.parquet")
+    with _BUILD:
+        if not os.path.exists(path):
+            part = f"{path}.{os.getpid()}.part"
+            try:
+                os.makedirs(folder, exist_ok=True)
+                _run(f"""COPY (SELECT id, struct_pack("primary" := names.primary) AS names, confidence, phones, websites, emails, socials, addresses[1:1] AS addresses,
+                                struct_pack("primary" := taxonomy.primary) AS taxonomy, operating_status, struct_pack(xmin := bbox.xmin, ymin := bbox.ymin) AS bbox
+                         FROM read_parquet(?) WHERE addresses[1].country = ? AND names.primary IS NOT NULL) TO '{part.replace("'", "''")}' (FORMAT parquet, COMPRESSION zstd)""",
+                     [_files(release), country])
+                os.replace(part, path)  # other processes see the whole file or none
+                for old in os.listdir(folder):
+                    if re.fullmatch(country + r"-\d{4}-\d{2}-\d{2}\.\d+\.parquet", old) and old < os.path.basename(path):
+                        os.remove(os.path.join(folder, old))
+            except Exception as exc:
+                logger.warning("local copy of %s could not be made: %s", country, type(exc).__name__)
+                if os.path.exists(part):
+                    os.remove(part)
+                return _files(release)
+    return [path]
+
+
+def _run(sql: str, args: list[Any]) -> list[tuple]:
     with _COUNTRY_SCANS:
         con = _connect()
         try:
-            con.execute("SET memory_limit='2GB'")
+            con.execute("SET memory_limit='2GB'; SET enable_progress_bar=false; SET preserve_insertion_order=false")
             return con.execute(sql, args).fetchall()
         finally:
             con.close()
 
 
+def _country_sql(sql: str, args: list[Any], release: str, country: str) -> list[tuple]:
+    """``sql`` reads ``{places}``."""
+    files = _country_files(release, country)
+    return _run(sql.replace("{places}", "read_parquet([" + ", ".join("'" + f.replace("'", "''") + "'" for f in files) + "])"), args)
+
+
 async def count_country(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None) -> dict[str, int]:
-    """How many open businesses exist, and how many list each contact type. Reads a whole country in about 15 to 30 seconds."""
+    """How many open businesses exist, and how many list each contact type."""
     where, args = _country_where(industry, country, region, city, "any")
     release = await latest_release()
-    row = (await asyncio.to_thread(_country_sql, f"SELECT count(*), {', '.join(f'count(*) FILTER ({_HAS[k]})' for k in _HAS)} FROM read_parquet(?) WHERE {where}",
-                                   [await asyncio.to_thread(_files, release), *args]))[0]
+    row = (await asyncio.to_thread(_country_sql, f"SELECT count(*), {', '.join(f'count(*) FILTER ({_HAS[k]})' for k in _HAS)} FROM {{places}} WHERE {where}",
+                                   args, release, country))[0]
     return dict(zip(("total", *_HAS), row))
 
 
@@ -225,8 +264,61 @@ async def country_places(industry: str, country: str, region: Optional[str] = No
     rows = await asyncio.to_thread(_country_sql, f"""
         SELECT id, names.primary, confidence, phones[1], websites[1], emails[1], socials, addresses[1].freeform,
                addresses[1].locality, addresses[1].region, addresses[1].postcode, taxonomy.primary
-        FROM read_parquet(?) WHERE {where}
+        FROM {{places}} WHERE {where}
         ORDER BY {' + '.join(f'({v})::int' for v in _HAS.values())} DESC, confidence DESC, id LIMIT ? OFFSET ?""",
-        [await asyncio.to_thread(_files, release), *args, limit, offset])
+        [*args, limit, offset], release, country)
     keys = ("id", "name", "confidence", "phone", "website", "email", "socials", "street", "city", "region", "postcode", "category")
     return [dict(zip(keys, r)) for r in rows]
+
+
+# Businesses that buy the same things as the key. Only offered to the customer, never delivered without a click.
+RELATED = {
+    "dentist": ("medspa", "chiropractor", "optometrist"), "medspa": ("salon", "gym", "wellness"), "salon": ("medspa", "gym"),
+    "gym": ("wellness", "chiropractor"), "plumber": ("hvac", "electrician", "general contractor"), "hvac": ("plumber", "electrician", "roofer"),
+    "electrician": ("hvac", "plumber", "general contractor"), "roofer": ("general contractor", "painter", "hvac"), "painter": ("flooring", "general contractor", "roofer"),
+    "general contractor": ("roofer", "painter", "flooring"), "flooring": ("painter", "general contractor"), "landscaper": ("pest control", "general contractor", "cleaning"),
+    "cleaning": ("pest control", "landscaper"), "pest control": ("cleaning", "landscaper"), "lawyer": ("accountant", "insurance", "real estate"),
+    "accountant": ("lawyer", "insurance", "real estate"), "insurance": ("accountant", "real estate", "lawyer"), "real estate": ("insurance", "lawyer", "general contractor"),
+    "restaurant": ("bakery", "bar", "caterer"), "chiropractor": ("wellness", "gym", "dentist"), "veterinarian": ("pet groomer", "pet store"),
+    "auto repair": ("towing", "car wash", "tire shop"), "marketing agency": ("it services", "photographer"), "it services": ("marketing agency", "saas"),
+}
+
+
+async def more_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None) -> dict[str, list[dict]]:
+    """Where to go on when a search is used up: the nearest cities (or states) with the same industry, and related industries in the same place."""
+    from app.integrations.prod.industry_terms import canonical
+    release = await latest_release()
+    nearby: list[dict] = []
+    if city or region:
+        where, args = _country_where(industry, country, None, None, "any")
+        place = "addresses[1].locality" if city else "''"
+        rows = await asyncio.to_thread(_country_sql, f"""
+            SELECT mode({place}), upper(replace(coalesce(addresses[1].region, ''), ?, '')) AS r, count(*), avg(bbox.xmin), avg(bbox.ymin)
+            FROM {{places}} WHERE {where} GROUP BY lower({place}), r""", [f"{country}-", *args], release, country)
+        nearby = nearest(rows, (region or "").upper(), (city or "").strip().lower())
+    names = [n for n in RELATED.get(canonical(industry), ()) if taxonomy_terms(n)]
+    related: list[dict] = []
+    if names:
+        parts, args = [], []
+        for name in names:
+            where, more = _country_where(name, country, region, city, "any")
+            parts.append(f"count(*) FILTER ({where})")
+            args += more
+        row = (await asyncio.to_thread(_country_sql, f"SELECT {', '.join(parts)} FROM {{places}} WHERE addresses[1].country = ?", [*args, country], release, country))[0]
+        related = [{"vertical": n, "total": c} for n, c in sorted(zip(names, row), key=lambda x: -x[1]) if c]
+    return {"nearby": nearby, "related": related}
+
+
+def nearest(rows: list[tuple], region: str, city: str, keep: int = 5) -> list[dict]:
+    """(place, region, count, lon, lat) rows -> places close by, large and near ones first."""
+    from math import cos, hypot, radians
+    here = [r for r in rows if (not city or (r[0] or "").lower() == city) and (not region or r[1] == region)]
+    if not here:
+        return []
+    lon, lat = max(here, key=lambda r: r[2])[3:5]
+    far = lambda r: hypot((r[3] - lon) * cos(radians(lat)), r[4] - lat) * 111  # noqa: E731  km, good enough at this scale
+    others = [r for r in rows if r not in here and r[2] >= 10 and (r[0] if city else r[1]) and far(r) <= (150 if city else 1500)]
+    out: dict[str, dict] = {}
+    for r in sorted(others, key=lambda r: -r[2] / (far(r) + 20)):  # outside the US one town can be listed with and without its region
+        out.setdefault((r[0] or r[1]).lower(), {"city": r[0] or None, "region": r[1] or None, "total": r[2], "km": round(far(r))})
+    return list(out.values())[:keep]

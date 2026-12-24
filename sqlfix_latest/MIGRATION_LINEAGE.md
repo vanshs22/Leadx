@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **61 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **62 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -39,3 +39,6 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261224000500_leadx_key_caps.sql` — adds monthly cap, month counter and cost per call to `api_key_pool`, and allows Outscraper and DataForSEO keys.
 - `20261224000600_leadx_close_open_functions.sql` — the dashboard and default-stage functions can be run by the server only.
 - `20261224000700_leadx_scale_and_api.sql` — fair job claim, customer API keys, job archive, optional shared-lead limit and the customer health query. Additive.
+- `20261225000100_leadx_two_quotas.sql` — list and verified quotas, agency quota minus what clients got, bad-lead credit. Existing limits stay.
+- `20261225000200_leadx_razorpay_lead_packs.sql` — Razorpay ids, opened payment pages, lead packs and extra leads that carry over. Additive.
+- `20261225000300_leadx_automatic_leads.sql` — automatic leads per customer, at most 5 customers per business, least-sold first, new leads to teammates in turn. Additive; sets the shared-lead limit to 5 where none was set.

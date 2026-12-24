@@ -123,6 +123,55 @@ def _pipeline_payload(s: dict) -> dict:
     return payload
 
 
+def _month_end(now: datetime) -> datetime:
+    return (now.replace(day=1, hour=0, minute=10, second=0, microsecond=0) + timedelta(days=32)).replace(day=1)
+
+
+def run_for_customer(s: dict) -> dict:
+    """One round of a customer's automatic leads: a normal request or order, so quota, holds and receipts are the same as for a click."""
+    from app.integrations.prod import bulk_orders, discovery_requests as dr
+    from app.integrations.prod.quota import quota
+    sb, tenant_id, params = _sb(), str(s["tenant_id"]), s.get("params") or {}
+    amount = min(int(s["target_new_leads"]), quota(sb, tenant_id)[s["kind"]]["left"])
+    if amount <= 0:
+        return {"status": "quota"}
+    if s["kind"] == "list":
+        order = bulk_orders.create(tenant_id, key=f"auto:{s['id']}:{s['next_run_at']}", created_by="schedule", vertical=s["industry"], country=params["country"],
+                                   region=params.get("region"), city=params.get("city"), require_contact=params.get("require_contact") or "any", requested=amount, fill_in=True)
+        return {"status": "started", "order_id": order["id"]}
+    plan = (sb.table("tenants").select("plan").eq("id", tenant_id).limit(1).execute().data or [{}])[0].get("plan")
+    got = dr.start(sb, tenant_id, plan, actor=str(s["created_by"]).removeprefix("customer:"), amount=amount, vertical=s["industry"], locations=s["locations"], keywords=[],
+                   offer_category=params.get("offer") or "lead_gen_service", icp_id=s.get("icp_id"))
+    return {"status": "held" if got.get("held") else "started", "request_id": got["request"]["id"]}
+
+
+def fire(s: dict) -> Optional[str]:
+    """Take one due row, so that only one worker runs it, and start its round. Returns the status, or None when another worker has it."""
+    from app.integrations.prod.bulk_orders import OrderError
+    from app.integrations.prod.discovery_requests import QuotaExhausted
+    now = _now()
+    nxt = now + timedelta(hours=max(1, int(s.get("interval_hours") or 24)))
+    if not (_sb().table(TABLE).update({"next_run_at": nxt.isoformat(), "last_run_at": now.isoformat(), "last_status": "queued"})
+            .eq("id", s["id"]).eq("active", True).eq("next_run_at", s["next_run_at"]).execute().data):
+        return None
+    try:
+        done = run_for_customer(s)
+    except QuotaExhausted:
+        done = {"status": "quota"}
+    except OrderError:
+        done = {"status": "busy"}
+    except Exception as exc:
+        logger.warning("automatic leads failed for schedule %s: %s", s["id"], type(exc).__name__, exc_info=True)
+        done = {"status": "failed"}
+    change: dict[str, Any] = {"last_status": done["status"], "last_result": done}
+    if done["status"] in {"busy", "failed"}:
+        change["next_run_at"] = (now + timedelta(hours=1)).isoformat()  # do not lose a week over a bad minute
+    elif done["status"] == "quota":
+        change["next_run_at"] = min(nxt, _month_end(now)).isoformat()  # go on as soon as the new month starts
+    _sb().table(TABLE).update(change).eq("id", s["id"]).execute()
+    return done["status"]
+
+
 @to_async
 def tick(limit: int = 25) -> dict:
     """Enqueue a pipeline run for every schedule that is due.
@@ -160,12 +209,21 @@ def tick(limit: int = 25) -> dict:
     except Exception:
         logger.debug("automation event worker enqueue skipped", exc_info=True)
     for s in due:
+        if str(s.get("created_by") or "").startswith("customer:"):
+            try:
+                enqueued, skipped = (enqueued + 1, skipped) if fire(s) in {"started", "held"} else (enqueued, skipped + 1)
+            except Exception:
+                logger.warning("schedule %s could not be taken", s.get("id"), exc_info=True)
+                skipped += 1
+            continue
         hours = max(1, int(s.get("interval_hours") or 24))
         nxt = (_now() + timedelta(hours=hours)).isoformat()
         try:
-            _sb().table(TABLE).update(
+            taken = _sb().table(TABLE).update(
                 {"next_run_at": nxt, "last_run_at": _now().isoformat(), "last_status": "queued"}
-            ).eq("id", s["id"]).execute()
+            ).eq("id", s["id"]).eq("next_run_at", s["next_run_at"]).execute().data
+            if not taken:  # another worker has it
+                continue
         except Exception:
             logger.warning("could not advance schedule %s — skipping", s.get("id"), exc_info=True)
             skipped += 1

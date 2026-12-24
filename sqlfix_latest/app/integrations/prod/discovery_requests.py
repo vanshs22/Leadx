@@ -196,6 +196,26 @@ def hold_reason(sb, tenant_id: str, plan: str | None) -> str | None:
     return "too_many_requests" if len(active) >= MAX_ACTIVE_REQUESTS else None
 
 
+def find_or_create_icp(sb, tenant_id: str, *, vertical: str, geos: list[str], keywords: list[str], offer: str, exclusivity: str = "shared", name: str | None = None) -> str | None:
+    rows = sb.table("icp_profiles").select("id, geo, offer_category, exclusivity").eq("tenant_id", tenant_id).eq("vertical", vertical).eq("active", True).limit(50).execute().data or []
+    for row in rows:
+        if (row.get("offer_category") or "").lower() == offer and (row.get("exclusivity") or "shared").lower() == exclusivity and set(row.get("geo") or []) == set(geos):
+            return row.get("id")
+    created = sb.table("icp_profiles").insert({"tenant_id": tenant_id, "name": name or f"{vertical} — {', '.join(geos[:2]) or 'search'}", "vertical": vertical, "geo": geos,
+                                               "keywords": keywords, "offer_category": offer, "exclusivity": exclusivity, "active": True}).execute().data or []
+    return created[0]["id"] if created else None
+
+
+def start(sb, tenant_id: str, plan: str | None, *, actor: str, amount: int, **wanted) -> dict:
+    """Reserve quota, then start the request, or hold it for an operator. Raises QuotaExhausted, or RuntimeError when the queue is down."""
+    req = create_request(tenant_id=tenant_id, requested_leads=amount, requested_by=actor, **wanted)
+    held = hold_reason(sb, tenant_id, plan)
+    if held:
+        sb.table("discovery_requests").update({"meta": {**(req.get("meta") or {}), "hold_reason": held}}).eq("id", req["id"]).execute()
+        return {"ok": True, "held": held, "request": req, "job_id": None}
+    return {"held": None, **approve_and_queue(sb=sb, request_id=req["id"], approved_leads=amount, actor=f"auto:{actor}", reason="within plan quota")}
+
+
 def approve_and_queue(*, sb, request_id: str, approved_leads: int, actor: str, reason: str) -> dict:
     """Approve one waiting request and hand it to the worker queue. Used by operators and by requests that start by themselves.
 

@@ -463,6 +463,13 @@
       "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
       "rollback": "drop the two triggers on usage_log and re-create leadx_quota and leadx_in_agency_pool from 20261225000100; the columns and the purchases table can stay",
       "probes": []
+    },
+    "20261225000300_leadx_automatic_leads.sql": {
+      "existing_data": "adds columns with defaults, indexes, functions and one trigger; the only row it writes is the shared-lead limit, and only where none is set",
+      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/auto_e2e.py, bulk_e2e.py and e2e.py passed",
+      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
+      "rollback": "drop trigger trg_assign_in_turn and set leadx_limits.max_customers_per_lead to NULL; the columns can stay",
+      "probes": []
     }
   },
   "limitations": [

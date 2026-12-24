@@ -1,257 +1,116 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { crm } from "@/lib/api";
+import Link from "next/link";
+import { useCallback, useRef, useState } from "react";
+import { MorePlacesPanel, PlaceFields, n } from "@/components/orders/Places";
+import { Notice, PageHeader, Panel, StatCard, StatGrid } from "@/components/ui/Primitives";
+import { ErrorState } from "@/components/ui/States";
+import { crm, crmAuto, crmOrders, whenReady, type BulkCount, type BulkOrder, type BulkSearch, type LeadCard } from "@/lib/api";
+import { useLiveLoader } from "@/lib/live";
 import { getTenantId } from "@/lib/tenant";
-import { Notice, PageHeader, Panel } from "@/components/ui/Primitives";
-import { EmptyState } from "@/components/ui/States";
-import { Icon } from "@/components/ui/Icon";
 
-const STEPS = ["ICP setup", "Delivery", "Sample preview", "Go live"];
+type Ready = Extract<BulkCount, { status: "ready" }>;
+const FIRST = 100;
 
-export default function OnboardingWizardPage() {
-  const router = useRouter();
-  const [step, setStep] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
+/** From signup to the first leads: who, how many exist, deliver. */
+export default function OnboardingPage() {
+  const [search, setSearch] = useState<BulkSearch>({ vertical: "", country: "US", region: "", city: "" });
+  const [offer, setOffer] = useState("");
+  const [count, setCount] = useState<Ready | null>(null);
+  const [order, setOrder] = useState<BulkOrder | null>(null);
+  const [leads, setLeads] = useState<LeadCard[]>([]);
+  const [weekly, setWeekly] = useState(false);
+  const [busy, setBusy] = useState<"" | "count" | "order" | "weekly">("");
+  const [error, setError] = useState<unknown>(null);
+  const run = useRef(0);
+  const key = useRef("");
+  const step = order ? 3 : count ? 2 : 1;
+  const running = order?.status === "finding" || order?.status === "delivering";
 
-  // Step 1 — ICP
-  const [vertical, setVertical] = useState("medspa");
-  const [geo, setGeo] = useState("");
-  const [keywords, setKeywords] = useState("");
-  const [offer, setOffer] = useState("lead_gen_service");
+  function change(part: Partial<BulkSearch>) { run.current += 1; setSearch((old) => ({ ...old, ...part })); setCount(null); setBusy(""); setError(null); }
 
-  // Step 2 — Delivery
-  const [channel, setChannel] = useState("portal");
-  const [webhookUrl, setWebhookUrl] = useState("");
-  const [telegramChat, setTelegramChat] = useState("");
-
-  // Step 3 — Sample
-  const [sampleLeads, setSampleLeads] = useState<any[]>([]);
-  const [sampleCount, setSampleCount] = useState(0);
-
-  async function saveIcpAndContinue() {
-    setBusy(true);
-    setMsg("");
+  const watch = useCallback(async () => {
+    if (!order || (!running && leads.length)) return;
     try {
-      const tid = getTenantId();
-      if (!tid) throw new Error("No workspace selected");
-      // Seed CRM stages if needed
-      await crm.setup(tid, {}).catch(() => {});
-      // A light search-run with save_icp creates the ICP profile
-      await crm.searchRun(tid, {
-        vertical: vertical.trim(),
-        geo: geo.split(",").map((s) => s.trim()).filter(Boolean),
-        keywords: keywords.split(",").map((s) => s.trim()).filter(Boolean),
-        offer_category: offer.trim() || "lead_gen_service",
-        limit_per_location: 5,
-        allow_tier_b: true,
-        save_icp: true,
-        name: `${vertical} — ${geo || "default"}`,
-      });
-      setStep(1);
-    } catch (e: any) {
-      setMsg(e.message || "Could not save ICP");
-    } finally {
-      setBusy(false);
-    }
+      const fresh = (await crmOrders.list(getTenantId())).orders.find((o) => o.id === order.id);
+      if (fresh) setOrder(fresh);
+      if (fresh?.delivered && !leads.length) setLeads((await crm.leads(getTenantId(), { limit: 8 })).leads || []);
+    } catch (caught) { setError(caught); }
+  }, [order, running, leads.length]);
+  useLiveLoader(watch, 3_000, [order?.id], { deadlineMs: 0 });
+
+  async function look(event: React.FormEvent) {
+    event.preventDefault();
+    const mine = ++run.current;
+    setBusy("count"); setError(null);
+    try {
+      const answer = await whenReady(() => crmOrders.count(getTenantId(), search), () => mine !== run.current);
+      if (answer) { key.current = crypto.randomUUID(); setCount(answer); }
+    } catch (caught) { if (mine === run.current) setError(caught); } finally { if (mine === run.current) setBusy(""); }
   }
 
-  async function saveDeliveryAndContinue() {
-    setBusy(true);
-    setMsg("");
-    try {
-      const tid = getTenantId();
-      if (!tid) throw new Error("No workspace selected");
-      // Store delivery prefs via branding/settings patch when available
-      await crm.updateBranding(tid, {
-        delivery_channel: channel,
-        webhook_url: webhookUrl || undefined,
-        telegram_chat_id: telegramChat || undefined,
-      }).catch(() => {
-        // Non-fatal if branding endpoint rejects unknown fields
-      });
-      setStep(2);
-    } catch (e: any) {
-      setMsg(e.message || "Could not save delivery");
-    } finally {
-      setBusy(false);
-    }
+  const amount = count ? Math.min(FIRST, count.total, count.quota_left) : 0;
+
+  async function deliver() {
+    setBusy("order"); setError(null);
+    try { setOrder(await crmOrders.create(getTenantId(), { ...search, require_contact: "any", requested: amount, fill_in: true, key: key.current })); }
+    catch (caught) { setError(caught); } finally { setBusy(""); }
   }
 
-  async function loadSampleAndContinue() {
-    setBusy(true);
-    setMsg("");
+  async function everyWeek() {
+    setBusy("weekly"); setError(null);
     try {
-      const tid = getTenantId();
-      if (!tid) throw new Error("No workspace selected");
-      const r = await crm.samplePack(tid, {
-        vertical: vertical.trim(),
-        geo: geo.trim(),
-        limit: 10,
-        min_score: 60,
-      });
-      setSampleLeads(r.leads || []);
-      setSampleCount(r.count || 0);
-      setStep(3);
-    } catch (e: any) {
-      setMsg(e.message || "Could not load sample pack");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function goLive() {
-    router.push("/search");
+      await crmAuto.create(getTenantId(), { ...search, kind: search.region || search.city.trim() ? "verified" : "list", offer, amount: 10, every_hours: 168 });
+      setWeekly(true);
+    } catch (caught) { setError(caught); } finally { setBusy(""); }
   }
 
   return (
     <div className="page max-w-3xl">
-      <PageHeader eyebrow="Onboarding" title="Get started" description="Four quick steps — then you can find and email leads." meta={<span className="tabular-nums">Step {step + 1} of {STEPS.length}</span>} />
+      <PageHeader eyebrow="Get started" title="Your first leads" description="Tell us who you want to reach. Your first leads arrive in a few minutes." meta={<span className="tabular-nums">Step {step} of 3</span>} />
+      <div className="h-1 overflow-hidden rounded-full bg-surface-3" aria-hidden="true"><div className="h-full rounded-full bg-brand-600 transition-[width] dark:bg-brand-300" style={{ width: `${(step / 3) * 100}%` }} /></div>
+      {error ? <ErrorState error={error} /> : null}
 
-      {/* Step indicator */}
-      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Onboarding progress">
-        {STEPS.map((label, i) => {
-          const done = i < step, active = i === step;
-          return (
-            <li key={label} aria-current={active ? "step" : undefined} className="flex min-w-0 items-center gap-2.5">
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${
-                  done
-                    ? "bg-emerald-600 text-white dark:bg-emerald-400 dark:text-emerald-950"
-                    : active
-                      ? "bg-brand-700 text-white ring-4 ring-brand-500/15 dark:bg-brand-300 dark:text-brand-900"
-                      : "border border-line-strong bg-surface-2 text-ink-faint"
-                }`}
-                aria-hidden="true"
-              >
-                {done ? <Icon name="check" size={14} /> : i + 1}
-              </span>
-              <span className={`truncate text-[0.8125rem] font-medium ${active ? "text-ink" : done ? "text-ink-muted" : "text-ink-faint"}`}>
-                {label}<span className="sr-only">{done ? " (complete)" : active ? " (current step)" : ""}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      <div className="h-1 overflow-hidden rounded-full bg-surface-3" aria-hidden="true"><div className="h-full rounded-full bg-brand-600 transition-[width] dark:bg-brand-300" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+      {!order ? (
+        <Panel title="Who do you want to reach?">
+          <form className="space-y-5" onSubmit={look}>
+            <div><label className="field-label" htmlFor="start-offer">What do you sell?</label><input id="start-offer" className="input" maxLength={80} placeholder="Website design" value={offer} onChange={(e) => setOffer(e.target.value)} /></div>
+            <div className="grid gap-4 sm:grid-cols-2"><PlaceFields id="start" value={search} onChange={change} /></div>
+            {!count ? <button type="submit" className="btn-primary" disabled={busy !== "" || search.vertical.trim().length < 2} aria-busy={busy === "count"}>{busy === "count" ? "Counting, up to a minute…" : "Continue"}</button> : null}
+          </form>
+        </Panel>
+      ) : null}
 
-      {msg && <Notice tone="danger">{msg}</Notice>}
-
-      {/* Step 0 — ICP */}
-      {step === 0 && (
-        <Panel
-          title="Who do you want to find?"
-          description="This becomes your first ideal customer profile."
-          footer={<><span>You can refine this later.</span><button disabled={busy || !vertical.trim()} className="btn-primary" onClick={saveIcpAndContinue}>
-            {busy ? "Saving…" : "Continue"}
-          </button></>}
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="onb-vertical" className="field-label">Vertical</label>
-              <input id="onb-vertical" className="input" value={vertical} onChange={(e) => setVertical(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="onb-offer" className="field-label">Your offer category</label>
-              <input id="onb-offer" className="input" value={offer} onChange={(e) => setOffer(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="onb-geo" className="field-label">Geo</label>
-              <input id="onb-geo" className="input" value={geo} onChange={(e) => setGeo(e.target.value)} placeholder="Hoboken, Jersey City" />
-              <p className="field-hint">City or region, comma-separated.</p>
-            </div>
-            <div>
-              <label htmlFor="onb-keywords" className="field-label">Keywords</label>
-              <input id="onb-keywords" className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="botox, facial, aesthetics" />
-              <p className="field-hint">Comma-separated.</p>
-            </div>
+      {count && !order ? (
+        <Panel title={`${n(count.total)} businesses exist`} description="Open businesses in public data that match you.">
+          <div className="space-y-5">
+            <StatGrid cols={3}><StatCard label="With phone" value={n(count.phone)} /><StatCard label="With email" value={n(count.email)} hint="More are found on websites" /><StatCard label="With website" value={n(count.website)} /></StatGrid>
+            {count.total < FIRST ? <MorePlacesPanel search={search} onPick={change} /> : null}
+            {amount > 0 ? <button type="button" className="btn-primary" disabled={busy !== ""} aria-busy={busy === "order"} onClick={() => void deliver()}>{busy === "order" ? "Starting…" : `Get my first ${n(amount)} leads`}</button>
+              : count.quota_left <= 0 ? <Notice tone="warning">Your list leads for this month are used. <Link className="link" href="/settings/billing">Get more leads</Link></Notice> : null}
           </div>
         </Panel>
-      )}
+      ) : null}
 
-      {/* Step 1 — Delivery */}
-      {step === 1 && (
-        <Panel
-          title="How should we deliver leads?"
-          description="Choose where new qualified leads show up."
-          footer={<><button className="btn-ghost" onClick={() => setStep(0)}>Back</button><button disabled={busy} className="btn-primary" onClick={saveDeliveryAndContinue}>
-            {busy ? "Saving…" : "Continue"}
-          </button></>}
-        >
-          <div className="space-y-4">
-            <div className="max-w-sm">
-              <label htmlFor="onb-channel" className="field-label">Delivery channel</label>
-              <select id="onb-channel" className="select" value={channel} onChange={(e) => setChannel(e.target.value)}>
-                <option value="portal">CRM portal only</option>
-                <option value="telegram">Telegram</option>
-                <option value="webhook">Webhook</option>
-                <option value="email">Email digest</option>
-              </select>
-            </div>
-            {channel === "telegram" && (
-              <div className="max-w-sm">
-                <label htmlFor="onb-telegram" className="field-label">Telegram chat ID</label>
-                <input id="onb-telegram" className="input font-mono" value={telegramChat} onChange={(e) => setTelegramChat(e.target.value)} />
-              </div>
-            )}
-            {channel === "webhook" && (
-              <div>
-                <label htmlFor="onb-webhook" className="field-label">Webhook URL</label>
-                <input id="onb-webhook" className="input font-mono" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
-                <p className="field-hint">We POST each delivered lead as JSON.</p>
-              </div>
-            )}
-          </div>
+      {order ? (
+        <Panel title={order.delivered ? `${n(order.delivered)} leads delivered` : order.status === "failed" ? "The source did not answer" : "Finding your leads"} bodyClassName={leads.length ? "p-0" : "panel-body"}
+          description={running ? "This takes a minute or two. You can leave this page; it goes on without you." : order.fill_in ? "We now read each website and add owners and emails." : undefined}
+          footer={<><Link href="/orders" className="btn-ghost">See the order</Link><Link href="/leads" className="btn-primary">Open my leads</Link></>}>
+          <p className="sr-only" role="status">{n(order.delivered)} leads delivered</p>
+          {leads.length ? (
+            <div className="overflow-x-auto"><table className="data-table !min-w-[420px]"><caption className="sr-only">First leads</caption>
+              <thead><tr><th scope="col">Business</th><th scope="col">City</th><th scope="col">Phone</th></tr></thead>
+              <tbody>{leads.map((l) => <tr key={l.assignment_id}><td className="font-medium text-ink">{l.company_name || l.name}</td><td className="text-ink-muted">{l.city}</td><td className="tabular-nums text-ink-muted">{l.phone_e164 || l.phone_normalized || l.phone}</td></tr>)}</tbody></table></div>
+          ) : order.error ? <Notice tone="danger">{order.error}</Notice> : <p className="text-[0.8125rem] text-ink-muted">{running ? "Searching open business data…" : "No matching business could be delivered. Try a larger area."}</p>}
         </Panel>
-      )}
+      ) : null}
 
-      {/* Step 2 — Sample preview */}
-      {step === 2 && (
-        <Panel
-          title="Preview sample leads"
-          description="See lead quality before you go live."
-          footer={<><button className="btn-ghost" onClick={() => setStep(1)}>Back</button><button disabled={busy} className="btn-primary" onClick={loadSampleAndContinue}>
-            {busy ? "Loading sample…" : "Load sample pack"}
-          </button></>}
-        >
-          <p className="text-[0.8125rem] leading-6 text-ink-muted">
-            We&apos;ll pull a free sample pack for <strong className="font-semibold text-ink">{vertical}</strong>
-            {geo ? ` in ${geo}` : ""} so you can see quality before going live.
-          </p>
+      {order && order.delivered > 0 ? (
+        <Panel title="Want new ones every week?" description="Ten new leads a week for the same target, up to your plan. Change or stop it at any time.">
+          {weekly ? <Notice tone="success">Done. <Link className="link" href="/automatic">See automatic leads</Link></Notice>
+            : <button type="button" className="btn-secondary" disabled={busy !== ""} aria-busy={busy === "weekly"} onClick={() => void everyWeek()}>{busy === "weekly" ? "Starting…" : "Send me new leads every week"}</button>}
         </Panel>
-      )}
-
-      {/* Step 3 — Go live */}
-      {step === 3 && (
-        <Panel
-          title="You're ready"
-          description="Head to Search to run your first real find & email campaign."
-          bodyClassName={sampleLeads.length > 0 ? "p-0" : "panel-body"}
-          footer={<><span>Sample pack loaded: <strong className="tabular-nums text-ink">{sampleCount}</strong> leads.</span><button className="btn-primary" onClick={goLive}>
-            Go to Search
-          </button></>}
-        >
-          {sampleLeads.length > 0 ? (
-            <div className="max-h-72 overflow-auto">
-              <table className="data-table !min-w-[420px]">
-                <caption className="sr-only">Sample leads</caption>
-                <thead><tr><th scope="col">Business</th><th scope="col">City</th><th scope="col" className="!text-right">Score</th></tr></thead>
-                <tbody>
-                  {sampleLeads.slice(0, 8).map((l: any, i: number) => (
-                    <tr key={i}>
-                      <td className="font-medium text-ink">{l.name}</td>
-                      <td className="text-ink-muted">{l.city}</td>
-                      <td className="text-right tabular-nums">{l.score ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <EmptyState title="No sample leads returned" hint="You can still go live and run a search." />}
-        </Panel>
-      )}
+      ) : null}
     </div>
   );
 }

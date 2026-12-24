@@ -139,11 +139,14 @@ def main() -> None:
         q = wait(q, lambda r: r["status"] == "quota", 120)
         assert q["delivered"] == 950, q["delivered"]                 # 1,000 a month, 50 used above
         assert bo.receipt(q)["waiting"] > 0
-        sb.table("tenants").update({"list_leads_per_month_limit": 5000}).eq("id", small).execute()
+        sb.table("tenants").update({"list_leads_per_month_limit": 100000}).eq("id", small).execute()
         bo.change(q, "resume")
         q = wait(q, lambda r: r["status"] == "completed", 120)
         r = bo.receipt(q)
-        assert q["delivered"] == 2000 and r["adds_up"] and r["already_yours"] >= 50, r
+        assert q["delivered"] == 2000 and r["adds_up"] and r["already_yours"] < 50, r  # what this customer already has comes last
+        every = wait(order(small, SOURCE, "all-the-rest"), lambda r: r["status"] == "completed", 120)
+        r = bo.receipt(every)
+        assert r["adds_up"] and r["waiting"] == 0 and r["short_by"] > 0 and r["already_yours"] >= 2050 and count("lead_assignments", tenant_id=small) == 2050 + every["delivered"], r
         print("quota stop and resume: ok")
 
         g = bo.create(tenant(10), key="register", created_by="test", vertical="dentist", country="US", region="WA", city=None, require_contact="phone", requested=3, fill_in=False)

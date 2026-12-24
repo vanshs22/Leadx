@@ -973,6 +973,8 @@ try:
     app.include_router(lead_tools_router)
     from app.api.prod.bulk_orders_api import router as bulk_orders_router
     app.include_router(bulk_orders_router)
+    from app.api.prod.auto_leads_api import router as auto_leads_router
+    app.include_router(auto_leads_router)
     from app.api.prod.customer_api import router as customer_router
     app.include_router(customer_router)
     logger.info("Mounted upgrade API (scoreboard, CRM sync, why-now, waterfall, agency)")

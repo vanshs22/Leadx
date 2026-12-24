@@ -1536,6 +1536,7 @@ async def crm_team_members(tenant_id: UUID):
     return {
         "members": await list_members(str(tenant_id)),
         "invites": await list_invites(str(tenant_id)),
+        "assign_in_turn": bool(((await aexec(_sb().table("tenants").select("assign_in_turn").eq("id", str(tenant_id)).limit(1))).data or [{}])[0].get("assign_in_turn")),
     }
 
 
@@ -1562,6 +1563,18 @@ async def crm_share_leads(tenant_id: UUID, ctx: TenantContext = Depends(require_
     shared = (await aexec(_sb().rpc("leadx_share_leads", {"p_tenant_id": str(tenant_id), "p_members": members}))).data or 0
     _invalidate_crm_caches(str(tenant_id))
     return {"ok": True, "shared": shared, "members": len(members)}
+
+
+class AssignInTurnBody(BaseModel):
+    on: bool
+
+
+@router.put("/{tenant_id}/team/assign-in-turn")
+async def crm_assign_in_turn(tenant_id: UUID, body: AssignInTurnBody, ctx: TenantContext = Depends(require_admin)):
+    """From now on, give every new lead to the next teammate who can work leads."""
+    assert_tenant_match(ctx, tenant_id)
+    await aexec(_sb().table("tenants").update({"assign_in_turn": body.on}).eq("id", str(tenant_id)))
+    return {"ok": True, "assign_in_turn": body.on}
 
 
 class CrmAcceptInviteBody(BaseModel):
@@ -2191,7 +2204,7 @@ def withdraw_discovery_request(tenant_id: UUID, request_id: str, ctx: TenantCont
 
 @router.post("/{tenant_id}/discovery-requests")
 def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: TenantContext = Depends(require_tenant)):
-    from app.integrations.prod.discovery_requests import HOLD_MESSAGES, QuotaExhausted, approve_and_queue, create_request, hold_reason
+    from app.integrations.prod.discovery_requests import HOLD_MESSAGES, QuotaExhausted, find_or_create_icp, start
     if str(tenant_id) != ctx.tenant_id:
         raise HTTPException(403, "Tenant mismatch")
     vertical = body.vertical.strip()
@@ -2210,35 +2223,22 @@ def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: T
     if body.requested_leads > left:
         # 402 and no word that telemetry.public_error blanks: the portal shows this text to the customer
         raise HTTPException(402, f"Your plan has {max(0, left)} left this month. Ask for that many or fewer, or upgrade your plan.")
-    icp_id = None
-    if body.save_icp:
-        icp_name = body.name or f"{vertical} — {', '.join(geos[:2]) or 'search'}"
-        rows = sb.table("icp_profiles").select("id, geo, offer_category, exclusivity").eq("tenant_id", str(tenant_id)).eq("vertical", vertical).eq("active", True).limit(50).execute().data or []
-        for row in rows:
-            if (row.get("offer_category") or "").lower() == offer and (row.get("exclusivity") or "shared").lower() == requested_exclusivity and set(row.get("geo") or []) == set(geos):
-                icp_id = row.get("id"); break
-        if not icp_id:
-            created = sb.table("icp_profiles").insert({"tenant_id": str(tenant_id), "name": icp_name, "vertical": vertical, "geo": geos, "keywords": keywords, "offer_category": offer, "exclusivity": requested_exclusivity, "active": True}).execute().data or []
-            icp_id = created[0]["id"] if created else None
+    icp_id = find_or_create_icp(sb, str(tenant_id), vertical=vertical, geos=geos, keywords=keywords, offer=offer, exclusivity=requested_exclusivity, name=body.name) if body.save_icp else None
     try:
-        req = create_request(tenant_id=str(tenant_id), vertical=vertical, locations=geos, keywords=keywords, requested_leads=body.requested_leads, offer_category=offer, icp_id=icp_id, requested_by=ctx.user_id)
+        started = start(sb, str(tenant_id), tenant_row.get("plan"), actor=ctx.user_id, amount=body.requested_leads, vertical=vertical, locations=geos, keywords=keywords, offer_category=offer, icp_id=icp_id)
     except QuotaExhausted as e:  # another request took the last leads between the check and the reservation
         raise HTTPException(402, "Your plan does not have enough left this month. Ask for fewer, or upgrade your plan.") from e
+    except RuntimeError as e:
+        raise HTTPException(503, "The lead queue is not available. No leads were used. Please try again in a few minutes.") from e
     except Exception as e:
         logger.exception("create discovery request: %s", e)
         raise HTTPException(503, "Could not save the request. Please try again.") from e
-    rid = req["id"]
-    held = hold_reason(sb, str(tenant_id), tenant_row.get("plan"))
-    if held:
-        sb.table("discovery_requests").update({"meta": {**(req.get("meta") or {}), "hold_reason": held}}).eq("id", rid).execute()
-        return {"request": req, "request_id": rid, "status": "pending_approval", "run_id": None, "job_id": None, "hold_reason": held, "message": HOLD_MESSAGES[held]}
-    try:
-        started = approve_and_queue(sb=sb, request_id=rid, approved_leads=body.requested_leads, actor=f"auto:{ctx.user_id}", reason="within plan quota")
-    except RuntimeError as e:
-        raise HTTPException(503, "The lead queue is not available. No leads were used. Please try again in a few minutes.") from e
     if not started.get("ok"):
         raise HTTPException(409, f"request is {started.get('status') or started.get('reason')}")
-    return {"request": started["request"], "request_id": rid, "status": "queued", "run_id": None, "job_id": started["job_id"],
+    if started["held"]:
+        return {"request": started["request"], "request_id": started["request"]["id"], "status": "pending_approval", "run_id": None, "job_id": None,
+                "hold_reason": started["held"], "message": HOLD_MESSAGES[started["held"]]}
+    return {"request": started["request"], "request_id": started["request"]["id"], "status": "queued", "run_id": None, "job_id": started["job_id"],
             "message": "Your request has started. Leads appear here as they pass the checks."}
 
 

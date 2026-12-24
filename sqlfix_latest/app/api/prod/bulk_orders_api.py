@@ -6,7 +6,7 @@ import csv
 import io
 import logging
 import re
-from typing import Any, AsyncIterator, Literal, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,35 +43,54 @@ class Change(BaseModel):
     action: Literal["stop", "resume", "fill_on", "fill_off"]
 
 
+async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict]], vertical: str, country: str, region: str, city: str) -> Optional[dict]:
+    """A country-wide look-up takes up to a minute the first time. None means still working; the answer is shared by all customers for a week."""
+    from app.integrations.prod.open_data import latest_release, taxonomy_terms
+    if not taxonomy_terms(vertical):
+        raise HTTPException(422, "Type an industry, for example dentist.")
+    key = ":".join([name, await latest_release(), vertical.strip().lower(), country, region.upper(), city.strip().lower()])
+    found = _counts.get(key) or await asyncio.to_thread(shared_cache.get_json, key)
+    if found:
+        return found
+    task = _counting.get(key)
+    if task is None:
+        from app.middleware.rate_limit import check_rate_limit
+        check_rate_limit(tenant_id, "bulk_count", 60, 3600)
+        task = _counting[key] = asyncio.create_task(look_up(vertical, country, region or None, city or None))
+    done, _ = await asyncio.wait({task}, timeout=5)
+    if not done:
+        return None
+    _counting.pop(key, None)
+    if task.exception():
+        logger.warning("%s failed: %s", name, type(task.exception()).__name__)
+        raise HTTPException(503, "The business source did not answer. Try again in a minute.")
+    if len(_counts) > 5000:
+        _counts.clear()
+    _counts[key] = task.result()
+    await asyncio.to_thread(shared_cache.set_json, key, task.result(), 7 * 86400)
+    return task.result()
+
+
 @router.get("/{tenant_id}/bulk-orders/count")
 async def count(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=80), country: str = Query(pattern=r"^[A-Z]{2}$"),
                 region: str = Query("", max_length=10, pattern=r"^[A-Za-z0-9]*$"), city: str = Query("", max_length=80), ctx: TenantContext = Depends(require_tenant)):
-    """How many businesses exist. Takes up to 30 seconds the first time, so it answers "counting" and the page asks again."""
+    """How many businesses exist. Answers "counting" while it works, and the page asks again."""
     assert_tenant_match(ctx, tenant_id)
-    from app.integrations.prod.open_data import count_country, latest_release, taxonomy_terms
-    if not taxonomy_terms(vertical):
-        raise HTTPException(422, "Type an industry, for example dentist.")
-    key = ":".join(["bulk_count", await latest_release(), vertical.strip().lower(), country, region.upper(), city.strip().lower()])
-    found = _counts.get(key) or await asyncio.to_thread(shared_cache.get_json, key)
-    if not found:
-        task = _counting.get(key)
-        if task is None:
-            from app.middleware.rate_limit import check_rate_limit
-            check_rate_limit(ctx.tenant_id, "bulk_count", 60, 3600)
-            task = _counting[key] = asyncio.create_task(count_country(vertical, country, region or None, city or None))
-        done, _ = await asyncio.wait({task}, timeout=5)
-        if not done:
-            return {"status": "counting"}
-        _counting.pop(key, None)
-        if task.exception():
-            logger.warning("bulk count failed: %s", type(task.exception()).__name__)
-            raise HTTPException(503, "The business source did not answer. Try again in a minute.")
-        found = task.result()
-        if len(_counts) > 5000:
-            _counts.clear()
-        _counts[key] = found
-        await asyncio.to_thread(shared_cache.set_json, key, found, 7 * 86400)
+    from app.integrations.prod.open_data import count_country
+    found = await _slow("bulk_count", ctx.tenant_id, count_country, vertical, country, region, city)
+    if found is None:
+        return {"status": "counting"}
     return {"status": "ready", **found, "quota_left": (await asyncio.to_thread(quota, bulk_orders._sb(), str(tenant_id)))["list"]["left"]}
+
+
+@router.get("/{tenant_id}/bulk-orders/more-places")
+async def more(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=80), country: str = Query(pattern=r"^[A-Z]{2}$"),
+               region: str = Query("", max_length=10, pattern=r"^[A-Za-z0-9]*$"), city: str = Query("", max_length=80), ctx: TenantContext = Depends(require_tenant)):
+    """Where to go on when a search is used up. Suggestions only: nothing outside the customer's search is ever delivered without a click."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.open_data import more_places
+    found = await _slow("more_places", ctx.tenant_id, more_places, vertical, country, region, city)
+    return {"status": "ready", **found} if found is not None else {"status": "counting"}
 
 
 @router.post("/{tenant_id}/bulk-orders")

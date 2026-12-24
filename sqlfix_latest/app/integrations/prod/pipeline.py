@@ -109,11 +109,14 @@ def _load_global_inventory_candidates(tenant_id: str, vertical: str, geo: list, 
         # an exclusive_until timestamp is an active campaign lock.
         recent_contacts = {}
         active_campaigns = set()
+        holders: dict[str, set] = {}
         now = datetime.now(timezone.utc)
         for row in assignments:
             lead_id = str(row.get("lead_id") or "")
             if not lead_id:
                 continue
+            if str(row.get("status") or "new").lower() not in {"rejected", "expired"}:
+                holders.setdefault(lead_id, set()).add(str(row.get("tenant_id")))
             contacted = row.get("last_contacted_at")
             if contacted:
                 try:
@@ -161,6 +164,7 @@ def _load_global_inventory_candidates(tenant_id: str, vertical: str, geo: list, 
                 continue
             candidate["_shared_pool_recheck_required"] = bool(decision.get("recheck_required"))
             out.append(candidate)
+        out.sort(key=lambda c: len(holders.get(str(c.get("id")), ())))  # businesses that fewer customers have come first
         return out
     except Exception:
         logger.warning("global inventory lookup failed", exc_info=True)

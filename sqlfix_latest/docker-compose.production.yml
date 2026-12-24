@@ -31,6 +31,7 @@ services:
       DELIVERY_CONFIG_KEY: ${DELIVERY_CONFIG_KEY:?set a delivery config key}
       LEAD_ENGINE_SERVICE_KEY: ${LEAD_ENGINE_SERVICE_KEY:?set a service key}
       LEADX_PROCESS: api
+      LEADX_PLACES_DIR: /var/lib/leadx/places
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
     networks: [internal, egress]
     volumes:
@@ -75,6 +76,7 @@ services:
       LEAD_ENGINE_SERVICE_KEY: ${LEAD_ENGINE_SERVICE_KEY:?set a service key}
       LEADX_REDIS_NAMESPACE: ${LEADX_REDIS_NAMESPACE:?set a unique production Redis namespace}
       LEADX_PROCESS: worker
+      LEADX_PLACES_DIR: /var/lib/leadx/places
       WORKER_ID: ${WORKER_ID:?set a unique production worker identity}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
       WORKER_QUEUE_FAILURE_POLICY: stop

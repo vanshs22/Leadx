@@ -5,27 +5,19 @@ import { useCallback, useRef, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Badge, Notice, PageHeader, Panel, StatCard, StatGrid, StatusBadge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
-import { crm, crmOrders, type BulkCount, type BulkOrder, type BulkSearch } from "@/lib/api";
+import { MorePlacesPanel, PlaceFields, n } from "@/components/orders/Places";
+import { crm, crmOrders, whenReady, type BulkCount, type BulkOrder, type BulkSearch } from "@/lib/api";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { useLiveLoader } from "@/lib/live";
 import { getTenantId } from "@/lib/tenant";
 
-const COUNTRIES = [
-  ["US", "United States"], ["GB", "United Kingdom"], ["IN", "India"], ["CA", "Canada"], ["AU", "Australia"], ["IE", "Ireland"], ["NZ", "New Zealand"],
-  ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["NL", "Netherlands"], ["BE", "Belgium"], ["CH", "Switzerland"], ["AT", "Austria"],
-  ["SE", "Sweden"], ["NO", "Norway"], ["DK", "Denmark"], ["FI", "Finland"], ["PL", "Poland"], ["PT", "Portugal"], ["MX", "Mexico"], ["BR", "Brazil"],
-  ["AE", "United Arab Emirates"], ["SG", "Singapore"], ["ZA", "South Africa"],
-] as const;
-const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
 const CONTACTS = [["any", "Any contact"], ["phone", "Phone"], ["email", "Email"], ["website", "Website"]] as const;
 const SIZES = [500, 5000, 50000];
 const STATUS: Record<BulkOrder["status"], string> = { finding: "Finding businesses", delivering: "Delivering", quota: "Monthly limit reached", completed: "Completed", stopped: "Stopped", failed: "Failed" };
 const REASONS: Record<string, string> = {
   duplicate: "Same business listed twice", opted_out: "Asked not to be contacted", on_your_block_list: "On your block list", contact_not_usable: "Contact not usable",
-  no_usable_name: "No usable name", closed: "Closed", held_exclusively: "Sold exclusively to another customer",
+  shared_limit: "Already with 5 other customers", no_usable_name: "No usable name", closed: "Closed", held_exclusively: "Sold exclusively to another customer",
 };
-const n = (value: number | null | undefined) => Number(value || 0).toLocaleString("en-US");
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 export default function OrdersPage() {
   const [search, setSearch] = useState<BulkSearch>({ vertical: "", country: "US", region: "", city: "" });
@@ -63,18 +55,10 @@ export default function OrdersPage() {
     const mine = ++run.current;
     setBusy("count"); setError(null); setNotice(""); setCount(null);
     try {
-      for (let attempt = 0; attempt < 90; attempt += 1) {
-        const answer = await crmOrders.count(getTenantId(), search);
-        if (mine !== run.current) return;
-        if (answer.status === "ready") {
-          key.current = crypto.randomUUID();
-          setCount(answer);
-          return;
-        }
-        await wait(1500);
-        if (mine !== run.current) return;
-      }
-      throw new Error("Counting took too long. Try again in a minute.");
+      const answer = await whenReady(() => crmOrders.count(getTenantId(), search), () => mine !== run.current);
+      if (!answer) return;
+      key.current = crypto.randomUUID();
+      setCount(answer);
     } catch (caught) {
       if (mine === run.current) setError(caught);
     } finally {
@@ -109,7 +93,7 @@ export default function OrdersPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Discover" title="Order leads" description="See how many businesses really exist, then order up to 50,000 at once." />
+      <PageHeader eyebrow="Discover" title="Order leads" description="See how many businesses really exist, then order up to 50,000 at once." actions={<Link href="/automatic" className="btn-secondary">Get leads every week</Link>} />
 
       {error ? <ErrorState error={error} /> : null}
       {notice ? <Notice tone="success" onDismiss={() => setNotice("")}>{notice}</Notice> : null}
@@ -117,25 +101,7 @@ export default function OrdersPage() {
       <Panel title="Who do you want to reach?" description="Counting is free. The first count of a new search takes up to a minute.">
         <form className="space-y-5" onSubmit={countNow}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <label className="field-label" htmlFor="order-industry">Industry</label>
-              <input id="order-industry" className="input" required minLength={2} maxLength={80} placeholder="dentist" list="order-industries" value={search.vertical} onChange={(e) => change({ vertical: e.target.value })} />
-              <datalist id="order-industries">{["dentist", "lawyer", "roofing", "plumber", "hvac", "real estate agent", "gym", "restaurant", "beauty salon", "accountant", "auto repair", "veterinarian"].map((x) => <option key={x} value={x} />)}</datalist>
-            </div>
-            <div>
-              <label className="field-label" htmlFor="order-country">Country</label>
-              <select id="order-country" className="select" value={search.country} onChange={(e) => change({ country: e.target.value, region: "" })}>{COUNTRIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select>
-            </div>
-            {search.country === "US" ? (
-              <div>
-                <label className="field-label" htmlFor="order-state">State</label>
-                <select id="order-state" className="select" value={search.region} onChange={(e) => change({ region: e.target.value })}><option value="">All states</option>{STATES.map((x) => <option key={x}>{x}</option>)}</select>
-              </div>
-            ) : null}
-            <div>
-              <label className="field-label" htmlFor="order-city">City (optional)</label>
-              <input id="order-city" className="input" maxLength={80} value={search.city} onChange={(e) => change({ city: e.target.value })} />
-            </div>
+            <PlaceFields id="order" value={search} onChange={change} />
           </div>
           <button type="submit" className="btn-primary" disabled={busy !== "" || search.vertical.trim().length < 2} aria-busy={busy === "count"}><Icon name="search" size={14} />{busy === "count" ? "Counting…" : "How many exist?"}</button>
           <p className="sr-only" role="status">{busy === "count" ? "Counting businesses" : count ? `${n(count.total)} businesses found` : ""}</p>
@@ -173,6 +139,7 @@ export default function OrdersPage() {
                 ? `Only ${n(exist)} businesses match, so you will receive fewer than ${n(size)}.`
                 : `Your plan has ${n(count.quota_left)} list leads left this month. The rest waits until you upgrade or the month changes.`}</Notice>
             ) : null}
+            {exist < size ? <MorePlacesPanel search={search} onPick={change} /> : null}
             <button type="button" className="btn-primary" disabled={busy !== "" || exist === 0} aria-busy={busy === "order"} onClick={() => void order()}>{busy === "order" ? "Ordering…" : `Order ${n(size)} leads`}</button>
           </div>
         </Panel>
@@ -182,13 +149,13 @@ export default function OrdersPage() {
         {listError ? <div className="p-5"><ErrorState error={listError} onRetry={() => void load()} /></div>
           : orders === null ? <LoadingRows rows={3} cols={4} />
           : orders.length === 0 ? <EmptyState title="No orders yet" hint="Count an industry above, then place your first order." />
-          : <ul className="divide-y divide-line">{orders.map((o) => <OrderRow key={o.id} order={o} act={act} download={download} />)}</ul>}
+          : <ul className="divide-y divide-line">{orders.map((o) => <OrderRow key={o.id} order={o} act={act} download={download} pick={(part) => { change(part); window.scrollTo({ top: 0, behavior: "smooth" }); }} />)}</ul>}
       </Panel>
     </div>
   );
 }
 
-function OrderRow({ order: o, act, download }: { order: BulkOrder; act: (id: string, action: "stop" | "resume" | "fill_on" | "fill_off") => Promise<void>; download: (id: string) => Promise<void> }) {
+function OrderRow({ order: o, act, download, pick }: { pick: (part: Partial<BulkSearch>) => void; order: BulkOrder; act: (id: string, action: "stop" | "resume" | "fill_on" | "fill_off") => Promise<void>; download: (id: string) => Promise<void> }) {
   const running = o.status === "finding" || o.status === "delivering";
   const place = [o.city, o.region, o.country].filter(Boolean).join(", ");
   const reasons = Object.entries(o.reasons || {}).sort((a, b) => b[1] - a[1]);
@@ -215,6 +182,7 @@ function OrderRow({ order: o, act, download }: { order: BulkOrder; act: (id: str
       ) : null}
       {o.error ? <Notice tone="danger">{o.error}</Notice> : null}
       {o.status === "completed" && o.short_by > 0 ? <Notice tone="warning">{`${n(o.short_by)} fewer than ordered: no more matching businesses exist. You were charged only for the ${n(o.delivered)} delivered.`}</Notice> : null}
+      {o.status === "completed" && o.short_by > 0 ? <MorePlacesPanel search={{ vertical: o.vertical, country: o.country, region: o.region || "", city: o.city || "" }} onPick={pick} /> : null}
       <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
         {([["Found", o.found], ["Delivered", o.delivered], ["Rejected", o.rejected], ["Already yours", o.already_yours], ["Waiting", o.waiting]] as const).map(([label, value]) => (
           <div key={label} className="flex gap-1.5"><dt className="text-ink-faint">{label}</dt><dd className="font-medium tabular-nums text-ink">{n(value)}</dd></div>

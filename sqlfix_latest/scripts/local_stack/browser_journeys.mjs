@@ -140,6 +140,27 @@ await step(C, "live update: a lead delivered while the page is open appears with
 });
 await step(C, "invite a teammate", async p => { await p.goto(BASE + "/team"); await settle(p); await p.getByPlaceholder("email@company.com").fill("mate@leadx.test"); await p.getByRole("button", { name: "Send invite" }).click(); await expectText(p, "mate@leadx.test", 10000); });
 await step(C, "client cannot open admin pages", async p => { await p.goto(BASE + "/admin/tenants"); await p.waitForTimeout(2500); const body = await p.locator("body").innerText(); if (/Browser Agency/.test(body) && /Tenants|Clients/i.test(body) && p.url().includes("/admin/tenants")) throw new Error("admin tenants page rendered for a client"); });
+const pick = async (p, id, city) => { await p.fill(`#${id}-industry`, "dentist"); await p.selectOption(`#${id}-state`, "TX"); await p.fill(`#${id}-city`, city); };
+await step(C, "first leads: say who, see how many exist, get them, then every week", async p => {
+  await p.goto(BASE + "/onboarding"); await settle(p); await p.fill("#start-offer", "Website design"); await pick(p, "start", "Austin");
+  await p.getByRole("button", { name: "Continue" }).click(); await expectText(p, "40 businesses exist", 30000); await p.screenshot({ path: `${SHOTS}/client-onboarding-count.png` });
+  await p.getByRole("button", { name: "Get my first 40 leads" }).click(); await expectText(p, "40 leads delivered", 90000); await expectText(p, "Austin dentist No"); await p.screenshot({ path: `${SHOTS}/client-onboarding-done.png` });
+  await p.getByRole("button", { name: "Send me new leads every week" }).click(); await expectText(p, "See automatic leads", 20000);
+});
+await step(C, "automatic leads: add a target, a used-up area offers places nearby, pause and remove", async p => {
+  await p.goto(BASE + "/automatic"); await settle(p); await pick(p, "auto", "Round Rock"); await p.fill("#auto-amount", "50");
+  await p.getByRole("button", { name: "Start automatic leads" }).click(); await expectText(p, "Only 12 new businesses matched", 90000);
+  await p.getByRole("button", { name: "Show more places and related industries" }).first().click(); await p.getByRole("button", { name: /^Austin, TX/ }).waitFor({ timeout: 60000 });
+  await p.screenshot({ path: `${SHOTS}/client-automatic.png`, fullPage: true });
+  await p.getByRole("button", { name: /^Austin, TX/ }).click(); if (await p.inputValue("#auto-city") !== "Austin") throw new Error("the suggestion did not fill the form");
+  const row = p.locator("li").filter({ hasText: "Round Rock" }); await row.getByRole("button", { name: "Pause" }).click(); await row.getByText("Paused", { exact: true }).waitFor({ timeout: 10000 });
+  await row.getByRole("button", { name: /^Remove/ }).click(); await expectText(p, "Removed."); if (await p.locator("li").filter({ hasText: "Round Rock" }).count()) throw new Error("target still listed");
+});
+await step(C, "team: give new leads in turn", async p => {
+  await p.goto(BASE + "/team"); await settle(p); await p.getByLabel(/Give new leads to the team in turn/).check(); await expectText(p, "New leads now go to your team in turn.");
+  const t = await rest(`tenants?id=eq.${seed.tenant_id}&select=assign_in_turn`); if (t[0].assign_in_turn !== true) throw new Error("not saved"); await p.screenshot({ path: `${SHOTS}/client-team.png` });
+  await p.getByLabel(/Give new leads to the team in turn/).uncheck(); await expectText(p, "New leads now stay unassigned.");
+});
 await step(C, "sign out ends the session; protected pages bounce to login", async p => {
   await p.goto(BASE + "/dashboard"); await settle(p); await p.getByText("Sign out", { exact: true }).first().click(); await p.waitForURL(/login|\/$/, { timeout: 10000 });
   await p.goto(BASE + "/leads"); await p.waitForTimeout(2000); if (!/login/.test(p.url())) throw new Error("still authenticated after sign out: " + p.url());

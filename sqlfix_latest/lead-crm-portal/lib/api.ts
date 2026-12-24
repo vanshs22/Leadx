@@ -829,8 +829,9 @@ export const crm = {
   docsSend: (tenantId: string, body: Record<string, unknown>) =>
     api(`/crm/${tenantId}/docs/send`, { method: "POST", body: JSON.stringify(body) }),
 
+  assignInTurn: (tenantId: string, on: boolean) => api<{ assign_in_turn: boolean }>(`/crm/${tenantId}/team/assign-in-turn`, { method: "PUT", body: JSON.stringify({ on }) }),
   shareLeads: (tenantId: string) => api<{ shared: number; members: number }>(`/crm/${tenantId}/team/share-leads`, { method: "POST" }),
-  teamMembers: (tenantId: string) => api<{ members: any[]; invites: any[] }>(`/crm/${tenantId}/team/members`),
+  teamMembers: (tenantId: string) => api<{ members: any[]; invites: any[]; assign_in_turn?: boolean }>(`/crm/${tenantId}/team/members`),
 
   teamInvite: (
     tenantId: string,
@@ -1265,7 +1266,36 @@ export type BulkOrder = {
 export type BulkSearch = { vertical: string; country: string; region: string; city: string };
 export type BulkCount = { status: "counting" } | { status: "ready"; total: number; phone: number; email: number; website: number; quota_left: number };
 
+export type MorePlaces = { status: "counting" } | { status: "ready"; nearby: { city: string | null; region: string | null; total: number; km: number }[]; related: { vertical: string; total: number }[] };
+export type AutoLeads = {
+  id: string; kind: "list" | "verified"; vertical: string; country: string; region: string; city: string; amount: number; every_hours: 24 | 168 | 720; active: boolean;
+  next_run_at: string; last_run_at: string | null; status: string | null; delivered: number | null; wanted: number | null; used_up: boolean;
+};
+
+/** Ask again while the server is still counting. Returns null when `stop` says the answer is no longer wanted. */
+export async function whenReady<T extends { status: string }>(ask: () => Promise<T>, stop: () => boolean): Promise<Extract<T, { status: "ready" }> | null> {
+  for (let attempt = 0; attempt < 90; attempt += 1) {
+    const answer = await ask();
+    if (stop()) return null;
+    if (answer.status === "ready") return answer as Extract<T, { status: "ready" }>;
+    await new Promise((done) => setTimeout(done, 1500));
+    if (stop()) return null;
+  }
+  throw new Error("Counting took too long. Try again in a minute.");
+}
+
+export const crmAuto = {
+  list: (tenantId: string) => api<{ rows: AutoLeads[] }>(`/crm/${tenantId}/auto-leads`, { cache: "no-store" }),
+  create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_contact?: string; amount: number; every_hours: number }) =>
+    api<AutoLeads>(`/crm/${tenantId}/auto-leads`, { method: "POST", body: JSON.stringify(body) }),
+  edit: (tenantId: string, id: string, body: { amount?: number; every_hours?: number; active?: boolean }) =>
+    api<AutoLeads>(`/crm/${tenantId}/auto-leads/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  remove: (tenantId: string, id: string) => api<{ ok: boolean }>(`/crm/${tenantId}/auto-leads/${id}`, { method: "DELETE" }),
+};
+
 export const crmOrders = {
+  morePlaces: (tenantId: string, search: BulkSearch) =>
+    api<MorePlaces>(`/crm/${tenantId}/bulk-orders/more-places?${new URLSearchParams(search)}`, { cache: "no-store" }),
   count: (tenantId: string, search: BulkSearch) =>
     api<BulkCount>(`/crm/${tenantId}/bulk-orders/count?${new URLSearchParams(search)}`, { cache: "no-store" }),
   create: (tenantId: string, body: BulkSearch & { require_contact: string; requested: number; fill_in: boolean; key: string }) =>
