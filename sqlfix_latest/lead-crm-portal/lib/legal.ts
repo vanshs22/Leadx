@@ -59,8 +59,8 @@ export const DOCS: Record<string, Doc> = {
       ] },
       { id: "content", title: "Your data", body: ["You own the data you upload and the records in your workspace. You grant us the rights needed to host and process it to provide the service. Lead data we source remains subject to the source's terms and to applicable law; you may use delivered leads for your own business prospecting but not resell them as a database."] },
       { id: "billing", title: "Plans, billing and cancellation", body: [
-        "Paid plans are subscriptions billed in advance, monthly or annually, through Stripe. Each plan includes a monthly allowance of list leads and of verified leads, shown on the Pricing page; unused allowance does not roll over unless the plan says so.",
-        "You can change or cancel your plan in the billing portal. Cancellation takes effect at the end of the paid period unless you choose immediate cancellation. Taxes are added where required.",
+        "Paid plans are subscriptions billed in advance, monthly or annually, through the payment provider shown at checkout (Stripe or Razorpay). Each plan includes a monthly allowance of list leads and of verified leads, shown on the Pricing page; unused allowance does not roll over unless the plan says so. Extra lead packs are one-time payments; their leads stay in your workspace until you use them.",
+        "You can change or cancel your plan in Settings, Billing. Cancellation takes effect at the end of the paid period unless you choose immediate cancellation. Taxes are added where required.",
         "Leads reported in the app within 14 days as a wrong number, a bounced email, a closed business or a duplicate are credited back to your allowance automatically up to a monthly limit; other reports are credited after review. Other refunds are at our discretion except where the law requires otherwise.",
         "If a payment fails we may restrict outbound features after a grace period and will tell you by email.",
       ] },
@@ -127,7 +127,7 @@ export const DOCS: Record<string, Doc> = {
   subprocessors: {
     path: "/subprocessors", title: "Subprocessors", summary: "Providers that may process data on LeadX's behalf.",
     sections: [
-      { id: "core", title: "Core infrastructure", body: ["Supabase: database, authentication and file storage (region is chosen by the operator at project creation).", "Stripe: payment processing and subscription billing. Card data is handled by Stripe and never stored by LeadX.", "Application hosting provider: runs the API, worker and portal [operator: name your host and region before launch]."] },
+      { id: "core", title: "Core infrastructure", body: ["Supabase: database, authentication and file storage (region is chosen by the operator at project creation).", "Stripe or Razorpay: payment processing and subscription billing. Card data is handled by the payment provider and never stored by LeadX.", "Application hosting provider: runs the API, worker and portal [operator: name your host and region before launch]."] },
       { id: "optional", title: "Optional providers (only if enabled for your workspace)", body: ["Amazon Web Services SES: email delivery and bounce/complaint handling.", "Serper: web search results used to find business websites.", "Firecrawl: page extraction when free extraction fails.", "AI providers (OpenRouter, OpenAI, Anthropic, Groq): drafting and parsing features, only when an AI key is configured.", "Contact-data and verification providers you add yourself (for example Hunter, Apollo, ZeroBounce)."] },
       { id: "changes", title: "Changes", body: ["We notify workspace owners before adding a subprocessor that will process customer data."] },
     ],

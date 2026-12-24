@@ -241,7 +241,7 @@ class _H(BaseHTTPRequestHandler):
     def log_message(self, *x): pass
     def do_GET(self):
         b = SITE["html"].encode(); self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-_srv = ThreadingHTTPServer(("127.0.0.1", 18350), _H); threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_srv = ThreadingHTTPServer(("127.0.0.1", int(os.environ["PAGEPORT"])), _H); threading.Thread(target=_srv.serve_forever, daemon=True).start()
 def seed_lead(T, name, city, cat, tier, score, website=None, email=None, phone=None):
     g = db("POST", "leads_global", json={"name": name, "city": city, "state": "TX", "category": cat, "website": website, "email": email, "phone_normalized": phone, "phone_e164": ("+1" + phone) if phone else None,
                                          "fingerprint": uuid.uuid4().hex, "google_rating": 4.6})[0]
@@ -252,7 +252,7 @@ def seed_lead(T, name, city, cat, tier, score, website=None, email=None, phone=N
 L = {}
 @check("lead tools: seed leads for tenant A and B")
 def _():
-    L["bright"], L["bright_lead"] = seed_lead(TA, "Austin Bright Dental", "Austin", "dental", "A", 85, "http://127.0.0.1:18350/", "info@brightdental.test", "5125550111")
+    L["bright"], L["bright_lead"] = seed_lead(TA, "Austin Bright Dental", "Austin", "dental", "A", 85, f"http://127.0.0.1:{os.environ['PAGEPORT']}/", "info@brightdental.test", "5125550111")
     L["dallas"], _x = seed_lead(TA, "Dallas Dental Care", "Dallas", "dental", "B", 60)
     L["gym"], _x = seed_lead(TA, "Austin Iron Gym", "Austin", "gym", "C", 30, "https://irongym.test")
     L["b_lead"], _x = seed_lead(TB, "Beta Austin Dental", "Austin", "dental", "A", 90, "https://beta.test", "x@beta.test", "5125550999")
@@ -373,7 +373,7 @@ def stripe_event(etype, obj, eid=None):
 @check("billing: checkout session is created for a plan; free plan and bad plan handled; tenant-admin only")
 def _():
     r = ok(a.post("/billing/create-checkout-session", json={"plan": "growth", "interval": "monthly"})); assert r["redirect_url"].startswith("https://checkout.stripe.test/"), r
-    sent = httpx.get("http://127.0.0.1:54360/__log").json()[-1]["form"]; assert sent["line_items[0][price]"] == "price_growth_m" and sent["metadata[tenant_id]"] == TA and sent["mode"] == "subscription", sent
+    sent = httpx.get(os.environ["STRIPE_API_BASE"] + "/__log").json()[-1]["form"]; assert sent["line_items[0][price]"] == "price_growth_m" and sent["metadata[tenant_id]"] == TA and sent["mode"] == "subscription", sent
     assert ok(a.post("/billing/create-checkout-session", json={"plan": "free"}))["free"] is True
     assert a.post("/billing/create-checkout-session", json={"plan": "platinum"}).status_code == 400
     assert a.post("/billing/create-checkout-session", json={"plan": "starter", "interval": "annual"}).status_code == 503  # price id not configured -> clear 503, not a crash

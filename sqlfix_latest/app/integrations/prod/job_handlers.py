@@ -339,6 +339,14 @@ async def _quality_guarantee_tick(payload: dict) -> dict:
     return await run_quality_guarantee_tick(limit=int(payload.get("limit") or 500))
 
 
+@register("billing.razorpay_sync")
+async def _razorpay_sync(payload: dict) -> dict:
+    """Repair plans whose Razorpay webhook never arrived."""
+    from app.integrations.prod.razorpay import sync_due
+    from app.services.aio import offload
+    return {"ok": True, **await offload(sync_due)}
+
+
 @register("scoreboard.refresh")
 async def _scoreboard_refresh(payload: dict) -> dict:
     """Recompute + persist the public data-quality scoreboard (schedule daily)."""

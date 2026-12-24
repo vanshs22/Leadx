@@ -38,6 +38,13 @@ PLANS: dict[str, dict[str, Any]] = {
     },
 }
 
+# One-time packs. Unused pack leads stay until they are used. INR is what an Indian account charges by default.
+LEAD_PACKS: dict[str, dict[str, Any]] = {
+    "list_5000": {"name": "5,000 list leads", "kind": "list", "leads": 5000, "USD": 25, "INR": 1999},
+    "verified_100": {"name": "100 verified leads", "kind": "verified", "leads": 100, "USD": 15, "INR": 1249},
+    "verified_500": {"name": "500 verified leads", "kind": "verified", "leads": 500, "USD": 65, "INR": 5499},
+}
+
 LEGACY_PLAN_ALIASES = {"premium": "agency", "enterprise": "agency"}
 PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "agency": 3, "managed": 4}
 # This version identifies the catalog used to display and enforce entitlements.
@@ -47,6 +54,7 @@ PLAN_CATALOG_VERSION = "2026-12-25.v1"
 PLAN_CATALOG_STATUS = "active"
 PLAN_LIMITS = {k: int(v["leads_per_month"]) for k, v in PLANS.items()}
 PLAN_ENV_KEYS = {(plan, interval): env for plan, spec in PLANS.items() for interval, env in spec["stripe_env_keys"].items()}
+RAZORPAY_PLAN_ENV_KEYS = {key: env.replace("STRIPE_PRICE_", "RAZORPAY_PLAN_") for key, env in PLAN_ENV_KEYS.items()}
 
 
 def catalog_snapshot(value: str | None, interval: str | None = None, price_id: str | None = None) -> dict[str, Any]:

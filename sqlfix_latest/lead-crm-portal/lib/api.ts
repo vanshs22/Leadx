@@ -1156,10 +1156,14 @@ export const agency = {
 export const billing = {
   status: () => api<any>(`/billing/status`),
   createCheckout: (plan: string, interval: "monthly" | "annual") =>
-    api<{ ok: boolean; free?: boolean; redirect_url?: string; session_id?: string; plan?: string; interval?: string }>(
+    api<{ ok: boolean; free?: boolean; redirect_url?: string; session_id?: string; provider?: "stripe" | "razorpay"; plan?: string; interval?: string }>(
       `/billing/create-checkout-session`,
       { method: "POST", body: JSON.stringify({ plan, interval }) }
     ),
+  invoices: () => api<{ invoices: any[] }>(`/billing/invoices`),
+  portal: () => api<{ redirect_url?: string }>(`/billing/create-portal-session`, { method: "POST", body: JSON.stringify({ return_url: window.location.href }) }),
+  cancel: () => api<{ cancellation: string }>(`/billing/cancel`, { method: "POST", body: JSON.stringify({}) }),
+  buyPack: (pack: string) => api<{ redirect_url?: string }>(`/billing/lead-pack`, { method: "POST", body: JSON.stringify({ pack }) }),
 };
 
 // Revenue intelligence: SLA queue, pipeline health, attribution and shareable audits.

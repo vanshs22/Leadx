@@ -376,6 +376,7 @@ async def _housekeeping() -> None:
         ("searches.alerts", 900, {"limit": 200}),
         ("bulk.watch", 300, {}),
         ("quality.guarantee_tick", 86400, {}),
+        ("billing.razorpay_sync", 3600, {}),
     ]
     started_at = time.monotonic()
     last: dict[str, float] = {kind: started_at for kind, _, _ in cron}

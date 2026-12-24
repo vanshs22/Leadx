@@ -31,7 +31,7 @@ def test_frontend_crash_repairs_present():
     assert "flash = false" in deals
 
 def test_stripe_retry_and_grace_contract():
-    src=(ROOT/"app/api/prod/billing_api.py").read_text()
+    src=(ROOT/"app/api/prod/billing_api.py").read_text() + (ROOT / "app/integrations/prod/plan_change.py").read_text()  # shared with Razorpay
     assert "await finish_event()" in src
     assert "release_event_on_failure" in src
     assert "timedelta(days=3)" in src

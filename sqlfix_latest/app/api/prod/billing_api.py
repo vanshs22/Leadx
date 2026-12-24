@@ -1,7 +1,8 @@
 """Customer billing and Stripe Checkout endpoints for LeadX SaaS plans."""
 from __future__ import annotations
 
-from app.services.aio import aexec
+from app.services.aio import aexec, offload
+import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -12,10 +13,12 @@ from pydantic import BaseModel
 
 from app.middleware.auth import TenantContext, require_admin, require_tenant
 from app.core.plans import (
-    PLANS, PLAN_LIMITS, PLAN_ENV_KEYS, LEGACY_PLAN_ALIASES, normalize_plan,
-    list_limit, plan_limit, plan_rank, public_plans, PLAN_CATALOG_VERSION,
+    PLANS, PLAN_ENV_KEYS, LEAD_PACKS, normalize_plan,
+    plan_rank, public_plans, PLAN_CATALOG_VERSION,
     catalog_snapshot, entitlement_from_snapshot,
 )
+from app.integrations.prod import razorpay
+from app.integrations.prod.plan_change import period_ts, plan_change
 from app.memory.supabase_client import get_supabase
 
 _log = logging.getLogger("lead_engine.billing")
@@ -75,7 +78,8 @@ def _billing_tenant(tenant_id: str) -> dict[str, Any] | None:
     """Read legacy billing columns first, then merge additive state if present."""
     columns = (
         "id,name,plan,leads_per_month_limit,stripe_customer_id,stripe_price_id,stripe_subscription_id,billing_status,billing_interval,"
-        "billing_catalog_version,billing_plan_snapshot,payment_method_state,stripe_payment_method_id,billing_cancel_at_period_end"
+        "billing_catalog_version,billing_plan_snapshot,payment_method_state,stripe_payment_method_id,billing_cancel_at_period_end,"
+        "razorpay_subscription_id,stripe_current_period_end"
     )
     try:
         base = (_sb().table("tenants").select(columns).eq("id", tenant_id).limit(1).execute().data or [])
@@ -94,6 +98,21 @@ def _payment_method_state(row: dict[str, Any]) -> str:
     if state in {"present", "absent", "unknown", "pending"}:
         return state
     return "absent" if not row.get("stripe_customer_id") else "unknown"
+
+
+def _live_provider(row: dict[str, Any]) -> str | None:
+    """The provider that is charging this workspace now, if any."""
+    if normalize_plan(row.get("plan")) == "free" or str(row.get("billing_status") or "") not in razorpay.LIVE:
+        return None
+    return "razorpay" if row.get("razorpay_subscription_id") else "stripe" if row.get("stripe_subscription_id") else None
+
+
+def _provider() -> str:
+    """Who takes a new payment: BILLING_PROVIDER, or the one that has keys. Stripe when neither has."""
+    choice = os.getenv("BILLING_PROVIDER", "").strip().lower()
+    if choice in {"stripe", "razorpay"}:
+        return choice
+    return "razorpay" if razorpay.configured() and not os.getenv("STRIPE_SECRET_KEY", "").strip() else "stripe"
 
 
 @router.get("/status")
@@ -123,6 +142,13 @@ def billing_status(ctx: TenantContext = Depends(require_tenant)):
             "entitlement_source": "tenant_snapshot" if isinstance(row.get("billing_plan_snapshot"), dict) else "catalog",
             "payment_method_state": payment_state,
             "cancellation_state": "period_end" if row.get("billing_cancel_at_period_end") is True else "active",
+        })
+    if "razorpay_subscription_id" in row:
+        live = _live_provider(row)
+        result.update({
+            "provider": live or _provider(), "subscribed": bool(live), "period_end": row.get("stripe_current_period_end"),
+            "checkout_available": razorpay.configured() if _provider() == "razorpay" else bool(os.getenv("STRIPE_SECRET_KEY")),
+            "lead_packs": razorpay.packs() if razorpay.configured() else [],
         })
     return result
 
@@ -155,8 +181,10 @@ async def create_portal_session(body: PortalRequest, ctx: TenantContext = Depend
 async def cancel_subscription(body: CancellationRequest, ctx: TenantContext = Depends(require_admin)):
     if body.immediate and not body.confirm:
         raise HTTPException(400, "Immediate cancellation requires explicit confirmation")
-    stripe = _stripe()
     row = _billing_tenant(ctx.tenant_id)
+    if row and _live_provider(row) == "razorpay":
+        return await offload(_cancel_razorpay, ctx.tenant_id, row["razorpay_subscription_id"], body.immediate)
+    stripe = _stripe()
     subscription = row.get("stripe_subscription_id") if row else None
     if not subscription:
         raise HTTPException(409, "No active Stripe subscription is configured for this workspace.")
@@ -180,6 +208,76 @@ async def cancel_subscription(body: CancellationRequest, ctx: TenantContext = De
     return {"ok": True, "cancellation": cancellation, "provider_status": str(provider_status)}
 
 
+def _cancel_razorpay(tenant_id: str, subscription_id: str, immediate: bool) -> dict[str, Any]:
+    try:
+        status = razorpay.cancel(subscription_id, at_period_end=not immediate)
+        if immediate:
+            razorpay.sync_subscription(subscription_id)
+        else:
+            _sb().table("tenants").update({"billing_cancel_at_period_end": True}).eq("id", tenant_id).execute()
+    except razorpay.RazorpayError as exc:
+        raise HTTPException(502, "Unable to update subscription cancellation") from exc
+    return {"ok": True, "cancellation": "immediate" if immediate else "period_end", "provider_status": status}
+
+
+@router.get("/invoices")
+def list_invoices(ctx: TenantContext = Depends(require_admin)):
+    """Razorpay invoices and lead packs. Stripe shows its own in the customer portal."""
+    row = _billing_tenant(ctx.tenant_id) or {}
+    found: list[dict[str, Any]] = []
+    if row.get("razorpay_subscription_id"):
+        try:
+            found = razorpay.invoices(row["razorpay_subscription_id"])
+        except razorpay.RazorpayError as exc:
+            raise HTTPException(502, "Unable to load invoices right now. Please try again.") from exc
+    if "razorpay_subscription_id" in row:
+        packs = _sb().table("lead_pack_purchases").select("payment_ref,kind,leads,amount,currency,created_at").eq("tenant_id", ctx.tenant_id).order("created_at", desc=True).limit(100).execute().data or []
+        found += [{"id": p["payment_ref"], "number": f"{p['leads']:,} {p['kind']} leads", "status": "paid", "amount": p["amount"] / 100, "currency": p["currency"], "created_at": p["created_at"], "url": None} for p in packs]
+    return {"ok": True, "invoices": sorted(found, key=lambda i: str(i.get("created_at") or ""), reverse=True)}
+
+
+class LeadPackRequest(BaseModel):
+    pack: str
+
+
+@router.post("/lead-pack")
+def buy_lead_pack(body: LeadPackRequest, ctx: TenantContext = Depends(require_admin)):
+    if body.pack not in LEAD_PACKS:
+        raise HTTPException(400, "Unknown pack")
+    if not razorpay.configured():
+        raise HTTPException(503, "Lead packs are not available yet.")
+    try:
+        link = razorpay.create_pack_link(ctx.tenant_id, body.pack, f"{_origin()}/settings/billing?pack=1")
+    except razorpay.RazorpayError as exc:
+        raise HTTPException(502, "Unable to start this payment right now. Please try again.") from exc
+    return {"ok": True, "redirect_url": link.get("short_url")}
+
+
+def _origin() -> str:
+    return str(os.getenv("APP_PUBLIC_URL") or "http://localhost:3000").rstrip("/")
+
+
+def _razorpay_checkout(row: dict[str, Any], plan: str, interval: str) -> dict[str, Any]:
+    if not razorpay.configured():
+        raise HTTPException(503, "Payments are not configured yet.")
+    if not razorpay.plan_id(plan, interval):
+        raise HTTPException(503, f"This plan is not configured for {interval} payment yet.")
+    if _live_provider(row):
+        # A new Razorpay subscription is charged in full at once and ends the old one, so it only makes sense for a bigger plan.
+        current = normalize_plan(row.get("plan"))
+        if row.get("billing_status") == "past_due":
+            raise HTTPException(402, "Your last payment did not go through. Use the link in the payment provider's message to change your card, then try again.")
+        if plan == current and interval == row.get("billing_interval"):
+            raise HTTPException(402, "You already have this plan.")
+        if plan_rank(plan) < plan_rank(current):
+            raise HTTPException(402, "To move to a smaller plan, cancel the current one in Settings, Billing. You keep it until the paid period ends, then choose the smaller plan.")
+    try:
+        sub = razorpay.create_subscription(str(row["id"]), plan, interval)
+    except razorpay.RazorpayError as exc:
+        raise HTTPException(502, "Unable to create a checkout session right now. Please try again.") from exc
+    return {"ok": True, "provider": "razorpay", "redirect_url": sub.get("short_url"), "session_id": sub.get("id"), "plan": plan, "interval": interval}
+
+
 @router.post("/create-checkout-session")
 def create_checkout_session(body: CheckoutRequest, request: Request, ctx: TenantContext = Depends(require_admin)):
     plan = body.plan.strip().lower()
@@ -189,15 +287,26 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
     if plan not in PLANS or interval not in {"monthly", "annual"}:
         raise HTTPException(400, "Invalid plan selection")
 
+    if _provider() == "stripe" and not razorpay.configured():
+        _stripe()  # neither provider has keys: say so before anything else
+    row = _billing_tenant(ctx.tenant_id)
+    if not row:
+        raise HTTPException(404, "Workspace not found")
+    live = _live_provider(row)
+    if (live or _provider()) == "razorpay":
+        return _razorpay_checkout(row, plan, interval)
+
     stripe = _stripe()
     price_id = _price_id(plan, interval)
-    rows = _sb().table("tenants").select("id,name,stripe_customer_id").eq("id", ctx.tenant_id).limit(1).execute().data or []
-    if not rows:
-        raise HTTPException(404, "Workspace not found")
-    tenant = rows[0]
-
-    origin = str(os.getenv("APP_PUBLIC_URL") or "http://localhost:3000").rstrip("/")
-    customer = tenant.get("stripe_customer_id")
+    origin = _origin()
+    customer = row.get("stripe_customer_id")
+    if live and customer:
+        # A second checkout would start a second subscription and charge twice. Stripe's portal changes the one that exists.
+        try:
+            portal = stripe.billing_portal.Session.create(customer=customer, return_url=f"{origin}/settings/billing")
+        except Exception as exc:
+            raise HTTPException(502, "Unable to create billing portal session") from exc
+        return {"ok": True, "provider": "stripe", "redirect_url": portal.url, "plan": plan, "interval": interval}
     params: dict[str, Any] = {
         "mode": "subscription",
         "line_items": [{"price": price_id, "quantity": 1}],
@@ -224,26 +333,24 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
     return {"ok": True, "redirect_url": session.url, "session_id": session.id, "plan": plan, "interval": interval}
 
 
-def _prorated_upgrade_limit(current_limit: int, new_limit: int, period_start: str | None, period_end: str | None) -> int:
-    """Apply only the remaining-cycle share of an upgrade delta.
-
-    Existing usage is preserved, so the new limit increases the remaining
-    allowance without resetting the current month's consumption.
-    """
-    if new_limit <= current_limit or not period_end:
-        return new_limit
+@router.post("/webhook/razorpay")
+async def razorpay_webhook(request: Request):
+    """Any failure answers 5xx, so Razorpay sends the event again (it retries for 24 hours)."""
+    body = await request.body()
+    if not os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip() or not razorpay.configured():
+        raise HTTPException(503, "Razorpay webhook is not configured")
+    if not razorpay.signature_ok(body, request.headers.get("x-razorpay-signature", "")):
+        raise HTTPException(400, "Invalid Razorpay webhook signature")
     try:
-        end = datetime.fromisoformat(str(period_end).replace("Z", "+00:00"))
-        start = datetime.fromisoformat(str(period_start).replace("Z", "+00:00")) if period_start else None
-        now = datetime.now(timezone.utc)
-        if end <= now:
-            return new_limit
-        total_days = max(1.0, (end - start).total_seconds() / 86400.0) if start else 30.0
-        remaining_days = max(0.0, (end - now).total_seconds() / 86400.0)
-        delta = new_limit - current_limit
-        return current_limit + max(1, int(round(delta * min(1.0, remaining_days / total_days))))
-    except Exception:
-        return new_limit
+        event = json.loads(body)
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid Razorpay webhook payload") from exc
+    try:
+        result = await offload(razorpay.handle_event, event)
+    except Exception as exc:
+        _log.error("razorpay webhook failed: %s", type(exc).__name__)
+        raise HTTPException(500, "Razorpay billing update failed") from exc
+    return {"received": True, "result": result}
 
 
 @router.post("/webhook")
@@ -369,53 +476,17 @@ async def stripe_webhook(request: Request):
                 updates["stripe_current_period_end"] = datetime.fromtimestamp(int(obj["current_period_end"]), tz=timezone.utc).isoformat()
 
             plan = normalize_plan(price_plan or metadata.get("plan")) if (price_plan or metadata.get("plan")) else normalize_plan(current.get("plan"))
-            current_plan = normalize_plan(current.get("plan"))
-            current_start = obj.get("current_period_start") or 0
-            old_start = current.get("stripe_current_period_start")
-            try: old_start_ts = int(datetime.fromisoformat(str(old_start).replace("Z", "+00:00")).timestamp()) if old_start else 0
-            except Exception: old_start_ts = 0
-            new_cycle = bool(current_start and int(current_start) > old_start_ts)
-
-            if status in {"active", "trialing"} and plan in PLANS:
-                if new_cycle and current.get("pending_plan"):
-                    plan = normalize_plan(current.get("pending_plan"))
-                if plan == current_plan or plan_rank(plan) > plan_rank(current_plan) or new_cycle:
-                    updates["plan"] = plan
-                    if new_cycle or plan_rank(plan) <= plan_rank(current_plan):
-                        updates["leads_per_month_limit"] = plan_limit(plan)
-                        updates["list_leads_per_month_limit"] = list_limit(plan)
-                    else:
-                        updates["list_leads_per_month_limit"] = _prorated_upgrade_limit(int(current.get("list_leads_per_month_limit") or list_limit(current_plan)), list_limit(plan), updates.get("stripe_current_period_start"), updates.get("stripe_current_period_end"))
-                        updates["leads_per_month_limit"] = _prorated_upgrade_limit(int(current.get("leads_per_month_limit") or plan_limit(current_plan)), plan_limit(plan), updates.get("stripe_current_period_start"), updates.get("stripe_current_period_end"))
-                    updates["allow_tier_b"] = bool(PLANS[plan]["allow_tier_b"])
-                    updates["billing_grace_until"] = None
-                    updates["pending_plan"] = None
-                    updates["pending_leads_per_month_limit"] = None
-                    updates["pending_list_leads_per_month_limit"] = None
-                elif plan_rank(plan) < plan_rank(current_plan):
-                    updates["pending_plan"] = plan
-                    updates["pending_leads_per_month_limit"] = plan_limit(plan)
-                    updates["pending_list_leads_per_month_limit"] = list_limit(plan)
-                    updates["pending_billing_interval"] = price_interval or updates.get("billing_interval")
-            elif status in {"paused", "incomplete", "incomplete_expired"}:
-                updates["billing_status"] = status
-            elif status == "past_due":
-                raw = current.get("billing_grace_until"); grace = None
-                if raw:
-                    try: grace = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-                    except ValueError: grace = None
-                now = datetime.now(timezone.utc)
-                if grace is None:
-                    grace = now + timedelta(days=3)
-                    updates["billing_grace_until"] = grace.isoformat()
-                elif grace <= now:
-                    updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "list_leads_per_month_limit": list_limit("free"), "allow_tier_b": False, "billing_grace_until": None})
-            elif status in {"canceled", "unpaid"}:
-                updates.update({"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "allow_tier_b": False, "list_leads_per_month_limit": list_limit("free"), "billing_grace_until": None, "pending_plan": None, "pending_leads_per_month_limit": None, "pending_list_leads_per_month_limit": None})
+            new_cycle = int(obj.get("current_period_start") or 0) > period_ts(current.get("stripe_current_period_start"))
+            updates.update(plan_change(current, plan, status, new_cycle=new_cycle, interval=price_interval or updates.get("billing_interval"),
+                                       period_start=updates.get("stripe_current_period_start"), period_end=updates.get("stripe_current_period_end")))
             # Persist the exact catalog contract when the additive columns exist;
             # the retry below keeps old tenant schemas compatible.
             updates["billing_catalog_version"] = PLAN_CATALOG_VERSION
-            updates["billing_plan_snapshot"] = catalog_snapshot(plan, price_interval or updates.get("billing_interval"), updates.get("stripe_price_id"))
+            updates["billing_plan_snapshot"] = catalog_snapshot(updates.get("plan") or current.get("plan"), price_interval or updates.get("billing_interval"), updates.get("stripe_price_id"))
+            if status in {"active", "trialing"}:
+                updates["razorpay_subscription_id"] = None  # the workspace pays through Stripe now; an old Razorpay id must not end this plan
+            if "cancel_at_period_end" in obj:
+                updates["billing_cancel_at_period_end"] = bool(obj["cancel_at_period_end"])
             if "default_payment_method" in obj:
                 updates["payment_method_state"] = "present" if obj.get("default_payment_method") else "absent"
             try:
@@ -426,7 +497,7 @@ async def stripe_webhook(request: Request):
                 # Older schemas can still reconcile provider state through the
                 # legacy columns. Never fail a valid webhook only on projections.
                 compatible_updates = dict(updates)
-                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
+                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "billing_cancel_at_period_end", "razorpay_subscription_id", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
                     compatible_updates.pop(optional, None)
                 try:
                     updated = await aexec(_sb().table("tenants").update(compatible_updates).eq("id", tenant_id))

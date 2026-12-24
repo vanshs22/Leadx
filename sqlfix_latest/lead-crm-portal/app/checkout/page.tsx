@@ -13,6 +13,8 @@ export default function CheckoutPage() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [payUrl, setPayUrl] = useState("");  // Razorpay's page does not send the customer back, so it opens in a new tab and this page waits
+  const [paid, setPaid] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -20,6 +22,12 @@ export default function CheckoutPage() {
     setBillingInterval(params.get("interval") === "monthly" ? "monthly" : "annual");
     getSessionFast().then((s) => setSignedIn(!!s));
   }, []);
+
+  useEffect(() => {
+    if (!payUrl) return;
+    const timer = setInterval(() => billing.status().then((s) => { if (s.subscribed && s.plan === planKey) { setPaid(true); setPayUrl(""); } }).catch(() => {}), 5000);
+    return () => clearInterval(timer);
+  }, [payUrl, planKey]);
 
   const plan = PLANS.find((x) => x.key === planKey) || PLANS.find((x) => x.key === "growth")!;
   const price = interval === "annual" ? plan.annual : plan.price;
@@ -29,7 +37,8 @@ export default function CheckoutPage() {
     setBusy(true); setError("");
     try {
       const result = await billing.createCheckout(planKey, interval);
-      if (result.redirect_url) window.location.href = result.redirect_url;
+      if (result.redirect_url && result.provider === "razorpay") { setPayUrl(result.redirect_url); setBusy(false); }
+      else if (result.redirect_url) window.location.href = result.redirect_url;
       else if (result.free) window.location.href = "/dashboard";
       else throw new Error("Checkout session was not created.");
     } catch (e: any) {
@@ -38,13 +47,13 @@ export default function CheckoutPage() {
     }
   }
 
-  if (new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("success") === "1") {
+  if (paid || new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("success") === "1") {
     return (
       <main className="auth-shell">
         <section className="auth-card max-w-lg text-center" role="status" aria-live="polite">
           <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300"><Icon name="check" size={20} /></span>
           <h1 className="auth-title">Payment received</h1>
-          <p className="auth-copy">Your workspace is being upgraded. Stripe will confirm the subscription and LeadX will apply the new plan automatically.</p>
+          <p className="auth-copy">Your workspace is being upgraded. The new plan is applied automatically once the payment is confirmed.</p>
           <Link href="/dashboard" className="btn-primary mt-6">Open workspace</Link>
         </section>
       </main>
@@ -63,7 +72,7 @@ export default function CheckoutPage() {
         <section className="pt-2">
           <p className="eyebrow inline-flex items-center gap-1.5 text-brand-700 dark:text-brand-300"><Icon name="security" size={13} /> Secure checkout</p>
           <h1 className="mt-3 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">Upgrade your LeadX workspace.</h1>
-          <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">One subscription covers finding leads, checking them, the CRM and email outreach. Your final card details are handled by Stripe.</p>
+          <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">One subscription covers finding leads, checking them, the CRM and email outreach. The payment provider handles your card details.</p>
           <div className="mt-8 grid gap-3 sm:grid-cols-2">
             <div className="card-pad">
               <p className="stat-label">Included</p>
@@ -87,13 +96,18 @@ export default function CheckoutPage() {
           <div className="mt-6 flex items-baseline gap-1"><span className="font-display text-[2.5rem] font-semibold leading-none tabular-nums tracking-[-0.03em]">${price}</span><span className="text-sm text-ink-muted">/mo</span></div>
           <p className="mt-2 text-xs tabular-nums text-ink-faint">{interval === "annual" ? `$${yearlyTotal} billed annually` : "Billed monthly"}</p>
           <div className="my-6 border-t border-line" />
-          {signedIn ? (
+          {payUrl ? (
+            <div role="status" aria-live="polite">
+              <a href={payUrl} target="_blank" rel="noopener noreferrer" className="btn-primary w-full py-2.5">Open the payment page</a>
+              <p className="mt-3 text-center text-xs leading-5 text-ink-muted">It opens in a new tab and shows the exact amount in your currency. Come back here after paying. This page updates by itself.</p>
+            </div>
+          ) : signedIn ? (
             <button type="button" onClick={pay} disabled={busy} className="btn-primary w-full py-2.5">{busy ? "Opening secure checkout…" : "Continue to secure payment"}</button>
           ) : (
             <Link href={`/login?next=${encodeURIComponent(`/checkout?plan=${planKey}&interval=${interval}`)}`} className="btn-primary w-full py-2.5">Sign in to continue</Link>
           )}
           {error && <div className="mt-3 notice notice-danger" role="alert">{error}</div>}
-          <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-5 text-ink-faint"><Icon name="security" size={12} className="mt-1 shrink-0" />You will be redirected to Stripe for card entry and confirmation. LeadX does not store your full card number.</p>
+          <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-5 text-ink-faint"><Icon name="security" size={12} className="mt-1 shrink-0" />You pay on the payment provider&apos;s own page. LeadX does not store your full card number.</p>
         </section>
       </div>
     </main>

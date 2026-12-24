@@ -5,14 +5,21 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
 TOOLS="${TOOLS:-/projects/sandbox/.tools}"; PB="${PG_BIN:-$TOOLS/pgenv/bin}"; PGREST="${POSTGREST:-$TOOLS/postgrest}"
-PY="${PY:-python3}"; PGPORT="${PGPORT:-54329}"; RESTPORT="${RESTPORT:-54331}"; APIPORT="${APIPORT:-18000}"; GWPORT="${GWPORT:-54330}"
+# STACK=1, 2, ... runs another complete stack beside the first one, with its own ports, database files and logs.
+N="${STACK:-0}"; if [ "$N" != 0 ]; then TOOLS="$TOOLS/stack$N"; mkdir -p "$TOOLS"; fi
+PY="${PY:-python3}"; PGPORT="${PGPORT:-$((54329 - N * 100))}"; RESTPORT="${RESTPORT:-$((54331 - N * 100))}"; APIPORT="${APIPORT:-$((18000 + N * 10))}"; GWPORT="${GWPORT:-$((54330 - N * 100))}"
+export VALPORT=$((54340 - N * 100)) STRIPEPORT=$((54360 - N * 100)) RZPPORT=$((54361 - N * 100)) PAGEPORT=$((18350 + N))
 RUNAS=(); [ "$(id -u)" = 0 ] && RUNAS=(setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp)
 export JWT_SECRET="${JWT_SECRET:-local-test-jwt-secret-0123456789abcdef0123456789}"
 PSQL=("$PB/psql" -h 127.0.0.1 -p "$PGPORT" -U postgres -q -v ON_ERROR_STOP=1)
-cleanup() { for p in "${API_PID:-}" "${REST_PID:-}" "${GW_PID:-}" "${VAL_PID:-}" "${STRIPE_PID:-}" "${WORKER_PID:-}" "${PORTAL_PID:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+cleanup() { for p in "${API_PID:-}" "${REST_PID:-}" "${GW_PID:-}" "${VAL_PID:-}" "${STRIPE_PID:-}" "${RZP_PID:-}" "${WORKER_PID:-}" "${PORTAL_PID:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
   "${RUNAS[@]}" "$PB/pg_ctl" -D "$TOOLS/pgdata" stop -m fast >/dev/null 2>&1; }
 trap cleanup EXIT
 rm -f "$TOOLS/pgdata/postmaster.pid"; mkdir -p "$TOOLS/pglog"
+if [ ! -e "$TOOLS/pgdata" ]; then
+  mkdir "$TOOLS/pgdata"; [ "$(id -u)" = 0 ] && chown 65534:65534 "$TOOLS/pgdata" "$TOOLS/pglog"
+  "${RUNAS[@]}" "$PB/initdb" -D "$TOOLS/pgdata" -U postgres -A trust -E UTF8 --locale=C >"$TOOLS/initdb.log" 2>&1 || { echo "initdb failed"; cat "$TOOLS/initdb.log"; exit 1; }
+fi
 "${RUNAS[@]}" "$PB/pg_ctl" -D "$TOOLS/pgdata" -o "-p $PGPORT -k $TOOLS/pglog -c listen_addresses=127.0.0.1 -c max_connections=300 -c fsync=off" -l "$TOOLS/pglog/pg.log" -w start >/dev/null || { echo "postgres failed"; exit 1; }
 if [ "${FRESH_DB:-1}" = 1 ]; then
   "${PSQL[@]}" -c "drop database if exists leadx_e2e" -c "create database leadx_e2e encoding 'UTF8' template template0 lc_collate 'C' lc_ctype 'C'" >/dev/null
@@ -25,12 +32,15 @@ PGRST_DB_URI="postgres://authenticator:authenticator@127.0.0.1:$PGPORT/leadx_e2e
 REST_PID=$!
 "$PY" "$HERE/gateway.py" "$GWPORT" "$RESTPORT" >"$TOOLS/gw.log" 2>&1 &
 GW_PID=$!
-"$PY" "$HERE/test_email_validator.py" 54340 >"$TOOLS/validator.log" 2>&1 &
+"$PY" "$HERE/test_email_validator.py" "$VALPORT" >"$TOOLS/validator.log" 2>&1 &
 VAL_PID=$!
-"$PY" "$HERE/fake_stripe.py" 54360 >"$TOOLS/stripe.log" 2>&1 &
+"$PY" "$HERE/fake_stripe.py" "$STRIPEPORT" >"$TOOLS/stripe.log" 2>&1 &
 STRIPE_PID=$!
+"$PY" "$HERE/fake_razorpay.py" "$RZPPORT" >"$TOOLS/razorpay.log" 2>&1 &
+RZP_PID=$!
 for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$RESTPORT/" -H "apikey: $SERVICE_JWT" >/dev/null && break; sleep 0.5; done
-export STRIPE_SECRET_KEY=sk_test_local_fake STRIPE_WEBHOOK_SECRET=whsec_local_fake STRIPE_API_BASE=http://127.0.0.1:54360 STRIPE_PRICE_STARTER_MONTHLY=price_starter_m STRIPE_PRICE_GROWTH_MONTHLY=price_growth_m STRIPE_PRICE_GROWTH_ANNUAL=price_growth_a STRIPE_PRICE_AGENCY_MONTHLY=price_agency_m CORS_ORIGINS="http://127.0.0.1:${PORTALPORT:-3000},http://localhost:${PORTALPORT:-3000}" LEADX_EMAIL_VALIDATOR_URL="http://127.0.0.1:54340/" LEADX_SMTP_PROBE=0 ALLOW_PRIVATE_OUTBOUND=1 LEADX_DEBUG_TRACEBACKS=1 ENVIRONMENT=development SUPABASE_URL="http://127.0.0.1:$GWPORT" SUPABASE_SERVICE_KEY="$SERVICE_JWT" SUPABASE_ANON_KEY="$SERVICE_JWT" \
+export RAZORPAY_KEY_ID=rzp_test_local RAZORPAY_KEY_SECRET=local_fake RAZORPAY_WEBHOOK_SECRET=rzp_whsec_local RAZORPAY_API_BASE=http://127.0.0.1:$RZPPORT RAZORPAY_PLAN_STARTER_MONTHLY=plan_starter_m RAZORPAY_PLAN_GROWTH_MONTHLY=plan_growth_m RAZORPAY_PLAN_AGENCY_MONTHLY=plan_agency_m \
+  STRIPE_SECRET_KEY=sk_test_local_fake STRIPE_WEBHOOK_SECRET=whsec_local_fake STRIPE_API_BASE=http://127.0.0.1:$STRIPEPORT STRIPE_PRICE_STARTER_MONTHLY=price_starter_m STRIPE_PRICE_GROWTH_MONTHLY=price_growth_m STRIPE_PRICE_GROWTH_ANNUAL=price_growth_a STRIPE_PRICE_AGENCY_MONTHLY=price_agency_m CORS_ORIGINS="http://127.0.0.1:${PORTALPORT:-3000},http://localhost:${PORTALPORT:-3000}" LEADX_EMAIL_VALIDATOR_URL="http://127.0.0.1:$VALPORT/" LEADX_SMTP_PROBE=0 ALLOW_PRIVATE_OUTBOUND=1 LEADX_DEBUG_TRACEBACKS=1 ENVIRONMENT=development SUPABASE_URL="http://127.0.0.1:$GWPORT" SUPABASE_SERVICE_KEY="$SERVICE_JWT" SUPABASE_ANON_KEY="$SERVICE_JWT" \
   SUPABASE_JWT_SECRET="$JWT_SECRET" LEAD_ENGINE_SERVICE_KEY="local-engine-service-key-0123456789abcdef" API_URL="http://127.0.0.1:$APIPORT" PGPORT TOOLS PB
 if [ "${WITH_SEARXNG:-0}" = 1 ]; then  # optional self-hosted SearXNG (see README); discovery falls back to Serper when unset
   ("$TOOLS/sx_run.sh" >"$TOOLS/searxng.out" 2>&1 </dev/null) &

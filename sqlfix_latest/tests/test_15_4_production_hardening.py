@@ -109,7 +109,7 @@ def test_idempotency_is_bound_and_reclaimable():
 
 
 def test_stripe_price_is_authoritative():
-    text = (ROOT / "app/api/prod/billing_api.py").read_text()
+    text = (ROOT / "app/api/prod/billing_api.py").read_text() + (ROOT / "app/integrations/prod/plan_change.py").read_text()  # shared with Razorpay
     assert 'def _plan_for_price' in text
     assert 'price_plan, price_interval = _plan_for_price' in text
     assert 'price_plan or metadata.get("plan")' in text

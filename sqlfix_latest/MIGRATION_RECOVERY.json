@@ -456,6 +456,13 @@
           "probe": "SELECT pending_plan, count(*) FROM public.tenants WHERE pending_plan NOT IN ('free','starter','growth','agency','managed') GROUP BY pending_plan;"
         }
       ]
+    },
+    "20261225000200_leadx_razorpay_lead_packs.sql": {
+      "existing_data": "only adds columns, two empty tables, two triggers on usage_log and functions; no existing row is read or changed while it is applied",
+      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/razorpay_e2e.py, quota_e2e.py, bulk_e2e.py and e2e.py passed",
+      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
+      "rollback": "drop the two triggers on usage_log and re-create leadx_quota and leadx_in_agency_pool from 20261225000100; the columns and the purchases table can stay",
+      "probes": []
     }
   },
   "limitations": [
