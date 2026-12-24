@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { admin } from "@/lib/admin";
 import { PageHeader, Notice } from "@/components/ui/Primitives";
+import { SupportView } from "@/components/admin/SupportView";
 import { ErrorState, LoadingRows } from "@/components/ui/States";
 
 export default function AdminTenantDetailPage() {
@@ -144,6 +145,7 @@ export default function AdminTenantDetailPage() {
           </Link>
         </div>
       </header>
+      <SupportView tenantId={id} />
 
       {msg && <Notice tone={msg.toLowerCase().includes("failed") || msg.toLowerCase().includes("error") ? "danger" : "neutral"}>{msg}</Notice>}
 

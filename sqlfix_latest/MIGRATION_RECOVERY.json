@@ -417,66 +417,81 @@
         }
       ]
     },
-    "20261224000300_leadx_data_source_keys.sql": {
-      "existing_data": "the new list only adds names; a row with any other provider name (possible only if the old constraint was absent) would make the statement fail, so the probe must return 0 rows",
-      "validation": "applied twice to a throwaway Postgres with the full chain, then a 'hunter' row was inserted; run the probe on the live database before applying",
-      "recovery": "the migration runs in one transaction, so a failure leaves the old constraint in place; fix or remove the offending rows and re-run",
-      "rollback": "delete rows of the five new providers, then re-create the constraint with the previous list",
+    "20261223000100_leadx_reliable_automation.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
       "probes": [
         {
-          "statement": "ADD CONSTRAINT api_key_pool_provider_check",
-          "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce') GROUP BY provider;"
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_deals_automation_assignment ON public.deals (tenant_id, source_assignment_id) WHERE source = 'leadx_automation' AND source_assignment_id IS NOT NULL;",
+          "probe": "SELECT tenant_id, source_assignment_id, count(*) FROM public.deals WHERE source = 'leadx_automation' AND source_assignment_id IS NOT NULL GROUP BY tenant_id, source_assignment_id HAVING count(*) > 1;"
+        }
+      ]
+    },
+    "20261224000300_leadx_data_source_keys.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instag",
+          "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram', 'twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce'));"
         }
       ]
     },
     "20261224000500_leadx_key_caps.sql": {
-      "existing_data": "the new list only adds names; a row with any other provider name (possible only if the old constraint was absent) would make the statement fail, so the probe must return 0 rows",
-      "validation": "not yet applied to a real Postgres; run the probe before applying",
-      "recovery": "the migration runs in one transaction, so a failure leaves the old constraint in place; fix or remove the offending rows and re-run",
-      "rollback": "delete rows of the two new providers, then re-create the constraint with the previous list",
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
       "probes": [
         {
-          "statement": "ADD CONSTRAINT api_key_pool_provider_check",
-          "probe": "SELECT provider, count(*) FROM public.api_key_pool WHERE provider NOT IN ('serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram','twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce','outscraper','dataforseo') GROUP BY provider;"
+          "statement": "ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instag",
+          "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram', 'twilio','vapi','scrapingbee','bright_data','hunter','prospeo','millionverifier','zerobounce','neverbounce', 'outscraper','dataforseo'));"
         }
       ]
     },
     "20261225000100_leadx_two_quotas.sql": {
-      "existing_data": "the new plan lists only add the name 'managed', and the new limit column starts empty, so no existing row can break a rule; the probes must return 0 rows",
-      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/quota_e2e.py, bulk_e2e.py and e2e.py passed; run the probes on the live database before applying",
-      "recovery": "the migration runs in one transaction, so a failure leaves the old functions and constraints in place; fix the offending rows and re-run",
-      "rollback": "move 'managed' customers to another plan, re-create both constraints with the previous list, and re-create the functions from migrations 20260930000000, 20261001001150, 20261020001500, 20261020001600 and 20261224000700; the new columns can stay",
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
       "probes": [
         {
-          "statement": "ADD CONSTRAINT tenants_plan_check_15_4",
-          "probe": "SELECT plan, count(*) FROM public.tenants WHERE plan NOT IN ('free','starter','growth','agency','managed') GROUP BY plan;"
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','agency','managed'));",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (plan IN ('free','starter','growth','agency','managed'));"
         },
         {
-          "statement": "ADD CONSTRAINT tenants_pending_plan_check_15_5",
-          "probe": "SELECT pending_plan, count(*) FROM public.tenants WHERE pending_plan NOT IN ('free','starter','growth','agency','managed') GROUP BY pending_plan;"
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_pending_plan_check_15_5 CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','agency','managed'));",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','agency','managed'));"
         }
       ]
     },
     "20261225000200_leadx_razorpay_lead_packs.sql": {
-      "existing_data": "only adds columns, two empty tables, two triggers on usage_log and functions; no existing row is read or changed while it is applied",
-      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/razorpay_e2e.py, quota_e2e.py, bulk_e2e.py and e2e.py passed",
-      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
-      "rollback": "drop the two triggers on usage_log and re-create leadx_quota and leadx_in_agency_pool from 20261225000100; the columns and the purchases table can stay",
-      "probes": []
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_tenants_razorpay_subscription ON public.tenants (razorpay_subscription_id) WHERE razorpay_subscription_id IS NOT NULL;",
+          "probe": "SELECT razorpay_subscription_id, count(*) FROM public.tenants WHERE razorpay_subscription_id IS NOT NULL GROUP BY razorpay_subscription_id HAVING count(*) > 1;"
+        }
+      ]
     },
     "20261225000300_leadx_automatic_leads.sql": {
-      "existing_data": "adds columns with defaults, indexes, functions and one trigger; the only row it writes is the shared-lead limit, and only where none is set",
-      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/auto_e2e.py, bulk_e2e.py and e2e.py passed",
-      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
-      "rollback": "drop trigger trg_assign_in_turn and set leadx_limits.max_customers_per_lead to NULL; the columns can stay",
-      "probes": []
-    },
-    "20261225000400_leadx_shared_clock.sql": {
-      "existing_data": "adds one empty table, one column with a default and functions; no existing row is read or changed while it is applied. Later, the candidates left over in a completed order are deleted and counted",
-      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/capacity_e2e.py and e2e.py passed",
-      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
-      "rollback": "drop function leadx_clock_due and table worker_clock; workers then use their own clocks",
-      "probes": []
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.campaign_schedules ADD CONSTRAINT campaign_schedules_kind_check CHECK (kind IN ('verified', 'list'));",
+          "probe": "SELECT count(*) FROM public.campaign_schedules WHERE NOT (kind IN ('verified', 'list'));"
+        }
+      ]
     }
   },
   "limitations": [

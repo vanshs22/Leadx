@@ -17,6 +17,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -208,6 +209,7 @@ class TenantContext:
     user_id: str
     role: str  # owner | admin | member | viewer
     email: Optional[str] = None
+    support_view: bool = False
 
 
 def _sb():
@@ -512,6 +514,38 @@ async def _resolve_membership(
 _VIEWER_WRITES = ("/notifications/read", "/copy/track", "/email/lint", "/leads/nl-search")
 
 
+# An operator looking at a customer's workspace (app/api/prod/support_view_api.py).
+SUPPORT_VIEW_COOKIE = "leadx_support_view"
+# Taking data out, keys, starting connections, and look-ups that use the customer's hourly allowance.
+_NOT_FOR_SUPPORT = re.compile(r"export|download|api-keys|oauth|\.csv|bulk-orders/(count|more-places)", re.I)
+
+
+async def _support_view(request: Request, user_id: str, tenant_hint: Optional[str]) -> TenantContext:
+    """Checked in the database on every request, so ending the view or removing the operator works at once."""
+    from app.services.aio import aexec
+    view_id = str(request.cookies.get(SUPPORT_VIEW_COOKIE) or "")
+    ended = HTTPException(status.HTTP_401_UNAUTHORIZED, "This support view has ended")
+    try:
+        UUID(view_id)
+    except ValueError:
+        raise ended from None
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        rows = (await aexec(_sb().table("support_views").select("tenant_id").eq("id", view_id).eq("admin_user_id", user_id)
+                            .is_("ended_at", "null").gt("expires_at", now).limit(1))).data or []
+        operator = rows and (await aexec(_sb().table("platform_admins").select("user_id").eq("user_id", user_id).eq("active", True).limit(1))).data
+    except Exception:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Try again in a moment") from None
+    if not operator:
+        raise ended
+    tenant_id = str(rows[0]["tenant_id"])
+    if tenant_hint and str(tenant_hint) != tenant_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied to this tenant")
+    if request.method not in ("GET", "HEAD", "OPTIONS") or _NOT_FOR_SUPPORT.search(request.url.path):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "A support view is read-only")
+    return TenantContext(tenant_id=tenant_id, user_id=user_id, role="viewer", support_view=True)
+
+
 def _refuse_viewer_write(request: Request, ctx: TenantContext) -> None:
     if ctx.role == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(_VIEWER_WRITES):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role is read-only")
@@ -572,6 +606,11 @@ async def require_tenant(
         # membership or object existence.
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Access denied to this tenant")
     preferred = header_tenant or path_tenant
+
+    if request.cookies.get(SUPPORT_VIEW_COOKIE):
+        ctx = await _support_view(request, str(user_id), preferred)
+        request.state.tenant = ctx
+        return ctx
 
     # SECURITY: selectors are only hints — membership is verified server-side.
     email = payload.get("email")

@@ -43,7 +43,8 @@ class Change(BaseModel):
     action: Literal["stop", "resume", "fill_on", "fill_off"]
 
 
-async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict]], vertical: str, country: str, region: str, city: str) -> Optional[dict]:
+async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict]], vertical: str, country: str, region: str, city: str,
+                per_hour: int = 60, only_when_idle: bool = False) -> Optional[dict]:
     """A country-wide look-up takes up to a minute the first time. None means still working; the answer is shared by all customers for a week."""
     from app.integrations.prod.open_data import latest_release, taxonomy_terms
     if not taxonomy_terms(vertical):
@@ -55,7 +56,9 @@ async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict
     task = _counting.get(key)
     if task is None:
         from app.middleware.rate_limit import check_rate_limit
-        check_rate_limit(tenant_id, "bulk_count", 60, 3600)
+        if only_when_idle and any(not other.done() for other in _counting.values()):
+            raise HTTPException(429, "Someone else is counting. Try again in a minute.")
+        check_rate_limit(tenant_id, "bulk_count", per_hour, 3600)
         task = _counting[key] = asyncio.create_task(look_up(vertical, country, region or None, city or None))
     done, _ = await asyncio.wait({task}, timeout=5)
     if not done:

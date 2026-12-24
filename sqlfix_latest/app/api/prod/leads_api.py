@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from app.services.aio import aexec, offload, to_async
 import asyncio
-from typing import Literal, Optional
+from datetime import datetime, timezone
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
@@ -1827,17 +1828,48 @@ def list_sources():
     return {"sources": CATALOG}
 
 
+def _age_days(at: Any) -> float:
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(str(at).replace("Z", "+00:00"))).total_seconds() / 86400
+
+
+def _risk(c: dict) -> str:
+    """Why a customer may leave, the most urgent reason first. Empty when nothing looks wrong."""
+    if c.get("billing_status") == "past_due":
+        return "Payment failed"
+    if not c.get("created_at"):
+        return ""  # the database file with these columns is not applied yet
+    age = _age_days(c["created_at"])
+    if not c.get("first_lead_at"):
+        return "No leads since signup" if age >= 1 else ""
+    if int(c.get("week_bad") or 0) >= 3 and int(c["week_bad"]) >= 0.2 * int(c.get("week_delivered") or 0):
+        return "Many bad leads"
+    if int(c.get("week_failed_jobs") or 0) >= 5:
+        return "Jobs fail"
+    return "No leads this week" if c.get("paying") and age >= 7 and not int(c.get("week_delivered") or 0) else ""
+
+
+def _launch(customers: list[dict]) -> dict:
+    """The numbers that decide whether to let more customers in."""
+    joined = [c for c in customers if c.get("created_at")]
+    waits = sorted(_age_days(c["created_at"]) - _age_days(c["first_lead_at"]) for c in joined if c.get("first_lead_at"))
+    return {"workspaces": len(joined), "signups_7_days": sum(_age_days(c["created_at"]) <= 7 for c in joined), "got_first_lead": len(waits),
+            "minutes_to_first_lead": round(waits[len(waits) // 2] * 1440, 1) if waits else None,
+            "paying": sum(bool(c.get("paying")) for c in joined), "at_risk": sum(bool(c.get("risk")) for c in customers)}
+
+
 @router.get("/admin/customer-health")
 def customer_health():
     from app.memory.supabase_client import get_supabase
     sb = get_supabase()
     customers = sb.rpc("leadx_customer_health", {"p_limit": 5000}).execute().data or []
+    for c in customers:
+        c["risk"] = _risk(c)
     keys = sb.table("api_key_pool").select("*").execute().data or []  # the month columns exist once their database file is applied
     spend = sum(float(k.get("cost_per_call_usd") or 0) * int(k.get("month_used") or 0) for k in keys)
     delivered = sum(int(c.get("month_delivered") or 0) for c in customers)
     return {"customers": customers, "week_good_leads": sum(int(c.get("week_good") or 0) for c in customers),
             "month_delivered": delivered, "month_provider_spend_usd": round(spend, 2),
-            "cost_per_lead_usd": round(spend / delivered, 4) if delivered else None}
+            "cost_per_lead_usd": round(spend / delivered, 4) if delivered else None, "launch": _launch(customers)}
 
 
 @router.get("/admin/keys")

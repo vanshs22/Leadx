@@ -7,7 +7,7 @@ import { crmOrders, whenReady, type BulkSearch, type MorePlaces } from "@/lib/ap
 import { getTenantId } from "@/lib/tenant";
 
 export const n = (value: number | null | undefined) => Number(value || 0).toLocaleString("en-US");
-const COUNTRIES = [
+export const COUNTRIES = [
   ["US", "United States"], ["GB", "United Kingdom"], ["IN", "India"], ["CA", "Canada"], ["AU", "Australia"], ["IE", "Ireland"], ["NZ", "New Zealand"],
   ["DE", "Germany"], ["FR", "France"], ["ES", "Spain"], ["IT", "Italy"], ["NL", "Netherlands"], ["BE", "Belgium"], ["CH", "Switzerland"], ["AT", "Austria"],
   ["SE", "Sweden"], ["NO", "Norway"], ["DK", "Denmark"], ["FI", "Finland"], ["PL", "Poland"], ["PT", "Portugal"], ["MX", "Mexico"], ["BR", "Brazil"],

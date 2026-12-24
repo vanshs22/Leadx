@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from app.middleware.auth import (
+    SUPPORT_VIEW_COOKIE,
     _verify_supabase_jwt,
     _local_claims,
     authenticate_local_credentials,
@@ -261,6 +262,7 @@ async def refresh_session(request: Request, response: Response):
 
 @router.delete("")
 async def clear_session(response: Response):
+    _clear_cookie(response, SUPPORT_VIEW_COOKIE, httponly=True)
     _clear_cookie(response, ACCESS_COOKIE, httponly=True)
     _clear_cookie(response, REFRESH_COOKIE, httponly=True)
     _clear_cookie(response, CSRF_COOKIE, httponly=False)

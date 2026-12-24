@@ -5,7 +5,7 @@ const seed = JSON.parse(fs.readFileSync(process.env.SEED_OUT || "/projects/sandb
 const SHOTS = process.env.SHOT_DIR || "/projects/sandbox/shots"; fs.mkdirSync(SHOTS, { recursive: true });
 const VIEWS = [["mobile", 390, 844], ["tablet", 820, 1100], ["desktop", 1360, 900]]; const THEMES = ["light", "dark"];
 const client = ["dashboard", "leads", "companies", "contacts", "deals", "pipeline", "search", "import", "sequences", "automations", "plays", "duplicates", "replies", "reports", "team", "settings", "settings/billing", "approvals", "today", "intelligence"].map(x => "/" + x);
-const pub = ["/", "/pricing", "/privacy", "/terms", "/contact", "/login", "/signup"];
+const pub = ["/", "/pricing", "/privacy", "/terms", "/contact", "/login", "/signup", "/count", "/help", "/industries/roofers", "/sample", "/status", "/compare"];
 const admin = ["/admin", "/admin/tenants", "/admin/runs", "/admin/jobs", "/admin/leads", "/admin/search", "/admin/agents", "/admin/security"];
 const R = [];
 async function scan(page, path, label) {

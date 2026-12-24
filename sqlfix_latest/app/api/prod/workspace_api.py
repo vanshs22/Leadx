@@ -5,6 +5,7 @@ could create tenants. Invited users are left alone (they join the inviting works
 from __future__ import annotations
 
 import logging
+import os
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -48,6 +49,10 @@ def _create(user_id: str, email: str, name: str | None) -> dict:
     invites = (sb.table("tenant_invites").select("id").ilike("email", email).eq("status", "pending").limit(1).execute().data or [])
     if invites:
         raise HTTPException(409, "You have a pending team invite. Open the invite link from your email to join that workspace.")
+    # Opening in steps: LEADX_MAX_WORKSPACES=5, then 25, then unset.
+    seats = int(os.getenv("LEADX_MAX_WORKSPACES") or 0)
+    if seats and (sb.table("tenants").select("id", count="exact").is_("parent_tenant_id", "null").limit(1).execute().count or 0) >= seats:
+        raise HTTPException(409, "All places are taken for now. We open more soon and keep your account.")
     tenant = (sb.table("tenants").insert({
         "name": (name or "").strip() or default_name(email),
         "plan": "free",

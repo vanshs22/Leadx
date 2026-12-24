@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiBase } from "@/lib/config";
 import { Icon } from "@/components/ui/Icon";
@@ -15,6 +15,11 @@ export default function PublicSamplePage() {
   const [loading, setLoading] = useState(false);
   const [leads, setLeads] = useState<any[]>([]);
   const [msg, setMsg] = useState("");
+
+  useEffect(() => {
+    const industry = new URLSearchParams(window.location.search).get("industry");
+    if (industry) { setVertical(industry.slice(0, 80)); setGeo(""); }
+  }, []);
 
   async function getSample() {
     setLoading(true);
@@ -63,7 +68,7 @@ export default function PublicSamplePage() {
           <p className="eyebrow text-brand-700 dark:text-brand-300">Free sample pack</p>
           <h1 className="mt-3 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">Get 10 free sample leads</h1>
           <p className="mx-auto mt-3 max-w-md text-[0.9375rem] leading-7 text-ink-muted">
-            Exclusive local quality — no signup required for the preview.
+            Real rows from leads we already checked. No signup needed.
           </p>
         </div>
 
@@ -144,10 +149,10 @@ export default function PublicSamplePage() {
             </ul>
             <div className="card-pad flex flex-col items-center justify-between gap-3 text-center sm:flex-row sm:text-left">
               <p className="text-sm text-ink-muted">
-                Want exclusive leads delivered daily for your agency?
+                Want leads like these every week?
               </p>
-              <Link href="/login" className="btn-primary shrink-0">
-                Start free trial
+              <Link href="/signup" className="btn-primary shrink-0">
+                Start free
               </Link>
             </div>
           </div>

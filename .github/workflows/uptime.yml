@@ -1,0 +1,20 @@
+name: Uptime
+# Asks the live website every 10 minutes. GitHub emails the person who last changed this schedule when a run fails.
+# Off until the repository variable LEADX_PUBLIC_URL (for example https://leads.example.com) is set. Schedules run only on the default branch.
+on:
+  schedule: [{cron: '3-59/10 * * * *'}]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  up:
+    if: vars.LEADX_PUBLIC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          URL: ${{ vars.LEADX_PUBLIC_URL }}
+        run: |
+          answer="$(curl -fsS --retry 3 --retry-all-errors --retry-delay 20 -m 20 "$URL/backend/public/status")"
+          echo "$answer"
+          echo "$answer" | jq -e '.api == "ok" and .database == "ok" and .background_jobs == "ok"'
+          curl -fsS --retry 3 --retry-delay 20 -m 20 -o /dev/null "$URL/login"

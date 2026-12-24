@@ -25,7 +25,7 @@ test("count, order, live progress and receipt", async ({ page, context }) => {
   await page.getByLabel("Industry").fill("dentist");
   await page.getByRole("button", { name: "How many exist?" }).click();
   await expect(page.getByRole("heading", { name: "700 businesses exist" })).toBeVisible();
-  await expect(page.getByText("Your plan has 300 leads left this month.")).toBeVisible();
+  await expect(page.getByText("Your plan has 300 list leads left this month.")).toBeVisible();
   await page.getByLabel("Every lead must have").selectOption("email");
   await expect(page.getByText("Only 200 businesses match")).toBeVisible();
 

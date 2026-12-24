@@ -52,9 +52,12 @@ from app.api.prod import competitive_api
 from app.api.prod import engine_api
 from app.api.prod import session_api
 from app.api.prod import platform_api
+from app.api.prod import public_count_api, support_view_api
 
+from app.services import error_reports
 from app.services.http_tuning import install as _install_http_tuning
 _install_http_tuning()
+error_reports.start("api")
 
 # Interactive docs and the schema list every route; keep them out of production and staging.
 _PUBLIC_DOCS = os.getenv("ENVIRONMENT", "development").lower() not in {"production", "prod", "staging"} or os.getenv("LEADX_PUBLIC_API_DOCS") == "1"
@@ -79,6 +82,8 @@ app.include_router(competitive_api.router)
 app.include_router(engine_api.router)
 app.include_router(session_api.router)
 app.include_router(platform_api.router)
+app.include_router(support_view_api.router)
+app.include_router(public_count_api.router)
 
 # Development: allow all origins (Codespaces / local). Production: set CORS_ORIGINS.
 _env = os.getenv("ENVIRONMENT", "development").lower()
@@ -288,6 +293,7 @@ async def request_id_middleware(request: Request, call_next):
             tenant_authorized=bool(getattr(request.state, "tenant", None)),
             error_code=telemetry_error_code(exc), dependency="api",
         )
+        error_reports.report(exc, request_id=request_id)
         if os.getenv("LEADX_DEBUG_TRACEBACKS") == "1" and os.getenv("ENVIRONMENT", "development").lower() not in {"production", "prod", "staging"}:
             logger.error("debug traceback request_id=%s", request_id, exc_info=exc)  # never enabled in prod/staging
         response = JSONResponse(
@@ -841,6 +847,7 @@ try:
             "tenant_name": tenant_name or "Workspace",
             "role": ctx.role,
             "email": ctx.email,
+            "support_view": ctx.support_view,
         }
 except Exception as e:
     emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="runtime_bootstrap", outcome="module_unavailable", error_code=telemetry_error_code(e))

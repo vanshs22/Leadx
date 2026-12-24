@@ -38,7 +38,7 @@ export function clearTenant() {
  * Accept only a tenant-scoped membership projection. Platform-admin context is
  * deliberately not a client-owner shortcut; it must use the admin boundary.
  */
-export function isClientWorkspaceProjection(value: unknown): value is { tenant_id: string; tenant_name?: string; role?: string } {
+export function isClientWorkspaceProjection(value: unknown): value is { tenant_id: string; tenant_name?: string; role?: string; support_view?: boolean } {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   const tenantId = typeof row.tenant_id === "string" ? row.tenant_id.trim() : "";

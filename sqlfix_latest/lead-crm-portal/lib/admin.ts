@@ -181,7 +181,10 @@ export const admin = {
 
   // Keys
   sources: (): Promise<{ sources: { name: string; covers: string; trades: string; gives: string[]; score: number }[] }> => adminApi("/leads/v2/admin/sources"),
-  customerHealth: (): Promise<{ customers: Array<{ tenant_id: string; name: string; plan: string; month_limit: number; month_delivered: number; week_good: number; week_bad: number; week_failed_jobs: number }>; week_good_leads: number; cost_per_lead_usd: number | null; month_provider_spend_usd: number }> => adminApi("/leads/v2/admin/customer-health"),
+  customerHealth: (): Promise<{ customers: Array<{ tenant_id: string; name: string; plan: string; month_limit: number; month_delivered: number; week_good: number; week_bad: number; week_failed_jobs: number; month_cost_usd?: number; paying?: boolean; first_lead_at?: string | null; created_at?: string; risk?: string }>; launch?: { workspaces: number; signups_7_days: number; got_first_lead: number; minutes_to_first_lead: number | null; paying: number; at_risk: number }; week_good_leads: number; cost_per_lead_usd: number | null; month_provider_spend_usd: number }> => adminApi("/leads/v2/admin/customer-health"),
+  startSupportView: (tenantId: string, reason: string) => adminApi("/platform/support-views", { method: "POST", body: JSON.stringify({ tenant_id: tenantId, reason }) }),
+  stopSupportView: () => adminApi("/platform/support-views", { method: "DELETE" }),
+  supportViews: (tenantId: string): Promise<{ views: Array<{ id: string; reason: string; started_at: string; ended_at: string | null }> }> => adminApi(`/platform/support-views?tenant_id=${tenantId}`),
   keys: () => adminApi("/leads/v2/admin/keys"),
   addKey: (body: Record<string, unknown>) =>
     adminApi("/leads/v2/keys/add", { method: "POST", body: JSON.stringify(body) }),

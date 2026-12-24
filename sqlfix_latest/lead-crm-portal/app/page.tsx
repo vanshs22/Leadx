@@ -56,6 +56,7 @@ export default function Landing() {
           <a href="#quality" className="landing-nav-link">Quality</a>
           <Link href="/pricing" className="landing-nav-link">Pricing</Link>
           <Link href="/compare" className="landing-nav-link">Compare</Link>
+          <Link href="/count" className="landing-nav-link">Count businesses</Link>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/login" className="landing-nav-link">Sign in</Link>

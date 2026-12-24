@@ -1,7 +1,9 @@
 # LeadX 15.8 Production Runbook
+See `docs/DEPLOY.md` for the steps of a deployment and `docs/CAPACITY.md` for measured sizes.
+
 
 ## Database
-Apply the 52 files in `supabase/migrations/` in timestamp order, or use `SUPABASE_FULL_MIGRATION.sql` for a clean install.
+Apply the files in `supabase/migrations/` in timestamp order, or use `SUPABASE_FULL_MIGRATION.sql` for a clean install.
 
 ## Required production controls
 - `ENVIRONMENT=production`

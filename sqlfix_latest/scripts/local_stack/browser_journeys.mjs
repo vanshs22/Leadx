@@ -23,6 +23,24 @@ const settle = async (p) => { await p.waitForLoadState("networkidle", { timeout:
 const expectText = async (p, text, timeout = 12000) => { await p.getByText(text, { exact: false }).first().waitFor({ timeout }); };
 const login = async (p, url, email, pw) => { await p.goto(BASE + url); await p.fill('input[type="email"]', email); await p.fill('input[type="password"]', pw); await p.click('button[type="submit"]'); };
 
+// ------------------------------------------------------------------ VISITOR
+const V = await open("visitor");
+await step(V, "free counter: count dentists without an account, then sign up", async p => {
+  await p.goto(BASE + "/count"); await settle(p);
+  await p.locator("#count-industry").fill("dentist"); await p.locator("#count-state").selectOption("TX"); await p.locator("#count-city").fill("Austin");
+  await p.getByRole("button", { name: "Count them" }).click(); await expectText(p, "dentist businesses in Austin, TX", 60000);
+  if (!/[1-9]\d* dentist businesses/.test(await p.locator("main").innerText())) throw new Error("count is empty");
+  await p.screenshot({ path: `${SHOTS}/public-count.png`, fullPage: true });
+  await p.getByRole("link", { name: "Get the first 100 free" }).click(); await p.waitForURL(/signup/);
+});
+await step(V, "industry, help, sample and status pages open without an account", async p => {
+  for (const [path, text] of [["/industries/roofers", "Leads: roofers"], ["/help", "How do I get my first leads?"], ["/sample?industry=roofer", "Get 10 free sample leads"], ["/status", "LeadX status"]]) {
+    await p.goto(BASE + path); await settle(p); await expectText(p, text); await p.screenshot({ path: `${SHOTS}/public${path.replace(/[^a-z]/g, "-")}.png`, fullPage: true });
+  }
+  if ((await p.goto(BASE + "/industries/nonsense")).status() !== 404) throw new Error("unknown industry is not a 404");
+});
+await V.b.close();
+
 // ------------------------------------------------------------------ CLIENT
 const C = await open("client");
 await step(C, "login rejects a wrong password and stays on the login page", async p => {
@@ -181,6 +199,14 @@ await step(A, "admin sees the client's opportunity request and can approve it", 
   const rows = await rest(`discovery_requests?tenant_id=eq.${seed.tenant_id}&vertical=eq.optician&select=status`); if (!rows.some(r => /approved|queued|running|completed/i.test(r.status))) throw new Error("request not approved: " + JSON.stringify(rows));
 });
 await step(A, "admin jobs, runs and scale pages render", async p => { for (const x of ["jobs", "runs", "scale", "usage", "health", "security"]) { await p.goto(BASE + "/admin/" + x); await settle(p); await p.waitForTimeout(300); } await p.screenshot({ path: `${SHOTS}/admin-security.png` }); });
+await step(A, "support view: see the customer's portal read-only, then stop", async p => {
+  await p.goto(BASE + "/admin/tenants/" + seed.tenant_id); await settle(p);
+  await p.getByLabel("Reason").fill("Ticket 9: check the lead list"); await p.getByRole("button", { name: "Open read-only" }).click();
+  await p.waitForURL(/dashboard/, { timeout: 20000 }); await expectText(p, "Support view of Browser Agency", 15000);
+  await p.goto(BASE + "/leads"); await settle(p); await expectText(p, "Austin Bright Dental"); await p.screenshot({ path: `${SHOTS}/support-view.png` });
+  await p.getByRole("button", { name: "Stop viewing" }).click(); await p.waitForURL(/admin\/tenants/, { timeout: 15000 });
+  const rows = await rest(`support_views?tenant_id=eq.${seed.tenant_id}&select=reason,ended_at`); if (rows.length !== 1 || !rows[0].ended_at) throw new Error("view not ended");
+});
 await step(A, "admin sign out", async p => { await p.goto(BASE + "/admin"); await settle(p); await p.getByText(/Sign out/i).first().click(); await p.waitForTimeout(2000); await p.goto(BASE + "/admin/tenants"); await p.waitForTimeout(2000); if (!p.url().includes("login")) throw new Error("admin still signed in: " + p.url()); });
 await A.b.close();
 fs.writeFileSync(process.env.JOURNEY_OUT || "browser_journeys.json", JSON.stringify(R, null, 1));

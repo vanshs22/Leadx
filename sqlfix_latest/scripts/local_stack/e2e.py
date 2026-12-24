@@ -463,6 +463,39 @@ def _():
     assert ok(b.get(f"/crm/{TB}/engine/metrics"))["cost"]["by_provider"].keys() == {"hunter"}
     assert a.get(f"/crm/{TB}/engine/metrics").status_code in (403, 404)
 
+@check("support view: read-only, one workspace, only for the operator who opened it, over when ended")
+def _():
+    from datetime import datetime, timedelta, timezone
+    assert a.post("/platform/support-views", json={"tenant_id": TB, "reason": "I am curious"}).status_code == 403
+    assert ca.post("/platform/support-views", json={"tenant_id": TA, "reason": "  x     "}).status_code in (400, 422)
+    def view(token, cookie, method="GET", path=f"/crm/{TA}/leads", **k):
+        return httpx.request(method, API + path, headers={"Authorization": f"Bearer {token}"}, cookies={"leadx_support_view": cookie}, timeout=30, **k)
+    started = ca.post("/platform/support-views", json={"tenant_id": TA, "reason": "Ticket 7: order stuck"}); ok(started)
+    ca.cookies.clear()
+    v = started.cookies["leadx_support_view"]; assert "httponly" in started.headers["set-cookie"].lower()
+    me = ok(view(admin["token"], v, path="/crm/me")); assert me["tenant_id"] == TA and me["role"] == "viewer" and me["support_view"] is True
+    assert ok(view(admin["token"], v)) == ok(a.get(f"/crm/{TA}/leads"))
+    assert view(admin["token"], v, path=f"/crm/{TB}/leads").status_code == 403
+    for path in (f"/crm/{TA}/export/csv", f"/crm/{TA}/leads-export.csv", f"/crm/{TA}/data/export", f"/crm/{TA}/api-keys",
+                 f"/crm/{TA}/bulk-orders/count?vertical=dentist&country=US", f"/crm/{TA}/bulk-orders/more-places?vertical=dentist&country=US"):
+        assert view(admin["token"], v, path=path).status_code == 403, path
+    for method, path in (("POST", f"/crm/{TA}/companies"), ("POST", f"/crm/{TA}/notifications/read"), ("POST", f"/crm/{TA}/bulk-orders"), ("DELETE", f"/crm/{TA}/companies/{uuid.uuid4()}")):
+        assert view(admin["token"], v, method, path, json={"name": "x"}).status_code == 403, path
+    assert view(B["token"], v).status_code == 401 and view(A["token"], v).status_code == 401 and view(admin["token"], "nonsense").status_code == 401
+    db("PATCH", f"support_views?id=eq.{v}", json={"expires_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()})
+    assert view(admin["token"], v).status_code == 401
+    v2 = ca.post("/platform/support-views", json={"tenant_id": TB, "reason": "Ticket 8: no leads"}).cookies["leadx_support_view"]; ca.cookies.clear()
+    ok(view(admin["token"], v2, path=f"/crm/{TB}/leads")); ok(ca.delete("/platform/support-views"))
+    assert view(admin["token"], v2, path=f"/crm/{TB}/leads").status_code == 401
+    out = httpx.delete(API + "/auth/session", timeout=30); assert any(h.startswith("leadx_support_view=") and "Max-Age=0" in h for h in out.headers.get_list("set-cookie")), out.headers
+    past = ok(ca.get(f"/platform/support-views?tenant_id={TA}"))["views"]; assert past[0]["reason"] == "Ticket 7: order stuck" and past[0]["ended_at"]
+    assert db("GET", f"audit_log?action=eq.support_view.started&tenant_id=eq.{TA}&select=id")
+@check("customer health: signups, first lead, paying, risk and cost")
+def _():
+    d = ok(ca.get("/leads/v2/admin/customer-health")); mine = next(c for c in d["customers"] if c["tenant_id"] == TA)
+    assert mine["first_lead_at"] and mine["paying"] is False and mine["month_cost_usd"] is not None and "risk" in mine
+    assert d["launch"]["workspaces"] >= 2 and d["launch"]["got_first_lead"] >= 1 and d["launch"]["minutes_to_first_lead"] is not None
+
 out = os.getenv("E2E_OUT", "e2e_results.json"); json.dump(R, open(out, "w"), indent=1)
 from collections import Counter
 print(dict(Counter(r["status"] for r in R)))

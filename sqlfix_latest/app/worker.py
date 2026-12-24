@@ -21,6 +21,7 @@ failure mode that has already bitten this project once.
 """
 from __future__ import annotations
 
+from app.services import error_reports
 from app.services.http_tuning import install as _install_http_tuning
 _install_http_tuning()
 
@@ -336,6 +337,7 @@ async def _run_one(job: dict) -> None:
             dependency="provider_or_handler", outcome="retry_or_fail",
             error_code=telemetry_error_code(e),
         )
+        error_reports.report(e, job_kind=kind)
         if lease_lost.is_set():
             emit_telemetry(
                 logger, logging.ERROR, "job.failure_transition_skipped",
@@ -663,6 +665,7 @@ def main() -> None:
     args = ap.parse_args()
     kinds = [k.strip() for k in args.kinds.split(",") if k.strip()] or None
 
+    error_reports.start("worker")
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 

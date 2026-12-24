@@ -7,6 +7,7 @@ import { getSessionFast, signOut } from "@/lib/auth";
 import { getTenantId, getTenantUserId, setTenant, clearTenant, isClientWorkspaceProjection } from "@/lib/tenant";
 import { beginTenantSwitch } from "@/lib/api";
 import { disposeTenant } from "@/lib/crmRealtime";
+import { SupportBanner, stopSupportView } from "@/components/workspace/SupportBanner";
 
 const BOOTSTRAP_TIMEOUT_MS = 3500;
 
@@ -26,6 +27,8 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState("");
   const [detail, setDetail] = useState("");
   const [retryKey, setRetryKey] = useState(0);
+  const [supportOf, setSupportOf] = useState("");
+  const [supportEnded, setSupportEnded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,8 +107,15 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
             beginTenantSwitch(previousTenant);
           }
           setTenant(resolved.body.tenant_id, resolved.body.tenant_name || "Workspace", session.user.id);
+          setSupportOf(resolved.body.support_view ? resolved.body.tenant_name || "a customer" : "");
           window.dispatchEvent(new Event("leadx:tenant-ready"));
           if (!cancelled) setReady(true);
+          return;
+        }
+
+        if (!cancelled && /support view has ended/i.test(lastError)) {
+          setSupportEnded(true);
+          setError("Your support view has ended.");
           return;
         }
 
@@ -124,7 +134,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
         }
 
         if (!cancelled) {
-          setError(/pending team invite/i.test(lastError) ? lastError : lastError.includes("403") || /not a member/i.test(lastError)
+          setError(/pending team invite|places are taken/i.test(lastError) ? lastError : lastError.includes("403") || /not a member/i.test(lastError)
             ? "Your login is valid, but it is not linked to a client workspace."
             : "We couldn't connect your client workspace.");
           beginTenantSwitch(getTenantId());
@@ -150,6 +160,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
         <p className="auth-copy">{error}</p>
         <p className="mt-3 rounded-lg border border-line bg-surface-3/60 px-3 py-2 text-xs leading-5 text-ink-muted">{detail}</p>
         <div className="mt-6 flex flex-wrap justify-end gap-2">
+          {supportEnded ? <button className="btn btn-secondary" onClick={() => void stopSupportView()}>Back to admin</button> : null}
           <button aria-label="Retry workspace session" className="btn btn-secondary" onClick={() => { setError(""); setDetail(""); setReady(false); setRetryKey((v) => v + 1); }}>Retry</button>
           <button aria-label="Sign out of workspace" className="btn-primary" onClick={async () => { const tid = getTenantId(); if (tid) disposeTenant(tid); beginTenantSwitch(tid); clearTenant(); await signOut().catch(() => {}); router.replace("/login"); }}>Sign out</button>
         </div>
@@ -172,5 +183,5 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
     </div>
   );
 
-  return <>{children}</>;
+  return <>{supportOf ? <SupportBanner name={supportOf} /> : null}{children}</>;
 }
