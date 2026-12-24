@@ -11,10 +11,16 @@ import logging
 import os
 from typing import Any
 
+from app.integrations.prod.core_policies import field_fresh
+
 logger = logging.getLogger("lead_engine.deferred_enrichment")
 
 _CONTACT = ("email", "email_valid", "emails", "phone_from_web", "owner_name", "social_links", "why_now", "services", "booking_platform")
 _EVIDENCE = ("_enrichment_reused", "field_observed_at", "extracted_at", "enriched_at")
+
+
+# A website read for one customer is not read again for the next one within this time: the facts are saved per business, not per customer.
+REUSE_DAYS = int(os.getenv("LEADX_WEBSITE_REUSE_DAYS", "30"))
 
 
 def queue(tenant_id: str, run_id: str, leads: list[dict]) -> int:
@@ -43,6 +49,9 @@ def _load(tenant_id: str, ids: list[str]) -> list[dict]:
             value = (saved.get(str(row["id"])) or {}).get(key)
             if value not in (None, "", [], {}):
                 lead[key] = value
+        facts = saved.get(str(row["id"])) or {}
+        if facts.get("enrichment_ok") and field_fresh("website", facts.get("extracted_at"), ttl_days=REUSE_DAYS):
+            lead["_already_read"] = True
         out.append(lead)
     return out
 
@@ -52,6 +61,8 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
     from app.layers.enrichment_layer import enrich
     from app.layers.persistence_layer import upsert_enrichment
     leads = await asyncio.to_thread(_load, str(payload["tenant_id"]), [str(x) for x in payload.get("lead_ids") or []])
+    found = len(leads)
+    leads = [x for x in leads if not x.get("_already_read")]
     size = max(1, int(os.getenv("LEADX_DEFERRED_ENRICH_CONCURRENCY", "8")))
     done = failed = 0
     for n in range(0, len(leads), size):  # save after each group, so the CRM updates as results arrive
@@ -67,4 +78,4 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
                     lead["email"] = before[str(lead["id"])]  # never replace a delivered address with a dead one
             await upsert_enrichment(str(lead["id"]), lead)
             done += 1
-    return {"ok": True, "enriched": done, "failed": failed, "skipped": len(payload.get("lead_ids") or []) - len(leads)}
+    return {"ok": True, "enriched": done, "failed": failed, "reused": found - len(leads), "skipped": len(payload.get("lead_ids") or []) - found}

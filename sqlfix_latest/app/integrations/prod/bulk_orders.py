@@ -179,6 +179,8 @@ async def run(payload: dict) -> dict:
         if order["status"] in {"finding", "delivering"} and time.monotonic() - started > SLICE_SECONDS:
             await asyncio.to_thread(_next, order, "bulk.run", f"run:{order['delivered']}:{order['scanned']}:{int(time.time())}", priority=_priority(order))
             break
+    if order["status"] == "completed":
+        await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_tidy", {"p_order_id": order["id"]}).execute())
     # Lanes that are still running also pick up leads delivered later.
     if order["fill_in"] and order["delivered"] and (order["fill_done"] or not order["fill_at"]) and order["status"] in {"completed", "quota", "stopped"}:
         await asyncio.to_thread(start_fill, order)
@@ -213,7 +215,7 @@ async def fill(payload: dict) -> dict:
                             .eq("order_id", order["id"]).in_("source_id", [r["source_id"] for r in rows]).execute())
     await asyncio.to_thread(_update, order["id"], fill_at=_now())
     await asyncio.to_thread(_next, order, "bulk.fill", f"fill:{lane}:after:{rows[-1]['seq']}:{int(time.time())}", lane=lane, priority=-1)
-    return {"ok": True, "status": "running", **{k: got.get(k) for k in ("enriched", "failed")}}
+    return {"ok": True, "status": "running", **{k: got.get(k) for k in ("enriched", "failed", "reused")}}
 
 
 @to_async

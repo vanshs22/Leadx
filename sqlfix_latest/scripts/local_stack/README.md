@@ -22,6 +22,7 @@ TOOLS=$TOOLS PY=python scripts/local_stack/stack.sh python scripts/local_stack/e
 | `quota_e2e.py` | the list and verified quotas, requests, agency clients and bad-lead credits under parallel use |
 | `razorpay_e2e.py` | payments, late payment, cancel, missed webhooks and lead packs against a local Razorpay stand-in; run with `BILLING_PROVIDER=razorpay WITH_WORKER=0 PYTHONPATH=$PWD` |
 | `PLACES_FIXTURE=1 stack.sh python auto_e2e.py` | Automatic leads: runs once with 4 workers, at most 5 customers per business, least-sold first, turns in a team, honest shortage |
+| `WITH_WORKER=0 PYTHONPATH=$PWD stack.sh python capacity_e2e.py [customers] [leads] [big orders] [leads]` | 1,000 customers and 4 workers: everyone served, no one over quota, websites reused, timed jobs once; prints speed and database size (5 minutes; `200 50 4 1000` takes one) |
 | `WITH_WORKER=0 stack.sh python rank_speed.py` | Ordering 67,000 businesses by how often they were sold stays under 10 seconds |
 | `sweep.py` | calls every GET route as admin and tenant, reports 5xx and slow routes |
 | `pipeline_probe.py`, `ai_probe.py`, `q.py` | ad-hoc probes |

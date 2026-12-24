@@ -31,6 +31,7 @@ await step(C, "login rejects a wrong password and stays on the login page", asyn
   if (!/invalid|incorrect|failed|wrong/i.test(await p.locator("body").innerText())) throw new Error("no error message shown");
 });
 await step(C, "login succeeds and lands on the dashboard", async p => { await login(p, "/login", seed.client_email, seed.password); await p.waitForURL(/dashboard/, { timeout: 20000 }); await expectText(p, "Browser Agency"); await p.screenshot({ path: `${SHOTS}/client-dashboard.png` }); });
+if (R.at(-1).status === "FAIL") { console.log("FAIL login does not work, nothing else can be checked: " + R.at(-1).error); console.log("SUMMARY 0 pass 1 fail"); process.exit(1); }
 await step(C, "leads page lists the delivered leads", async p => { await p.goto(BASE + "/leads"); await settle(p); await expectText(p, "Austin Bright Dental"); await expectText(p, "Dallas Dental Care"); await p.screenshot({ path: `${SHOTS}/client-leads.png` }); });
 await step(C, "smart search understands plain English and filters the list", async p => {
   await p.getByRole("button", { name: "Smart search" }).click();

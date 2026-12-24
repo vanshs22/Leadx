@@ -57,7 +57,7 @@ def test_deferred_enrichment_queues_only_deferred_leads_in_groups(monkeypatch):
 
 def test_deferred_enrichment_keeps_delivered_contact_when_crawl_fails_or_finds_a_dead_email(monkeypatch):
     stored = {}
-    monkeypatch.setattr(de, "_load", lambda tenant, ids: [{"id": "good", "email": "hi@good.com"}, {"id": "dead", "email": "hi@dead.com"}, {"id": "fail", "email": "hi@fail.com"}])
+    monkeypatch.setattr(de, "_load", lambda tenant, ids: [{"id": "good", "email": "hi@good.com"}, {"id": "dead", "email": "hi@dead.com"}, {"id": "fail", "email": "hi@fail.com"}, {"id": "known", "_already_read": True}])
     _verifier(monkeypatch, {"new@good.com": "valid", "new@dead.com": "invalid"}, [])
 
     async def enrich(leads, **kw):
@@ -67,9 +67,20 @@ def test_deferred_enrichment_keeps_delivered_contact_when_crawl_fails_or_finds_a
         stored[lead_id] = lead
     monkeypatch.setattr(enrichment_layer, "enrich", enrich)
     monkeypatch.setattr(persistence_layer, "upsert_enrichment", save)
-    out = asyncio.run(de.run({"tenant_id": "t1", "lead_ids": ["good", "dead", "fail", "other-tenant"]}))
-    assert out == {"ok": True, "enriched": 2, "failed": 1, "skipped": 1}
+    out = asyncio.run(de.run({"tenant_id": "t1", "lead_ids": ["good", "dead", "fail", "known", "other-tenant"]}))
+    assert out == {"ok": True, "enriched": 2, "failed": 1, "reused": 1, "skipped": 1}
     assert stored["good"]["email"] == "new@good.com" and stored["dead"]["email"] == "hi@dead.com" and "fail" not in stored
+
+
+def test_a_website_read_lately_for_another_customer_is_not_read_again(fake_supabase, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr("app.memory.supabase_client.get_supabase", lambda: fake_supabase)
+    ago = lambda days: (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()  # noqa: E731
+    facts = {"fresh": (True, 3), "old": (True, 40), "failed": (False, 3), "never": None}
+    fake_supabase.store["lead_assignments"] = [{"tenant_id": "t1", "lead_id": k} for k in facts]
+    fake_supabase.store["leads_global"] = [{"id": k, "website": "https://a.example"} for k in facts]
+    fake_supabase.store["enrichment"] = [{"lead_id": k, "enrichment_ok": v[0], "extracted_at": ago(v[1])} for k, v in facts.items() if v]
+    assert {x["id"] for x in de._load("t1", list(facts)) if x.get("_already_read")} == {"fresh"}
 
 
 def test_source_health_adds_up_locations_and_keeps_the_error():

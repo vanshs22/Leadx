@@ -5,10 +5,10 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"
 TOOLS="${TOOLS:-/projects/sandbox/.tools}"; PB="${PG_BIN:-$TOOLS/pgenv/bin}"; PGREST="${POSTGREST:-$TOOLS/postgrest}"
-# STACK=1, 2, ... runs another complete stack beside the first one, with its own ports, database files and logs.
+# Ports stay below 32768: above it Linux gives them to outgoing connections. STACK=1, 2, ... runs another complete stack beside the first one, with its own ports, database files and logs.
 N="${STACK:-0}"; if [ "$N" != 0 ]; then TOOLS="$TOOLS/stack$N"; mkdir -p "$TOOLS"; fi
-PY="${PY:-python3}"; PGPORT="${PGPORT:-$((54329 - N * 100))}"; RESTPORT="${RESTPORT:-$((54331 - N * 100))}"; APIPORT="${APIPORT:-$((18000 + N * 10))}"; GWPORT="${GWPORT:-$((54330 - N * 100))}"
-export VALPORT=$((54340 - N * 100)) STRIPEPORT=$((54360 - N * 100)) RZPPORT=$((54361 - N * 100)) PAGEPORT=$((18350 + N))
+PY="${PY:-python3}"; PGPORT="${PGPORT:-$((24329 - N * 100))}"; RESTPORT="${RESTPORT:-$((24331 - N * 100))}"; APIPORT="${APIPORT:-$((18000 + N * 10))}"; GWPORT="${GWPORT:-$((24330 - N * 100))}"
+export PGPORT VALPORT=$((24340 - N * 100)) STRIPEPORT=$((24360 - N * 100)) RZPPORT=$((24361 - N * 100)) PAGEPORT=$((18350 + N))
 RUNAS=(); [ "$(id -u)" = 0 ] && RUNAS=(setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp)
 export JWT_SECRET="${JWT_SECRET:-local-test-jwt-secret-0123456789abcdef0123456789}"
 PSQL=("$PB/psql" -h 127.0.0.1 -p "$PGPORT" -U postgres -q -v ON_ERROR_STOP=1)

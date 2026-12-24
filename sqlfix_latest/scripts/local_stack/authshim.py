@@ -7,7 +7,7 @@ import psycopg2
 import jwt  # PyJWT
 
 SECRET = os.environ["JWT_SECRET"]
-DSN = f"host=127.0.0.1 port={os.environ.get('PGPORT', '54329')} user=postgres dbname=leadx_e2e"
+DSN = f"host=127.0.0.1 port={os.environ.get('PGPORT', '24329')} user=postgres dbname=leadx_e2e"
 
 
 def _db():

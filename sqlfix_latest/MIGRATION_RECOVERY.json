@@ -470,6 +470,13 @@
       "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
       "rollback": "drop trigger trg_assign_in_turn and set leadx_limits.max_customers_per_lead to NULL; the columns can stay",
       "probes": []
+    },
+    "20261225000400_leadx_shared_clock.sql": {
+      "existing_data": "adds one empty table, one column with a default and functions; no existing row is read or changed while it is applied. Later, the candidates left over in a completed order are deleted and counted",
+      "validation": "applied to a throwaway Postgres with the full chain, then scripts/local_stack/capacity_e2e.py and e2e.py passed",
+      "recovery": "the migration runs in one transaction, so a failure leaves everything as it was; re-run",
+      "rollback": "drop function leadx_clock_due and table worker_clock; workers then use their own clocks",
+      "probes": []
     }
   },
   "limitations": [

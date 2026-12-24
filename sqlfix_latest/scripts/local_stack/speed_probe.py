@@ -5,7 +5,7 @@ from e2e_lib import *
 N = int(os.getenv("SPEED_TARGET", "10")); IND = os.getenv("SPEED_INDUSTRY", "dentist"); LOC = os.getenv("SPEED_LOCATION", "Austin, TX")
 admin = seed_admin(); T = seed_tenant("Speed Probe"); ca = client(admin["token"]); client(T["token"], T["tenant_id"]).post(f"/crm/{T['tenant_id']}/setup")
 import psycopg2
-_pg = psycopg2.connect(host="127.0.0.1", port=int(os.environ.get("PGPORT", "54329")), user="postgres", dbname="leadx_e2e"); _pg.autocommit = True
+_pg = psycopg2.connect(host="127.0.0.1", port=int(os.environ.get("PGPORT", "24329")), user="postgres", dbname="leadx_e2e"); _pg.autocommit = True
 def _commits():
     c = _pg.cursor(); c.execute("select xact_commit from pg_stat_database where datname='leadx_e2e'"); return c.fetchone()[0]
 c0 = _commits()

@@ -200,7 +200,25 @@ def _handle_queue_failure(worker_id: str, job_id: str | None = None) -> None:
 def _worker_id() -> str:
     # Compose supplies a stable identity so a bounded container restart does
     # not leave the control plane with a new logical worker every time.
-    return os.getenv("WORKER_ID", "").strip() or f"{socket.gethostname()}:{os.getpid()}"
+    # The host name is the container's id: it survives a restart, and keeps copies made with "--scale worker=4" apart.
+    name = os.getenv("WORKER_ID", "").strip()
+    return f"{name}:{socket.gethostname()}" if name else f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _due(cron: list[tuple[str, float, dict]], last: dict[str, float], now: float, forced: set[str]) -> set[str]:
+    """Timed jobs to start now. The database holds one clock for all workers; without it (older database, outage) this worker's own clock counts."""
+    mine = {kind for kind, interval, _ in cron if now - last[kind] >= interval}
+    try:
+        from app.memory.supabase_client import get_supabase
+        due = set(get_supabase().rpc("leadx_clock_due", {"p_every": {kind: interval for kind, interval, _ in cron}}).execute().data or [])
+    except Exception as exc:
+        logger.warning("shared clock unavailable, using this worker's own: %s", type(exc).__name__)
+        due = mine
+    due |= forced
+    forced.clear()
+    for kind in due:
+        last[kind] = now
+    return due
 
 
 def _reconcile_pipeline_run_failure(job: dict, error: str) -> None:
@@ -380,12 +398,14 @@ async def _housekeeping() -> None:
     ]
     started_at = time.monotonic()
     last: dict[str, float] = {kind: started_at for kind, _, _ in cron}
+    forced: set[str] = set()
     # Reaping is due immediately after boot. Reverification is deliberately NOT
     # forced on every deploy because it consumes provider credits. The persisted
     # queue schedule remains the source of truth; operators can opt into a boot
     # sweep explicitly when needed.
     if os.getenv("REVERIFY_ON_BOOT", "false").lower() in ("1", "true", "yes"):
         last["leads.reverify"] = started_at - REVERIFY_INTERVAL
+        forced.add("leads.reverify")  # on this boot, whatever the shared clock says
     last_reap = started_at - REAP_INTERVAL
     cron_enabled = os.getenv("WORKER_INTERNAL_CRON", "true").lower() in ("1", "true", "yes")
     while not _shutdown.is_set():
@@ -426,10 +446,10 @@ async def _housekeeping() -> None:
                         outcome="optional_failure",
                     )
         if cron_enabled:
-            for kind, interval, payload in cron:
-                if now - last[kind] < interval:
+            due = await asyncio.to_thread(_due, cron, last, now, forced)
+            for kind, _, payload in cron:
+                if kind not in due:
                     continue
-                last[kind] = now
                 if not _cron_entry_is_admissible(kind, payload):
                     emit_telemetry(
                         logger, logging.WARNING, "cron.skipped_missing_scope",
