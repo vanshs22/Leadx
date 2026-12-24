@@ -14054,4 +14054,14 @@ GRANT EXECUTE ON FUNCTION public.leadx_customer_health(integer) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
 
+-- ============================================================================
+-- CANONICAL MIGRATION 65: 20261226000200_leadx_index_cleanup.sql
+-- ============================================================================
+
+-- Two indexes of 20261225000300 already existed as idx_schedules_due_runtime and idx_schedules_tenant_runtime. No data is touched.
+DROP INDEX IF EXISTS public.idx_campaign_schedules_due;
+DROP INDEX IF EXISTS public.idx_campaign_schedules_tenant;
+
+ALTER FUNCTION public.leadx_extra_used(integer, integer, integer, integer) SET search_path = public;
+
 COMMIT;

@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **64 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **65 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -44,3 +44,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261225000300_leadx_automatic_leads.sql` — automatic leads per customer, at most 5 customers per business, least-sold first, new leads to teammates in turn. Additive; sets the shared-lead limit to 5 where none was set.
 - `20261225000400_leadx_shared_clock.sql` — one clock for all workers, so timed jobs run once per interval; leftover candidates of completed orders are deleted and counted.
 - `20261226000100_leadx_support_and_launch.sql` — records of read-only support views; customer health also shows signup, first lead, paying and provider cost.
+- `20261226000200_leadx_index_cleanup.sql` — removes two indexes of `20261225000300` that already existed under other names; fixed search path for `leadx_extra_used`. No data is touched.
