@@ -99,6 +99,8 @@ def main() -> None:
     block = [x for n, x in enumerate(rows) if n % 100 == 11]
     own = [x for n, x in enumerate(rows) if n % 100 == 13]
     sb.table("global_opt_out").delete().like("phone_normalized", "212%").execute()  # left by an earlier run
+    for pattern in ("Practice %", "Register Practice %"):  # saved businesses of an earlier run would be sold already
+        sb.table("leads_global").delete().like("name", pattern).execute()
     for i in range(0, len(out), 1000):
         sb.table("global_opt_out").insert([{"phone_normalized": x["phone_normalized"]} for x in out[i:i + 1000]]).execute()
         sb.table("suppression_list").insert([{"tenant_id": big, "domain": x["website_domain"]} for x in block[i:i + 1000] if x["website_domain"]]).execute()
@@ -135,6 +137,8 @@ def main() -> None:
         assert not {x["website"] for x in file if x["website"]} & {x["website"] for x in block}, "delivered a blocked business"
         assert count("contacts", tenant_id=big) == SIZE and count("lead_assignments", tenant_id=big, crm_status="saved") == SIZE
 
+        # A business sold in the last 14 days is not sold again, so the big customer's purchases are moved 20 days back.
+        sb.table("lead_assignments").update({"delivered_at": (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()}).eq("tenant_id", big).execute()
         q = order(small, 2000, "over-quota")
         q = wait(q, lambda r: r["status"] == "quota", 120)
         assert q["delivered"] == 950, q["delivered"]                 # 1,000 a month, 50 used above
@@ -149,12 +153,18 @@ def main() -> None:
         assert r["adds_up"] and r["waiting"] == 0 and r["short_by"] > 0 and r["already_yours"] >= 2050 and count("lead_assignments", tenant_id=small) == 2050 + every["delivered"], r
         print("quota stop and resume: ok")
 
+        # the register's three were also handed out with the last TX order
+        sb.table("lead_assignments").update({"delivered_at": (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()}).eq("tenant_id", small).execute()
         g = bo.create(tenant(10), key="register", created_by="test", vertical="dentist", country="US", region="WA", city=None, require_contact="phone", requested=3, fill_in=False)
         assert wait(g, lambda r: r["status"] == "completed", 120)["delivered"] == 3
         ids = [a["lead_id"] for a in sb.table("lead_assignments").select("lead_id").eq("tenant_id", g["tenant_id"]).execute().data]
         owners = {e["owner_name"] for e in sb.table("enrichment").select("owner_name").in_("lead_id", ids).execute().data}
         assert owners == {f"Alex Owner{n}" for n in range(3)}, owners
         print("register top-up with owner names: ok")
+
+        b = wait(order(tenant(100), 100, "from-bank"), lambda r: r["status"] == "completed", 120)
+        assert b["delivered"] == 100 and b["scanned"] == 0, b  # saved businesses were enough: no source was read
+        print("saved businesses first: ok")
     finally:
         w.kill()
     print("ALL PASSED")

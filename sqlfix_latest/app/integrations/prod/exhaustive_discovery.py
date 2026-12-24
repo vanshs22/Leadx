@@ -91,9 +91,13 @@ def _searched_recently(vertical: str, source: str, location: str, query: str) ->
     try:
         from app.memory.supabase_client import get_supabase
         since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - SEARCH_MEMORY_DAYS * 86400))
-        return bool(get_supabase().table("global_discovery_coverage").select("id").match(
+        rows = get_supabase().table("global_discovery_coverage").select("id,page_reached,calls_saved").match(
             {"vertical_key": vertical.strip().lower(), "source": source, "location_key": location.strip().lower(), "query_key": query.strip().lower()[:1000]}
-        ).eq("exhausted", True).gte("last_run_at", since).limit(1).execute().data)
+        ).eq("exhausted", True).gte("last_run_at", since).limit(1).execute().data
+        if rows:  # the pages it would have paid for again
+            get_supabase().table("global_discovery_coverage").update(
+                {"calls_saved": int(rows[0].get("calls_saved") or 0) + max(1, int(rows[0].get("page_reached") or 0))}).eq("id", rows[0]["id"]).execute()
+        return bool(rows)
     except Exception as exc:
         logger.debug("search memory unavailable: %s", type(exc).__name__)
         return False
@@ -111,14 +115,16 @@ def _saved_places(vertical: str, location: str) -> list[dict]:
 
 
 @to_async
-def _record_global_coverage(vertical: str, source: str, location: str, query: str, *, page_reached: int, raw_found: int, unique_new: int, exhausted: bool, error: str | None = None) -> None:
+def _record_global_coverage(vertical: str, source: str, location: str, query: str, *, page_reached: int, raw_found: int, unique_new: int, exhausted: bool, error: str | None = None, calls: int = 0) -> None:
     """Persist source/geo/query frontier globally so later tenants reuse coverage."""
     try:
         from app.memory.supabase_client import get_supabase
         sb = get_supabase()
         key = {"vertical_key": (vertical or "").strip().lower(), "source": source, "location_key": (location or "").strip().lower(), "query_key": (query or "").strip().lower()[:1000]}
-        existing = sb.table("global_discovery_coverage").select("id,runs,raw_found,unique_new_found,page_reached,exhausted").match(key).limit(1).execute().data or []
+        existing = sb.table("global_discovery_coverage").select("id,runs,raw_found,unique_new_found,page_reached,exhausted,calls").match(key).limit(1).execute().data or []
         payload = {**key, "page_reached": max(page_reached, int(existing[0].get("page_reached") or 0)) if existing else page_reached, "raw_found": (int(existing[0].get("raw_found") or 0)+raw_found) if existing else raw_found, "unique_new_found": (int(existing[0].get("unique_new_found") or 0)+unique_new) if existing else unique_new, "runs": (int(existing[0].get("runs") or 0)+1) if existing else 1, "exhausted": bool(exhausted), "exhausted_at": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat() if exhausted else None, "last_run_at": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(), "last_error": error}
+        if calls:
+            payload["calls"] = (int(existing[0].get("calls") or 0) if existing else 0) + calls
         if existing: sb.table("global_discovery_coverage").update(payload).eq("id", existing[0]["id"]).execute()
         else: sb.table("global_discovery_coverage").insert(payload).execute()
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
@@ -317,6 +323,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
         raw_found_q = 0
         unique_new_q = 0
         terminated_exhausted = False
+        calls_before = calls
         while True:
             if configured > 0 and page > configured:
                 terminated_exhausted = True  # as deep as searches go
@@ -363,7 +370,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
             previous_page_keys = page_keys
             page += 1
             await asyncio.sleep(float(os.getenv("DISCOVERY_PAGE_DELAY", "0.35")))
-        await _record_global_coverage(industry, "maps_serper", location, q, page_reached=max(0,page-1), raw_found=raw_found_q, unique_new=unique_new_q, exhausted=terminated_exhausted)
+        await _record_global_coverage(industry, "maps_serper", location, q, page_reached=max(0,page-1), raw_found=raw_found_q, unique_new=unique_new_q, exhausted=terminated_exhausted, calls=calls - calls_before)
     return RouteBatch(out, contract={"contract_version": "leadx-route-result-v1", "source": "maps_serper",
                                       "source_family": "local", "actual_result_count": len(out),
                                       "exhausted": not route_events, "calls": calls}, route_events=route_events)

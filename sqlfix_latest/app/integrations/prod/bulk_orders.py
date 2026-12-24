@@ -85,12 +85,13 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
     clean = {k: str(raw[k]).replace("\x00", "").strip() for k in ("street", "city", "postcode") if raw.get(k)}
     lead = {
         "name": name, "phone_normalized": phone, "phone_e164": e164, "website": website, "website_domain": domain, "email": email,
-        "address": ", ".join(x for x in (clean.get("street"), clean.get("city"), region, clean.get("postcode")) if x)[:500] or None,
+        "address": raw.get("address") or ", ".join(x for x in (clean.get("street"), clean.get("city"), region, clean.get("postcode")) if x)[:500] or None,
         "city": clean.get("city"), "state": region, "category": vertical, "source": raw.get("source") or "overture",
-        "source_url": raw.get("source_url") or f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}",
+        "source_url": raw.get("source_url") or (None if raw.get("source") not in (None, "overture") else f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}"),
         "owner_name": raw.get("owner_name"),
         "fingerprint": fingerprint(name, e164, website),
         "raw_data": {"source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
+                     **({"searched": raw["searched"]} if raw.get("searched") else {}),
                      "social_links": {s["platform"]: s["url"] for s in map(classify_social, raw.get("socials") or []) if s}},
     }
     if not domain and not phone:
@@ -147,16 +148,46 @@ def _save_items(order: dict, raws: list[dict]) -> None:
         _sb().table("bulk_order_items").upsert(rows[i:i + 1000], on_conflict="order_id,source_id", ignore_duplicates=True, returning="minimal").execute()
 
 
+async def _maps_places(order: dict, short: int) -> list[dict]:
+    """Serper Maps, paid and so last: only for what saved and free businesses did not cover, and only with a key."""
+    from app.integrations.prod.continuous_discovery import expand_queries
+    from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES, serper_maps_exhaustive
+    from app.integrations.prod.key_pool import has_key
+    if not await has_key("serper"):
+        return []
+    country = next((name.title() for name, code in COUNTRY_NAMES.items() if code == order["country"]), order["country"])
+    location = ", ".join(x for x in (order.get("city"), order.get("region"), country) if x)
+    try:
+        rows = await serper_maps_exhaustive(order["vertical"], location, expand_queries(order["vertical"]),
+                                            max_calls=-(-short // 10) * 2, country=order["country"])
+    except Exception as exc:  # the order still gets everything the other sources found
+        logger.warning("maps top-up failed for order %s: %s", order["id"], type(exc).__name__)
+        return []
+    return [{"id": r.get("google_place_id") or r["fingerprint"], "source": "maps_serper", "name": r.get("name"),
+             "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "address": r.get("address"),
+             "city": r.get("city"), "region": r.get("state"), "source_url": r.get("website"),
+             "searched": (r.get("raw_data") or {}).get("searched")} for r in rows]
+
+
 async def _find(order: dict) -> dict:
-    """Read the next page of the source. A repeat after a crash reads the same page, and rows that exist are left alone."""
+    """Saved businesses first, then the next page of the free sources, then Maps. A repeat after a crash reads the same page,
+    and rows that exist are left alone."""
     need = order["requested"] - order["delivered"]
     size = need + need // 3 + 300
+    waiting = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_from_bank", {"p_order_id": order["id"], "p_n": size}).execute())).data or 0
+    if waiting >= need:  # enough saved already: no source is read
+        await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
+        change = {"status": "delivering", "updated_at": _now()}
+        await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
+        return {**order, **change}
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
     raws = await country_places(order["vertical"], order["country"], order.get("region"), order.get("city"), order["require_contact"],
                                 offset=order["scanned"], limit=size)
     done = len(raws) < size
     if done:  # map data is used up, so top up from state and national registers
         raws += await register_places(order["vertical"], order["country"], order.get("region"), order.get("city"))
+        if waiting + len(raws) < need:
+            raws += await _maps_places(order, need - waiting - len(raws))
     await asyncio.to_thread(_save_items, order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
     change = {"scanned": order["scanned"] + len(raws), "source_done": done, "status": "delivering", "updated_at": _now()}

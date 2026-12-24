@@ -40,3 +40,10 @@ def test_saving_again_fills_gaps_and_keeps_closed_and_sources(monkeypatch):
 def test_social_page_is_not_a_shared_website(monkeypatch):
     fake = _save(monkeypatch, _lead("a", "Asha Salon", website_domain="facebook.com"), _lead("b", "Ravi Salon", website_domain="facebook.com"))
     assert len(fake.rows("leads_global")) == 2
+
+
+def test_saved_lead_keeps_its_country():
+    from app.layers.persistence_layer import _with_country
+    assert _with_country({"phone_e164": "+919876543210"})["country"] == "IN"
+    assert _with_country({"phone_e164": "+12122000001", "raw_data": {"country": "CA"}})["country"] == "CA"
+    assert "country" not in _with_country({"phone_normalized": "2122000001"})

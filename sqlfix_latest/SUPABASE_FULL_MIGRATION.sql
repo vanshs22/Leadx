@@ -14106,7 +14106,7 @@ CREATE TRIGGER trg_order_offer BEFORE INSERT ON public.bulk_orders FOR EACH ROW 
 
 -- Why each business may not go to this customer now; NULL means it may. Reads only: a sale must hold the lock that leadx_lead_reuse_ok takes.
 CREATE OR REPLACE FUNCTION public.leadx_reuse_reasons(p_leads uuid[], p_tenant_id uuid, p_offer text)
-RETURNS TABLE (lead_id uuid, reason text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+RETURNS TABLE (lead_id uuid, reason text) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public SET jit = off AS $$
   SELECT g.id, CASE
       WHEN g.business_status LIKE '%CLOSED%' THEN 'closed'
       WHEN EXISTS (SELECT 1 FROM global_opt_out o WHERE o.phone_normalized = g.phone_normalized)
@@ -14124,7 +14124,7 @@ RETURNS TABLE (lead_id uuid, reason text) LANGUAGE sql STABLE SECURITY DEFINER S
       WHEN sold.last_at > now() - make_interval(days => l.min_gap_days) THEN 'sold_recently'
     END
     FROM unnest(p_leads) x(id) JOIN leads_global g ON g.id = x.id
-    LEFT JOIN leadx_limits l ON true
+    LEFT JOIN (SELECT * FROM leadx_limits LIMIT 1) l ON true  -- one row; said so, or it is planned as thousands
     CROSS JOIN LATERAL (
       SELECT count(DISTINCT s.tenant_id) AS customers, count(DISTINCT s.tenant_id) FILTER (WHERE s.same) AS same,
              count(DISTINCT s.tenant_id) FILTER (WHERE s.at > now() - make_interval(days => l.window_days)) AS recent,
@@ -14138,7 +14138,7 @@ $$;
 
 -- The same answer for one business, and nobody else can sell it until this transaction ends.
 CREATE OR REPLACE FUNCTION public.leadx_lead_reuse_ok(p_lead_id uuid, p_tenant_id uuid, p_offer text DEFAULT NULL)
-RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET jit = off AS $$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(p_lead_id::text, 0));
   RETURN (SELECT r.reason FROM leadx_reuse_reasons(ARRAY[p_lead_id], p_tenant_id, p_offer) r);
@@ -14197,9 +14197,11 @@ BEGIN
 END $$;
 
 -- Fill the waiting list of an order up to p_n businesses from the bank. Returns how many wait afterwards, so a repeat after a crash adds nothing.
+-- The reuse rules ask who already has a business, once for every business looked at.
+CREATE INDEX IF NOT EXISTS idx_assignments_lead ON public.lead_assignments (lead_id);
 CREATE INDEX IF NOT EXISTS idx_leads_global_bank ON public.leads_global (lower(category), (raw_data->>'country'), lower(city));
 CREATE OR REPLACE FUNCTION public.leadx_bulk_from_bank(p_order_id uuid, p_n integer)
-RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET jit = off AS $$
 DECLARE
   o public.bulk_orders%ROWTYPE;
   v_ids uuid[]; v_waiting integer; v_seq integer; v_new integer; v_at integer := 0; v_step integer;
@@ -14262,6 +14264,9 @@ BEGIN
                                  || ARRAY(SELECT g.id FROM leads_global g WHERE g.phone_normalized = i.lead->>'phone_normalized'))) AS sold
       FROM bulk_order_items i WHERE i.order_id = p_order_id AND i.state = 'waiting') x;
   PERFORM set_config('enable_nestloop', 'off', true);
+  -- A business already listed from the bank is not listed again when a source returns it.
+  DELETE FROM bulk_order_items i WHERE i.order_id = p_order_id AND i.state = 'waiting' AND i.source_id NOT LIKE 'bank:%'
+     AND i.lead->>'fingerprint' IN (SELECT k.lead->>'fingerprint' FROM bulk_order_items k WHERE k.order_id = p_order_id AND k.source_id LIKE 'bank:%');
   UPDATE bulk_order_items b SET seq = v_first + r.place::int - 1
     FROM unnest(v_ids) WITH ORDINALITY AS r(source_id, place)
    WHERE b.order_id = p_order_id AND b.source_id = r.source_id AND b.seq <> v_first + r.place::int - 1;
@@ -14272,7 +14277,7 @@ END $$;
 
 -- Same function as before, with the reuse rules, the seller category and no merge by phone alone.
 CREATE OR REPLACE FUNCTION public.leadx_bulk_deliver(p_order_id uuid, p_limit integer DEFAULT 500)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public SET jit = off AS $$
 DECLARE
   o public.bulk_orders%ROWTYPE;
   v_period date := date_trunc('month', now())::date;

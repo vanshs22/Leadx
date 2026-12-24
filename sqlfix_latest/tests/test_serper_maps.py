@@ -105,3 +105,24 @@ def test_a_recent_search_costs_nothing_and_returns_saved_places(monkeypatch):
     monkeypatch.setattr(maps, "_saved_places", saved)
     monkeypatch.setattr(maps, "_searched_recently", recent)
     assert [r["name"] for r in _run()] == ["Kept"] and not seen
+
+
+def test_list_order_top_up_keeps_address_and_search(monkeypatch):
+    from app.integrations.prod import bulk_orders as bo
+    asked = {}
+
+    async def has_key(provider):
+        return True
+
+    async def places(vertical, location, queries, max_calls=None, country=None):
+        asked.update(location=location, max_calls=max_calls, country=country)
+        return [maps._normalize({"title": "Asha Dental", "phoneNumber": "098765 43210", "address": "4 MG Road, Pune, Maharashtra 411001"},
+                                vertical, location, "maps_serper", country)]
+
+    monkeypatch.setattr(key_pool, "has_key", has_key)
+    monkeypatch.setattr(maps, "serper_maps_exhaustive", places)
+    (raw,) = asyncio.run(bo._maps_places({"id": "o", "vertical": "dentist", "country": "IN", "region": None, "city": "Pune"}, 35))
+    assert asked == {"location": "Pune, India", "max_calls": 8, "country": "IN"}
+    lead = bo.to_lead(raw, "dentist", "IN")
+    assert lead["phone_e164"] == "+919876543210" and lead["address"] == "4 MG Road, Pune, Maharashtra 411001"
+    assert lead["raw_data"]["searched"] == "pune, india" and lead["source"] == "maps_serper"

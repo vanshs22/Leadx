@@ -105,10 +105,9 @@ def _load_global_inventory_candidates(tenant_id: str, vertical: str, geo: list, 
             if str(row.get("tenant_id")) == str(tenant_id)
             and str(row.get("status") or "new").lower() not in {"rejected", "expired"}
         }
-        # A current contact on any assignment is a cooldown for shared reuse;
-        # an exclusive_until timestamp is an active campaign lock.
+        # A current contact on any assignment is a cooldown for shared reuse. Exclusivity
+        # depends on what the buyer sells, so it is decided when the lead is assigned.
         recent_contacts = {}
-        active_campaigns = set()
         holders: dict[str, set] = {}
         now = datetime.now(timezone.utc)
         for row in assignments:
@@ -127,14 +126,6 @@ def _load_global_inventory_candidates(tenant_id: str, vertical: str, geo: list, 
                         recent_contacts[lead_id] = contacted
                 except (TypeError, ValueError):
                     pass
-            try:
-                lock = datetime.fromisoformat(str(row.get("exclusive_until")).replace("Z", "+00:00"))
-                if lock.tzinfo is None:
-                    lock = lock.replace(tzinfo=timezone.utc)
-                if lock > now:
-                    active_campaigns.add(lead_id)
-            except (TypeError, ValueError):
-                pass
 
         reuse_days = int(os.getenv("ENRICHMENT_REUSE_DAYS", "14"))
         cooldown_days = int(os.getenv("DORMANT_COOLDOWN_DAYS", "30"))
@@ -142,7 +133,7 @@ def _load_global_inventory_candidates(tenant_id: str, vertical: str, geo: list, 
         seen: set[str] = set()
         for source in rows:
             lead_id = str(source.get("id") or "")
-            if not lead_id or lead_id in own_active or lead_id in active_campaigns:
+            if not lead_id or lead_id in own_active:
                 continue
             candidate = dict(source)
             if lead_id in recent_contacts:

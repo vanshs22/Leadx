@@ -101,9 +101,24 @@ def _candidates(sb, payloads: list[dict]) -> list[dict]:
     return list(rows.values())
 
 
+def _with_country(lead: dict) -> dict:
+    """Saved leads are offered to later orders by country; an international number says which one it is."""
+    raw = dict(lead.get("raw_data") or {})
+    phone = str(lead.get("phone_e164") or lead.get("phone_normalized") or "")
+    if not raw.get("country") and phone.startswith("+"):
+        import phonenumbers
+        try:
+            region = phonenumbers.region_code_for_number(phonenumbers.parse(phone))
+        except phonenumbers.NumberParseException:
+            region = None
+        if region:
+            raw["country"] = region
+    return raw
+
+
 def _global_payload(lead: dict, *, discovered: bool = False) -> dict:
     lead=_fill_geo_fields(lead); now=datetime.now(timezone.utc).isoformat()
-    return {"fingerprint":lead.get("fingerprint"),"phone_normalized":lead.get("phone_normalized"),"phone_e164":lead.get("phone_e164"),"name":lead.get("name") or lead.get("company_name") or "","name_normalized":(lead.get("name") or lead.get("company_name") or "").lower().strip(),"address":lead.get("address"),"city":lead.get("city"),"state":lead.get("state"),"website":lead.get("website"),"website_domain":lead.get("website_domain"),"category":lead.get("category") or lead.get("industry"),"business_status":_status(lead.get("business_status")),"google_rating":lead.get("google_rating"),"review_count":lead.get("review_count") or 0,"google_place_id":lead.get("google_place_id"),"source":lead.get("source","google_maps_serper"),"raw_data":lead.get("raw_data") or {},"source_provenance":{src:{"url":lead.get("source_url"),"first_seen_at":now} for src in (lead.get("sources_hit") or [lead.get("source") or "unknown"])},"last_discovered_at":now if discovered else lead.get("last_discovered_at"),"updated_at":now}
+    return {"fingerprint":lead.get("fingerprint"),"phone_normalized":lead.get("phone_normalized"),"phone_e164":lead.get("phone_e164"),"name":lead.get("name") or lead.get("company_name") or "","name_normalized":(lead.get("name") or lead.get("company_name") or "").lower().strip(),"address":lead.get("address"),"city":lead.get("city"),"state":lead.get("state"),"website":lead.get("website"),"website_domain":lead.get("website_domain"),"category":lead.get("category") or lead.get("industry"),"business_status":_status(lead.get("business_status")),"google_rating":lead.get("google_rating"),"review_count":lead.get("review_count") or 0,"google_place_id":lead.get("google_place_id"),"source":lead.get("source","google_maps_serper"),"raw_data":_with_country(lead),"source_provenance":{src:{"url":lead.get("source_url"),"first_seen_at":now} for src in (lead.get("sources_hit") or [lead.get("source") or "unknown"])},"last_discovered_at":now if discovered else lead.get("last_discovered_at"),"updated_at":now}
 
 @to_async
 def upsert_global(lead: dict) -> Optional[str]:

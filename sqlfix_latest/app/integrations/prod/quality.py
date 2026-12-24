@@ -6,6 +6,7 @@ from __future__ import annotations
 from app.services.aio import aexec, offload, to_async
 import logging
 import os
+import re
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
@@ -485,12 +486,6 @@ async def assign_lead(
         if not contact_ok(candidate, load_policy(tenant_id)):
             return {"assigned": False, "reason": "no_verified_contact"}
 
-    try:
-        if (await aexec(sb.rpc("leadx_lead_is_full", {"p_lead_id": str(lead_id), "p_tenant_id": str(tenant_id)}))).data is True:
-            return {"assigned": False, "reason": "shared_limit"}
-    except Exception:  # a sharing preference, not a safety rule: delivery goes on without it
-        logger.warning("shared lead limit could not be read", exc_info=True)
-
     # 9.0: a run-level atomic slot prevents retries/concurrent workers from
     # delivering more than the explicit "Total leads this run" target.
     run_slot_claimed = False
@@ -590,6 +585,16 @@ async def assign_lead(
         if run_slot_claimed:
             await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id}))
         return {"assigned": False, "reason": "exclusivity_conflict"}
+
+    try:  # reuse rules. An early answer only: the database checks again as it saves the assignment.
+        refused = (await aexec(sb.rpc("leadx_lead_reuse_ok", {"p_lead_id": str(lead_id), "p_tenant_id": str(tenant_id), "p_offer": resolved_offer}))).data
+    except Exception:
+        refused = None
+        logger.warning("lead reuse rules could not be read", exc_info=True)
+    if isinstance(refused, str) and refused:
+        if run_slot_claimed:
+            await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id}))
+        return {"assigned": False, "reason": refused}
 
     # Reserve quota atomically before the assignment write. Approved discovery
     # requests already hold a monthly reservation, so they MUST consume that
@@ -695,7 +700,8 @@ async def assign_lead(
                     (await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id})))
             except Exception:
                 logger.critical("quota release failed after assignment error tenant=%s lead=%s", tenant_id, lead_id, exc_info=True)
-        return {"assigned": False, "reason": str(e)}
+        rule = re.search(r"leadx_reuse:(\w+)", str(e))
+        return {"assigned": False, "reason": rule.group(1) if rule else str(e)}
 
     # Usage was already incremented atomically by reserve_tenant_lead_slot.
 
