@@ -96,7 +96,7 @@ async def notify(
         try:
             from app.integrations.prod.alerts import notify as alert_notify
 
-            await alert_notify(f"[LeadX] {title}", body or title)
+            await alert_notify(f"[Acelune] {title}", body or title)
         except Exception:
             logger.warning("critical alert fan-out failed", exc_info=True)
     return nid

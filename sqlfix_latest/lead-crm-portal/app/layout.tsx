@@ -12,10 +12,10 @@ const description = "High-signal lead intelligence and revenue workspace";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: { default: "LeadX — Revenue Intelligence", template: "%s | LeadX" },
+  title: { default: "Acelune — Revenue Intelligence", template: "%s | Acelune" },
   description,
-  openGraph: { type: "website", siteName: "LeadX", title: "LeadX — Revenue Intelligence", description },
-  twitter: { card: "summary_large_image", title: "LeadX — Revenue Intelligence", description },
+  openGraph: { type: "website", siteName: "Acelune", title: "Acelune — Revenue Intelligence", description },
+  twitter: { card: "summary_large_image", title: "Acelune — Revenue Intelligence", description },
 };
 
 export const viewport: Viewport = {

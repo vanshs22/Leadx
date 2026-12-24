@@ -171,7 +171,7 @@ export default function SettingsPage() {
 
         <Panel id="settings-scoring" title="Scoring preferences" actions={<FreshnessNote label="Configuration status" detail="read-only here" />}>
           <div className="space-y-3">
-            <p className="text-[0.8125rem] leading-6 text-ink-muted">Lead ranking weights are managed per ICP by an operator. This workspace view does not expose an ICP selector or a read endpoint, so LeadX will not imply that these values are editable here.</p>
+            <p className="text-[0.8125rem] leading-6 text-ink-muted">Lead ranking weights are managed per ICP by an operator. This workspace view does not expose an ICP selector or a read endpoint, so Acelune will not imply that these values are editable here.</p>
             <UnavailableNote label="ICP scoring editor">Ask your operator to update weights for a specific ICP.</UnavailableNote>
           </div>
         </Panel>

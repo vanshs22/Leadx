@@ -28,7 +28,7 @@ def tunnel_hostname(deadline_s: float = 180.0, fetch=httpx.get, sleep=time.sleep
 
 
 def render(host: str | None, demo: str) -> str:
-    lines = ["LeadX is running", ""]
+    lines = ["Acelune is running", ""]
     lines += [f"Public link (share it):  https://{host}"] if host else ["Public link: not available (tunnel did not start). Use the local link below."]
     lines += ["Local link:              http://localhost:3000", "", *(demo.splitlines() or ["Demo logins: skipped (LEADX_SEED_DEMO=0). Sign up in the portal."])]
     width = max(len(x) for x in lines) + 4

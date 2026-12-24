@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme/ThemeProvider";
+import { Logo } from "@/components/ui/Logo";
 
 /** Header and footer of the small public pages. */
 export function PublicPage({ children }: { children: React.ReactNode }) {
@@ -7,7 +8,7 @@ export function PublicPage({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-surface text-ink">
       <header className="border-b border-line bg-surface-2">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <Link href="/" className="flex items-center gap-2.5" aria-label="LeadX home"><span className="brand-mark">LX</span><span className="brand-wordmark">LeadX</span></Link>
+          <Link href="/" className="flex items-center gap-2.5" aria-label="Acelune home"><Logo /><span className="brand-wordmark">Acelune</span></Link>
           <div className="flex items-center gap-2">
             <ThemeToggle />
             <Link href="/pricing" className="btn-ghost btn-sm hidden sm:inline-flex">Pricing</Link>

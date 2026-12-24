@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { signUpWithPassword, signInWithPassword } from "@/lib/auth";
 import { acceptInvite } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
+import { Logo } from "@/components/ui/Logo";
 
 export default function AcceptInvitePage() {
   const params = useSearchParams();
@@ -64,7 +65,7 @@ export default function AcceptInvitePage() {
           className="auth-card space-y-5 lg:rounded-l-none lg:border-l-0"
         >
           <div>
-            <span className="auth-logo">LX</span>
+            <Logo size={40} />
             <h1 className="auth-title">Accept invite</h1>
             <p className="auth-copy">
               Create an account (set your password) or sign in, then you join this workspace with the role you were invited with.
@@ -150,10 +151,10 @@ export default function AcceptInvitePage() {
 /** Restrained product statement shown beside the card on large screens. */
 function AuthAside() {
   return (
-    <aside className="hidden w-[400px] shrink-0 flex-col justify-between rounded-l-xl border border-r-0 border-brand-800 bg-brand-900 p-8 text-white lg:flex" aria-label="About LeadX">
-      <div className="flex items-center gap-2.5"><span className="brand-mark ring-1 ring-white/15">LX</span><span className="font-display text-[15px] font-semibold tracking-[-0.02em]">LeadX</span></div>
+    <aside className="hidden w-[400px] shrink-0 flex-col justify-between rounded-l-xl border border-r-0 border-brand-800 bg-brand-900 p-8 text-white lg:flex" aria-label="About Acelune">
+      <div className="flex items-center gap-2.5"><Logo /><span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Acelune</span></div>
       <div>
-        <p className="font-display text-[1.375rem] font-semibold leading-snug tracking-[-0.02em]">You&apos;ve been invited to a LeadX workspace.</p>
+        <p className="font-display text-[1.375rem] font-semibold leading-snug tracking-[-0.02em]">You&apos;ve been invited to an Acelune workspace.</p>
         <p className="mt-4 text-[0.8125rem] leading-6 text-brand-100">Your role was set by the workspace admin. Once you join, you&apos;ll see the same leads, pipeline and reports as the rest of your team.</p>
       </div>
       <p className="text-xs text-brand-200">Growth intelligence for agencies and revenue teams.</p>

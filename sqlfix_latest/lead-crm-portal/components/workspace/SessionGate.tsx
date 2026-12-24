@@ -8,6 +8,7 @@ import { getTenantId, getTenantUserId, setTenant, clearTenant, isClientWorkspace
 import { beginTenantSwitch } from "@/lib/api";
 import { disposeTenant } from "@/lib/crmRealtime";
 import { SupportBanner, stopSupportView } from "@/components/workspace/SupportBanner";
+import { Logo } from "@/components/ui/Logo";
 
 const BOOTSTRAP_TIMEOUT_MS = 3500;
 
@@ -42,7 +43,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
           router.replace("/login");
           return;
         }
-        // LeadX uses its own OTP verification flow. Do not allow an unconfirmed
+        // Acelune uses its own OTP verification flow. Do not allow an unconfirmed
         // account into a tenant workspace, even when Supabase returned a session.
         if (!isLocalAuthProfile() && !session.user.email_confirmed_at) {
           const email = encodeURIComponent(session.user.email || "");
@@ -154,7 +155,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   if (error) return (
     <div className="auth-shell">
       <div className="auth-card" role="alert">
-        <span className="auth-logo">LX</span>
+        <Logo size={40} />
         <div className="eyebrow mt-5 text-brand-700 dark:text-brand-300">Workspace connection</div>
         <h1 className="auth-title !mt-1.5">Almost there</h1>
         <p className="auth-copy">{error}</p>
@@ -172,7 +173,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
     <div className="auth-shell">
       <div className="auth-card !max-w-[340px]" role="status" aria-live="polite" aria-busy="true">
         <div className="flex items-center gap-3">
-          <span className="auth-logo">LX</span>
+          <Logo size={40} />
           <div className="min-w-0">
             <p className="text-[0.875rem] font-semibold text-ink">Opening your workspace</p>
             <p className="mt-0.5 text-xs text-ink-muted">Securing your session…</p>

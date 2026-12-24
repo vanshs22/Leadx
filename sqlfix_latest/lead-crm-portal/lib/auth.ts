@@ -68,7 +68,7 @@ async function establishServerSession(session: any) {
   serverSessionAt = Date.now();
 }
 
-/** Refresh the HttpOnly LeadX session bridge from the current Supabase session. */
+/** Refresh the HttpOnly Acelune session bridge from the current Supabase session. */
 export async function renewServerSession(): Promise<boolean> {
   if (serverSessionPromise) return serverSessionPromise;
   serverSessionPromise = (async () => {

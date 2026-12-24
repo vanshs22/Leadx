@@ -14,7 +14,7 @@ function HeldReplies() {
   }
   if (!held.length && !error) return null;
   return <section className="card space-y-3 p-4" aria-label="Replies that need a client">
-    <div><h2 className="text-sm font-semibold text-ink">Which client is this reply for?</h2><p className="text-xs text-ink-muted">More than one client emailed this address, so LeadX did not guess.</p></div>
+    <div><h2 className="text-sm font-semibold text-ink">Which client is this reply for?</h2><p className="text-xs text-ink-muted">More than one client emailed this address, so Acelune did not guess.</p></div>
     {error ? <p role="alert" className="text-sm text-rust-600 dark:text-rust-300">{error}</p> : null}
     <ul className="divide-y divide-line">{held.map((r) => <li key={r.id} className="space-y-2 py-3">
       <p className="text-sm text-ink"><strong>{r.from_email}</strong> · {r.subject || "No subject"}</p>

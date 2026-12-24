@@ -95,7 +95,7 @@ export default function IntegrationsPage() {
     finally { setBusy(false); }
   }
 
-  const header = (actions?: ReactNode) => <PageHeader eyebrow="LeadX Connect" title="Integrations" description="Connect managed OAuth or your own credentials. Saved credentials are never shown again." actions={actions} meta={catalog.length ? <><FreshnessNote label="Connector catalog" detail={`${catalog.length} providers available`} /><span className="tabular-nums">{connections.length} connected</span></> : null} />;
+  const header = (actions?: ReactNode) => <PageHeader eyebrow="Acelune Connect" title="Integrations" description="Connect managed OAuth or your own credentials. Saved credentials are never shown again." actions={actions} meta={catalog.length ? <><FreshnessNote label="Connector catalog" detail={`${catalog.length} providers available`} /><span className="tabular-nums">{connections.length} connected</span></> : null} />;
   if (loading) return <div className="page">{header()}<div className="card"><LoadingRows rows={5} cols={3} /></div></div>;
   if (error) return <div className="page">{header()}<ErrorState error={error} onRetry={load} /></div>;
 
@@ -144,13 +144,13 @@ export default function IntegrationsPage() {
           <div>
             <span className="field-label">Authentication</span>
             <div className="tabs grid w-full grid-cols-2" role="group" aria-label="Authentication mode">
-              <button aria-label="Use LeadX OAuth" aria-pressed={mode === "platform"} onClick={() => setMode("platform")} className={mode === "platform" ? "tab-active" : "tab"}>LeadX OAuth</button>
+              <button aria-label="Use Acelune OAuth" aria-pressed={mode === "platform"} onClick={() => setMode("platform")} className={mode === "platform" ? "tab-active" : "tab"}>Acelune OAuth</button>
               <button aria-label="Use BYOK" aria-pressed={mode === "byok"} onClick={() => { setMode("byok"); setConfig(BYOK_FIELDS[provider] || {}); }} className={mode === "byok" ? "tab-active" : "tab"}>My BYOK</button>
             </div>
           </div>
           {mode === "byok" && <div><label htmlFor="integration-connection-name" className="field-label">Connection name</label><input id="integration-connection-name" className="input" placeholder="e.g. Sales Gmail" value={name} onChange={(e) => setName(e.target.value)} /><p className="field-hint">Optional label to tell multiple accounts apart.</p></div>}
           {mode === "byok" && Object.entries(config).map(([k, v]) => <div key={k}><label htmlFor={`integration-field-${k}`} className="field-label capitalize">{k.replace(/_/g, " ")}</label><input id={`integration-field-${k}`} className={`input ${k.includes("token") || k.includes("key") || k.includes("secret") ? "font-mono" : ""}`} type={/token|key|secret|password/.test(k) ? "password" : "text"} value={v} onChange={(e) => setConfig({ ...config, [k]: e.target.value })} /></div>)}
-          {mode === "platform" ? <p className="text-[0.8125rem] leading-6 text-ink-muted">LeadX manages the OAuth app. You approve access on the provider&apos;s consent screen.</p> : null}
+          {mode === "platform" ? <p className="text-[0.8125rem] leading-6 text-ink-muted">Acelune manages the OAuth app. You approve access on the provider&apos;s consent screen.</p> : null}
         </div>
       </Panel>
     </div>
@@ -163,7 +163,7 @@ export default function IntegrationsPage() {
             <tbody>{connections.map((c) => <tr key={c.id}><td className="font-medium text-ink">{c.connection_name || catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td className="text-ink-muted">{catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td><Badge tone="neutral" className="">{c.auth_mode || "platform"}</Badge></td><td>{c.status ? <StatusBadge status={c.status} /> : <span className="text-xs text-ink-faint">status unavailable</span>}</td><td className="text-right"><button aria-label={`Test ${c.connection_name || c.provider}`} className="btn-secondary btn-sm" disabled={busy} onClick={() => test(c.id)}>Test connection</button></td></tr>)}</tbody>
           </table>
         </div>
-      ) : <EmptyState title="No connected accounts" hint="Choose a provider above to connect LeadX to your revenue stack." action={<UnavailableNote label="Connection health" /> } />}
+      ) : <EmptyState title="No connected accounts" hint="Choose a provider above to connect Acelune to your revenue stack." action={<UnavailableNote label="Connection health" /> } />}
     </Panel>
     <ApiKeys />
   </div>;

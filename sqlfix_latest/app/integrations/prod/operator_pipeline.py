@@ -1,5 +1,5 @@
 """
-Operator prospecting — LeadX finding its own customers.
+Operator prospecting — Acelune finding its own customers.
 
 Same engine, different ICP: instead of local businesses for a client,
 this targets the agencies and consultancies that *buy* lead delivery.
@@ -23,7 +23,7 @@ from app.memory.supabase_client import get_supabase
 
 logger = logging.getLogger("lead_engine.operator_pipeline")
 
-OPERATOR_TENANT_NAME = "LeadX (internal)"
+OPERATOR_TENANT_NAME = "Acelune (internal)"
 OPERATOR_SLUG = "leadx-internal"
 
 # The ICP: who buys managed lead delivery.

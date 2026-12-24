@@ -13,7 +13,7 @@ export const generateStaticParams = () => INDUSTRIES.map(({ slug }) => ({ slug }
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   const name = find(slug)?.name || "Businesses";
-  return { title: `${name}: count them and get leads | LeadX`, description: `See how many ${name.toLowerCase()} are open in any city, state or country, and how many list a phone, website or email.`, alternates: { canonical: `/industries/${slug}` } };
+  return { title: `${name}: count them and get leads | Acelune`, description: `See how many ${name.toLowerCase()} are open in any city, state or country, and how many list a phone, website or email.`, alternates: { canonical: `/industries/${slug}` } };
 }
 
 export default async function IndustryPage({ params }: Props) {

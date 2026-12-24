@@ -110,7 +110,7 @@ export default function AutonomousGrowthPage() {
 
   async function setStatus(id: string, status: string) {
     setBusy(true); setMsg("");
-    try { await autonomousCampaigns.update(id, { status }); setMsg(status === "active" ? "Campaign is live — LeadX will handle discovery and outreach." : `Campaign ${status}.`); await load(); }
+    try { await autonomousCampaigns.update(id, { status }); setMsg(status === "active" ? "Campaign is live — Acelune will handle discovery and outreach." : `Campaign ${status}.`); await load(); }
     catch (e: any) { setError(e.message); } finally { setBusy(false); }
   }
 
@@ -122,14 +122,14 @@ export default function AutonomousGrowthPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Operator autopilot" title="Autonomous growth" description="Pick an ICP. LeadX finds prospects and drafts emails within daily limits." actions={<button className="btn-secondary" onClick={() => { setPollingExpired(false); void load(); }} disabled={busy}>Refresh</button>} />
+      <PageHeader eyebrow="Operator autopilot" title="Autonomous growth" description="Pick an ICP. Acelune finds prospects and drafts emails within daily limits." actions={<button className="btn-secondary" onClick={() => { setPollingExpired(false); void load(); }} disabled={busy}>Refresh</button>} />
       {pollingExpired && <PollingDeadlineState onRefresh={() => { setPollingExpired(false); void load(); }} />}
       <header className="hero-panel p-6 md:p-8">
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div>
             <div className="section-kicker text-signal-700 dark:text-signal-300">Operator autopilot</div>
             <h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Autonomous growth</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">Choose an ICP once. LeadX continuously finds qualified prospects, writes evidence-grounded personalized emails, sends within your daily budget, follows up, and stops when the prospect replies or opts out.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">Choose an ICP once. Acelune continuously finds qualified prospects, writes evidence-grounded personalized emails, sends within your daily budget, follows up, and stops when the prospect replies or opts out.</p>
           </div>
           <div className="rounded-2xl border border-signal-200 bg-signal-50/70 px-4 py-3 text-xs text-signal-800 dark:border-signal-500/20 dark:bg-signal-500/10 dark:text-signal-200">
             <div className="font-semibold">Admin-only</div><div className="mt-1 opacity-80">Client portal workflow is unchanged.</div>

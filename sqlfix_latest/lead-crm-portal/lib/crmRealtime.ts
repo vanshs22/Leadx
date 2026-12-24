@@ -1,6 +1,6 @@
 "use client";
 
-/** LeadX 8.0: one private Broadcast channel per tenant/browser. */
+/** Acelune 8.0: one private Broadcast channel per tenant/browser. */
 import { useEffect, useRef, useState } from "react";
 import { getSupabase } from "./supabaseClient";
 import { getPortalPollingDeadlineMs, isLocalAuthProfile } from "./config";

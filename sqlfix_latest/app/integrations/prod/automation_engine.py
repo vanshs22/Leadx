@@ -1,4 +1,4 @@
-"""LeadX 9.0 event-driven automation engine.
+"""Acelune 9.0 event-driven automation engine.
 
 Durable events are queued in Postgres and processed asynchronously by workers.
 Workflow graphs are intentionally bounded: conditions + explicit actions only;
@@ -73,10 +73,10 @@ async def _action(tenant_id: str, action: dict, event: dict) -> dict:
     if kind == "score_reply": return {"ok":True,"score":p.get("reply_score",0)}
     if kind == "notify_owner":
         from app.integrations.prod.unsubscribe import notify_tenant
-        await notify_tenant(tenant_id, str(p.get("message") or "LeadX automation notification"))
+        await notify_tenant(tenant_id, str(p.get("message") or "Acelune automation notification"))
         return {"ok":True}
     if kind == "create_task":
-        row = {"tenant_id":tenant_id,"title":str(p.get("title") or "Follow up with lead"),"description":str(p.get("description") or "Created by LeadX automation"),"priority":str(p.get("priority") or "high"),"status":"open","assigned_to":p.get("owner")}
+        row = {"tenant_id":tenant_id,"title":str(p.get("title") or "Follow up with lead"),"description":str(p.get("description") or "Created by Acelune automation"),"priority":str(p.get("priority") or "high"),"status":"open","assigned_to":p.get("owner")}
         if p.get("deal_id"): row["deal_id"]=p["deal_id"]
         if p.get("assignment_id"):
             linked=(await aexec(sb.table("lead_assignments").select("crm_company_id,crm_contact_id,assigned_to").eq("id",p["assignment_id"]).eq("tenant_id",tenant_id).limit(1))).data or []

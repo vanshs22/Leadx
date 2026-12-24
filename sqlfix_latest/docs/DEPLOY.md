@@ -9,6 +9,7 @@ At least 4 cores and 16 GB of memory, 60 GB of disk, Docker with Compose, ports 
 Keep them in one file outside the repository, readable by its owner only (`/etc/leadx/production.env`).
 - Required: `docker compose --env-file /etc/leadx/production.env -f docker-compose.production.yml config -q` names each one that is missing.
 - Optional (payments, email, sign-in with Google, AI, paid data): `.env.example` explains them. Write only the lines you use. A line with nothing after `=` counts as set to empty.
+- Domain `acelune.com`: set `NEXT_PUBLIC_APP_URL` and `APP_PUBLIC_URL` to `https://acelune.com`, `CORS_ORIGINS` to `https://acelune.com,https://www.acelune.com`, and point the domain's DNS at the server. Create the mailboxes `support@acelune.com` and `security@acelune.com` first: the public pages show them.
 - Sign-up needs an email service: without one, nobody receives a confirmation code.
 - Caddy must be the first computer that visitors reach. With another proxy in front (for example Cloudflare's orange cloud), all visitors look like that proxy and share one rate limit; then Caddy must be told to trust it.
 

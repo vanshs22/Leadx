@@ -101,7 +101,7 @@ def test_faq_fallback_remains_available_when_support_storage_is_unavailable(monk
         message="help",
     ))
     assert result["escalated"] is False
-    assert "LeadX Help" in result["answer"]
+    assert "Acelune Help" in result["answer"]
     assert result["storage_degraded"] is True
 
 

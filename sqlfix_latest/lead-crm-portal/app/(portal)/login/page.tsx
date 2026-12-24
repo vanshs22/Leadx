@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { signInWithPassword } from "@/lib/auth";
 import { isLocalAuthProfile } from "@/lib/config";
 import { Icon } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 export default function ClientLoginPage() {
   const router = useRouter();
@@ -45,10 +46,10 @@ export default function ClientLoginPage() {
           className="auth-card space-y-5 lg:rounded-l-none lg:border-l-0"
         >
           <div>
-            <span className="auth-logo">LX</span>
+            <Logo size={40} />
             <h1 className="auth-title">Sign in</h1>
             <p className="auth-copy">
-              {isLocalAuthProfile() ? "Local validation mode: use local@example.test with the synthetic password." : "Sign in to your LeadX workspace."}
+              {isLocalAuthProfile() ? "Local validation mode: use local@example.test with the synthetic password." : "Sign in to your Acelune workspace."}
             </p>
           </div>
           <div>
@@ -89,7 +90,7 @@ export default function ClientLoginPage() {
           </button>
           <div className="soft-divider" />
           <p className="text-center text-xs text-ink-faint">
-            New to LeadX? <a href="/signup" className="link">Create an account</a> · Operator?{" "}
+            New to Acelune? <a href="/signup" className="link">Create an account</a> · Operator?{" "}
             <a href="/admin/login" className="link">
               Admin login
             </a>
@@ -104,8 +105,8 @@ export default function ClientLoginPage() {
 /** Restrained product statement shown beside the card on large screens. */
 function AuthAside() {
   return (
-    <aside className="hidden w-[400px] shrink-0 flex-col justify-between rounded-l-xl border border-r-0 border-brand-800 bg-brand-900 p-8 text-white lg:flex" aria-label="About LeadX">
-      <div className="flex items-center gap-2.5"><span className="brand-mark ring-1 ring-white/15">LX</span><span className="font-display text-[15px] font-semibold tracking-[-0.02em]">LeadX</span></div>
+    <aside className="hidden w-[400px] shrink-0 flex-col justify-between rounded-l-xl border border-r-0 border-brand-800 bg-brand-900 p-8 text-white lg:flex" aria-label="About Acelune">
+      <div className="flex items-center gap-2.5"><Logo /><span className="font-display text-[15px] font-semibold tracking-[-0.02em]">Acelune</span></div>
       <div>
         <p className="font-display text-[1.375rem] font-semibold leading-snug tracking-[-0.02em]">Qualified pipeline, with the evidence behind every lead.</p>
         <ul className="mt-6 space-y-3 text-[0.8125rem] text-brand-100">

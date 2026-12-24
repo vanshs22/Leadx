@@ -1,4 +1,4 @@
-"""LeadX support copilot + human escalation.
+"""Acelune support copilot + human escalation.
 
 Retrieval-first support. FAQ reads are cached briefly because the FAQ is product
 configuration, not request data. Supabase's Python client is synchronous, so
@@ -101,7 +101,7 @@ async def answer_customer(*, conversation_id: str, tenant_id: str, user_id: str,
     # A greeting has a deterministic answer and should never depend on the FAQ
     # database or an external AI provider.
     if is_greeting:
-        answer = "Hi! I’m LeadX Help. Ask me about leads, discovery, quotas, CRM, sequences, billing, reports, or team access."
+        answer = "Hi! I’m Acelune Help. Ask me about leads, discovery, quotas, CRM, sequences, billing, reports, or team access."
         status = "bot"
         escalate = False
     else:
@@ -127,7 +127,7 @@ async def answer_customer(*, conversation_id: str, tenant_id: str, user_id: str,
         escalate = _needs_escalation(clean_message, matches)
         if escalate:
             answer = (
-                "I’m not confident I can answer that from the LeadX help knowledge base right now. "
+                "I’m not confident I can answer that from the Acelune help knowledge base right now. "
                 "Please try a question about leads, discovery, quotas, CRM, sequences, billing, reports, or team access."
             )
             status = "escalated" if matches == [] and not storage_degraded else "bot"

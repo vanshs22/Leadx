@@ -57,7 +57,7 @@ def probe(base: str, key: str, table: str, column: str = "*") -> int:
 def main(env=os.environ) -> int:
     missing = missing_env(env)
     if missing:
-        print("\nLeadX cannot start: these settings are empty:\n  " + "\n  ".join(missing), file=sys.stderr)
+        print("\nAcelune cannot start: these settings are empty:\n  " + "\n  ".join(missing), file=sys.stderr)
         print("\nRun it again with them set, for example:\n  SUPABASE_URL=https://xxxx.supabase.co SUPABASE_ANON_KEY=... "
               "SUPABASE_SERVICE_ROLE_KEY=... SERPER_API_KEY=... docker compose up --build\n(or put the same lines in a file named .env next to docker-compose.yml)\n", file=sys.stderr)
         return 1
@@ -65,7 +65,7 @@ def main(env=os.environ) -> int:
     try:
         status = probe(base, key, CORE_TABLES[0])
     except httpx.HTTPError as exc:
-        print(f"\nLeadX cannot reach Supabase at {base}: {type(exc).__name__}. Check SUPABASE_URL.\n", file=sys.stderr)
+        print(f"\nAcelune cannot reach Supabase at {base}: {type(exc).__name__}. Check SUPABASE_URL.\n", file=sys.stderr)
         return 1
     if status in (401, 403):
         print("\nSupabase rejected the service key. SUPABASE_SERVICE_ROLE_KEY must be the 'service_role' key (Project Settings, API), copied in full.\n", file=sys.stderr)

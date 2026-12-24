@@ -4,7 +4,7 @@ import { CountTool } from "@/components/public/CountTool";
 import { INDUSTRIES } from "@/lib/industries";
 
 export const metadata = {
-  title: "How many businesses are there? Free counter | LeadX",
+  title: "How many businesses are there? Free counter | Acelune",
   description: "Count the open businesses of any kind in a city, state or country. Free, no signup.",
   alternates: { canonical: "/count" },
 };

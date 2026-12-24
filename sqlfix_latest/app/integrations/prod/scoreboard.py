@@ -31,7 +31,7 @@ METHODOLOGY = {
     "email_valid_rate": "Delivered leads with an email that passed syntax+MX+SMTP-risk verification / delivered leads with an email.",
     "phone_valid_rate": "Delivered leads with a phone that passed format+carrier-type checks / delivered leads with a phone.",
     "credit_rate": "Leads credited back to customers (dead phone, bounce, closed, duplicate) / delivered. Lower is better.",
-    "guaranteed_quality": "1 - credit_rate. This is the number LeadX stands behind.",
+    "guaranteed_quality": "1 - credit_rate. This is the number Acelune stands behind.",
     "freshness_median_days": "Median days between last verification and delivery.",
     "publication_rule": f"A vertical is shown only with >= {MIN_SAMPLE} delivered leads across >= {MIN_TENANTS} customers.",
     "intervals": "Rates show a Wilson 95% confidence interval.",

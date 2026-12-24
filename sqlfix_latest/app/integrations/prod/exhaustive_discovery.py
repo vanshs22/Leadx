@@ -37,7 +37,7 @@ SERPER_SEARCH = "https://google.serper.dev/search"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 # Mirrors tried in order; Overpass answers 406 to clients with no User-Agent, so every call sends HTTP_HEADERS.
 OVERPASS_URLS = [u.strip() for u in os.getenv("OVERPASS_URLS", f"{OVERPASS_URL},https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter").split(",") if u.strip()]
-HTTP_HEADERS = {"User-Agent": os.getenv("LEADX_HTTP_UA", "LeadX/1.0 (+contact)"), "Accept": "application/json"}
+HTTP_HEADERS = {"User-Agent": os.getenv("LEADX_HTTP_UA", "Acelune/1.0 (+contact)"), "Accept": "application/json"}
 # Public Overpass mirrors are flaky (one answers in 6 s, another times out, the best flips between 200 and 502),
 # so the query is raced against every healthy mirror and a failed mirror sits out a cooldown instead of being banned for good.
 _mirror_down_until: dict[str, float] = {}
@@ -223,7 +223,7 @@ async def _serper_maps_page(key: str, query: str, location: str, page: int, num:
 async def serper_maps_exhaustive(industry: str, location: str, queries: list[str], max_pages: Optional[int] = None) -> list[dict]:
     """Deep-paginate Maps partitions until the provider is exhausted/saturated.
 
-    There is intentionally no LeadX 100/500/1000 result ceiling. A page ceiling can
+    There is intentionally no Acelune 100/500/1000 result ceiling. A page ceiling can
     still be supplied operationally through SERPER_MAX_PAGES, but its default is
     provider-driven exhaustion rather than a product quota.
     """

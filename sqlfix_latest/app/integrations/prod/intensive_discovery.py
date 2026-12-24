@@ -1,4 +1,4 @@
-"""LeadX Intensive Discovery Mesh.
+"""Acelune Intensive Discovery Mesh.
 
 Free-first discovery using self-hosted Scrapling/Crawl4AI against public search
 and source pages, followed by Serper, then configured provider APIs.
@@ -139,7 +139,7 @@ async def validate_source_domain(domain: str, timeout: float = 8.0) -> dict[str,
     if blocked:
         return {"valid": False, "domain": domain, "reason": blocked}
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "LeadX-Discovery/4.0"}) as client:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "Acelune-Discovery/4.0"}) as client:
             r = await client.get(url)
         final_domain = extract_domain(str(r.url)) or ""
         ok = r.status_code < 500 and bool(final_domain)

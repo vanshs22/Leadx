@@ -51,7 +51,7 @@ def main(env=os.environ) -> int:
             print("demo admin login failed", file=sys.stderr)
             return 1
         auth = {"Authorization": f"Bearer {tok}"}
-        r = http.post(f"{API}/leads/v2/tenants", headers=auth, json={"name": f"LeadX Demo {tag}", "plan": "growth", "leads_per_month_limit": 500})
+        r = http.post(f"{API}/leads/v2/tenants", headers=auth, json={"name": f"Acelune Demo {tag}", "plan": "growth", "leads_per_month_limit": 500})
         if r.status_code != 200:
             print(f"could not create the demo workspace: HTTP {r.status_code} {r.text[:200]}", file=sys.stderr)
             return 1

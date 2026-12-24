@@ -162,12 +162,12 @@ function userSafeApiError(status: number, detail: unknown, kind = classifyApiRes
   if (kind === "forbidden") return "You do not have permission to perform this action.";
   if (kind === "not_found") return "That workspace resource is not available.";
   if (kind === "conflict") return "Someone else changed this first. The latest version is on screen now.";
-  if (kind === "rate_limited") return "LeadX is busy right now. Please retry in a moment.";
-  if (kind === "dependency_unavailable") return "LeadX is temporarily unavailable. Please retry shortly.";
+  if (kind === "rate_limited") return "Acelune is busy right now. Please retry in a moment.";
+  if (kind === "dependency_unavailable") return "Acelune is temporarily unavailable. Please retry shortly.";
   if (/service.?key|api.?key|secret|token|password|sql|postgres|supabase|stack|trace|exception|internal|relation|\.py|\/app\//i.test(text)) {
-    return "LeadX could not complete that request. Please try again.";
+    return "Acelune could not complete that request. Please try again.";
   }
-  return text.slice(0, 240) || "LeadX could not complete that request.";
+  return text.slice(0, 240) || "Acelune could not complete that request.";
 }
 
 function responseRequestId(response: Response, fallback: string): string {
@@ -209,7 +209,7 @@ function parseErrorBody(raw: string): { detail: unknown; requestId: string | nul
 export function createApiClientError(status: number | null, detail: unknown, options: ApiErrorOptions = {}): ApiClientError {
   const kind = status === null ? "network" : classifyApiResponse(status, detail);
   return new ApiClientError(
-    status === null ? "LeadX is temporarily unavailable. Please retry shortly." : userSafeApiError(status, detail, kind),
+    status === null ? "Acelune is temporarily unavailable. Please retry shortly." : userSafeApiError(status, detail, kind),
     kind,
     { ...options, status }
   );
@@ -321,7 +321,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
       const routeMissing = /(?:RECOVERABLE_API_404|HTTP 404|HTTP 405)/.test(compact);
       if (routeMissing) {
         throw new ApiClientError(
-          "CRM API route is not available on the active backend. Restart the LeadX FastAPI service and reload the workspace.",
+          "CRM API route is not available on the active backend. Restart the Acelune FastAPI service and reload the workspace.",
           "not_found", { status: 404, requestId, recovery: { retryable: true, action: "refresh" } }
         );
       }

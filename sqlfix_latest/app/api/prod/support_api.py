@@ -97,14 +97,14 @@ async def ask_without_conversation(payload: MessageIn, ctx: TenantContext = Depe
     message = payload.body.strip()
     normalized = _norm(message)
     if normalized in {"hi", "hello", "hey", "yo", "help"}:
-        return {"ok": True, "answer": "Hi! I’m LeadX Help. Ask me about leads, discovery, quotas, CRM, sequences, billing, reports, or team access.", "escalated": False, "faq_ids": [], "storage_degraded": True}
+        return {"ok": True, "answer": "Hi! I’m Acelune Help. Ask me about leads, discovery, quotas, CRM, sequences, billing, reports, or team access.", "escalated": False, "faq_ids": [], "storage_degraded": True}
     try:
         matches = await search_faq(message)
     except Exception:
         matches = []
     if matches:
-        return {"ok": True, "answer": matches[0].get("answer") or "Please contact LeadX support for help with that.", "escalated": False, "faq_ids": [str(x.get("id")) for x in matches], "storage_degraded": True}
-    return {"ok": True, "answer": "I’m not confident I can answer that from the LeadX help knowledge base right now. Please try a question about leads, discovery, quotas, CRM, sequences, billing, reports, or team access.", "escalated": True, "faq_ids": [], "storage_degraded": True}
+        return {"ok": True, "answer": matches[0].get("answer") or "Please contact Acelune support for help with that.", "escalated": False, "faq_ids": [str(x.get("id")) for x in matches], "storage_degraded": True}
+    return {"ok": True, "answer": "I’m not confident I can answer that from the Acelune help knowledge base right now. Please try a question about leads, discovery, quotas, CRM, sequences, billing, reports, or team access.", "escalated": True, "faq_ids": [], "storage_degraded": True}
 
 
 @client_router.post("/conversations")
@@ -114,7 +114,7 @@ async def create_conversation(ctx: TenantContext = Depends(require_tenant)):
             "tenant_id": ctx.tenant_id,
             "user_id": ctx.user_id,
             "user_email": ctx.email,
-            "subject": "LeadX Support",
+            "subject": "Acelune Support",
             "status": "open",
             "needs_human": False,
         }).execute().data or [])

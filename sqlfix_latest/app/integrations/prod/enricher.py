@@ -62,7 +62,7 @@ CONTACT_PATHS = (
 )
 SECONDARY_MAX = 6  # homepage links considered per site before the sitemap merge; the old crawl fetched ~30 (mostly 404s)
 CRAWL_RANK = tuple(re.compile(p, re.I) for p in ("contact|impressum|imprint", "about|our-story", "team|staff|owner|founder|manager|people|attorney|lawyer|doctor|dentist|provider|leadership", "service", "location|book|appointment", "career"))
-_OUR_UA = "leadx"  # robots.txt group we honor before falling back to "*"
+_OUR_UA = "acelune"  # robots.txt group we honor before falling back to "*"
 
 
 def _crawl_max_pages() -> int:

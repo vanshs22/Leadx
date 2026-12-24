@@ -239,7 +239,7 @@ export default function SearchPage() {
               <div>
                 <label className="field-label" htmlFor="discover-limit">Leads requested</label>
                 <input id="discover-limit" className="input tabular-nums" type="number" min={1} max={500} value={limit} onChange={(e) => setLimit(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} aria-describedby="discover-limit-hint" />
-              <p className="field-hint">This is the batch size for this request, not your whole monthly allowance. LeadX keeps the remaining allowance available for later requests.</p>
+              <p className="field-hint">This is the batch size for this request, not your whole monthly allowance. Acelune keeps the remaining allowance available for later requests.</p>
               </div>
             </div>
           </div>

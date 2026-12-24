@@ -3,12 +3,13 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/config";
 import { Icon } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 function AuditBrand() {
   return (
     <div className="flex items-center gap-2.5">
-      <span className="brand-mark">LX</span>
-      <span className="brand-wordmark">LeadX</span>
+      <Logo />
+      <span className="brand-wordmark">Acelune</span>
     </div>
   );
 }
@@ -61,7 +62,7 @@ export default function AuditPage() {
         </div>
       </header>
       <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
-        <div className="eyebrow text-brand-700 dark:text-brand-300">LeadX Prospect Audit</div>
+        <div className="eyebrow text-brand-700 dark:text-brand-300">Acelune Prospect Audit</div>
         <h1 className="mt-2 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">{d.title || "Local growth audit"}</h1>
         <p className="mt-3 max-w-2xl text-[0.9375rem] leading-7 text-ink-muted">A concise review of the prospect&apos;s digital presence and conversion opportunities.</p>
         <div className="mt-8 grid gap-4 md:grid-cols-2">
@@ -76,7 +77,7 @@ export default function AuditPage() {
           <h2 className="section-title">Recommended next step</h2>
           <p className="mt-1.5 text-sm leading-6 text-ink-muted">Use the findings above to prioritize the highest-impact fixes and measure the change.</p>
         </div>
-        <p className="mt-10 border-t border-line pt-5 text-xs text-ink-faint">Prepared with LeadX · agency revenue intelligence</p>
+        <p className="mt-10 border-t border-line pt-5 text-xs text-ink-faint">Prepared with Acelune · agency revenue intelligence</p>
       </div>
     </main>
   );

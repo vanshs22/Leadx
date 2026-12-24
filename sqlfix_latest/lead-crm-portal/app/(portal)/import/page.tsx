@@ -57,7 +57,7 @@ export default function ImportPage() {
       </Panel>
 
       {prev ? <>
-        <Panel title="2. Map columns" description="How your header row lines up with LeadX fields.">
+        <Panel title="2. Map columns" description="How your header row lines up with Acelune fields.">
           {prev.warning ? <div className="mb-4"><Notice tone="warning">{prev.warning}</Notice></div> : null}
           <div className="grid gap-5 md:grid-cols-2">
             <div>
@@ -76,7 +76,7 @@ export default function ImportPage() {
         </Panel>
         <Panel
           title="3. Review & import"
-          description="First rows of the file as LeadX will read them."
+          description="First rows of the file as Acelune will read them."
           bodyClassName={(prev.sample || []).length ? "p-0" : "panel-body"}
           footer={<><span className="tabular-nums">{prev?.total_rows ? `${prev.total_rows} rows ready` : "Row count unavailable"}</span><button disabled={!prev?.ok || busy} onClick={() => void doImport()} className="btn-primary shrink-0">{busy ? "Working…" : `Import ${prev?.total_rows ? `${prev.total_rows} rows` : ""}`}</button></>}
         >

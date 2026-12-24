@@ -310,7 +310,7 @@ async def test_webhook(tenant_id: UUID, webhook_id: UUID, ctx: TenantContext = D
     rows = (await aexec(_sb().table("outbound_webhooks").select("*").eq("tenant_id", str(tenant_id)).eq("id", str(webhook_id)).limit(1))).data or []
     if not rows:
         raise HTTPException(404, "webhook not found")
-    d = (await aexec(_sb().table("webhook_deliveries").insert({"webhook_id": str(webhook_id), "tenant_id": str(tenant_id), "event_type": "ping", "payload": {"message": "LeadX webhook test", "at": datetime.now(timezone.utc).isoformat()},
+    d = (await aexec(_sb().table("webhook_deliveries").insert({"webhook_id": str(webhook_id), "tenant_id": str(tenant_id), "event_type": "ping", "payload": {"message": "Acelune webhook test", "at": datetime.now(timezone.utc).isoformat()},
                                                             "status": "queued", "next_attempt_at": datetime.now(timezone.utc).isoformat()}))).data[0]
     async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
         outcome = await _deliver_one(client, d, rows[0])

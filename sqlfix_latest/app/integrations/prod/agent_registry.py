@@ -1,4 +1,4 @@
-"""Single source of truth for LeadX agent contracts.
+"""Single source of truth for Acelune agent contracts.
 
 The registry is deliberately kept as plain dictionaries for compatibility with
 existing API responses.  The normalization and validation helpers below make
@@ -25,7 +25,7 @@ AGENT_REGISTRY: dict[str, dict[str, Any]] = {
  "learning":{"name":"Learning Agent","description":"Learn from won/lost/booked outcomes and produce vertical-specific guidance.","allowed_tools":["outcomes","vertical_priors","evidence_graph"],"input_schema":{"type":"object"},"output_schema":{"type":"object"},"needs_approval":False,"max_cost":8.0,"max_duration_seconds":600},
 }
 
-# LeadX 14.0 specialized fabric agents. Existing ten contracts remain unchanged.
+# Acelune 14.0 specialized fabric agents. Existing ten contracts remain unchanged.
 _SPECIALIZED = {
  "discovery_planner":("Discovery Agent","Executes the existing exhaustive discovery fabric after prospecting/source planning; preserves all discovery lanes."),
  "source_router":("Provider Intelligence Agent","Selects and ranks executable sources using provider configuration, coverage and learned performance."),
@@ -76,7 +76,7 @@ FULL_AGENT_REGISTRY: dict[str, dict[str, Any]] = {
 }
 FULL_AGENT_REGISTRY["gtm"] = _contract("gtm", {
     "name":"GTM Agent",
-    "description":"Owns a GTM mission, decomposes work, delegates to specialized agents, and advances the mission graph without replacing LeadX execution engines.",
+    "description":"Owns a GTM mission, decomposes work, delegates to specialized agents, and advances the mission graph without replacing Acelune execution engines.",
     "allowed_tools":["mission","agents","discovery","enrichment","crm"],
     "input_schema":{"type":"object"}, "output_schema":{"type":"object"},
     "needs_approval":False, "max_cost":50.0, "max_duration_seconds":1800,

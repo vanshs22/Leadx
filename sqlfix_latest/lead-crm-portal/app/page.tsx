@@ -1,6 +1,7 @@
 import { PLANS, count } from "@/lib/plans";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 export const dynamic = "force-dynamic";
 
@@ -46,9 +47,9 @@ export default function Landing() {
   return (
     <main className="landing-page min-h-screen overflow-hidden text-white">
       <nav className="relative z-10 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10" aria-label="Primary">
-        <Link href="/" className="flex items-center gap-3" aria-label="LeadX home">
-          <span className="landing-mark">LX<span /></span>
-          <span className="font-display text-lg font-semibold tracking-[-0.03em]">LeadX</span>
+        <Link href="/" className="flex items-center gap-3" aria-label="Acelune home">
+          <Logo size={32} />
+          <span className="font-display text-lg font-semibold tracking-[-0.03em]">Acelune</span>
         </Link>
         <div className="hidden items-center gap-1 md:flex">
           <a href="#system" className="landing-nav-link">The system</a>
@@ -72,7 +73,7 @@ export default function Landing() {
             Every business<br />in your market.<br /><span className="landing-accent">Verified before you pay.</span>
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-brand-200 sm:text-[1.0625rem] sm:leading-8">
-            LeadX searches maps, directories and the open web page by page and suburb by suburb, finds the owner, email and phone, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
+            Acelune searches maps, directories and the open web page by page and suburb by suburb, finds the owner, email and phone, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link href="/signup" className="landing-primary">Start free, no card <Icon name="arrow" size={16} /></Link>
@@ -251,7 +252,7 @@ export default function Landing() {
 
       <footer className="border-t border-white/10 px-5 py-7 sm:px-8 lg:px-10">
         <div className="mx-auto flex max-w-7xl flex-col gap-4 text-xs text-brand-300 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2"><span className="landing-mark landing-mark-small">LX<span /></span><span>LeadX · agency revenue intelligence</span></div>
+          <div className="flex items-center gap-2"><Logo size={22} /><span>Acelune · agency revenue intelligence</span></div>
           <nav className="flex flex-wrap gap-5" aria-label="Legal">
             <Link href="/pricing" className="hover:text-white">Pricing</Link>
             <Link href="/compare" className="hover:text-white">Compare</Link>

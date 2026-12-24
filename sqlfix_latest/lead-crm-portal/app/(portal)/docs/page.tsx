@@ -56,7 +56,7 @@ const FIELD_LABELS: Record<string, string> = {
 
 const DEFAULT_VARS: Record<string, string> = {
   client_name: "Acme Agency",
-  provider_name: "LeadX",
+  provider_name: "Acelune",
   amount: "1,499",
   currency: "USD",
   scope: "Exclusive Tier A local business lead delivery for the agreed ICP and geography.",
@@ -68,7 +68,7 @@ const DEFAULT_VARS: Record<string, string> = {
   invoice_number: "INV-001",
   due_date: "Net 15",
   line_items: "Monthly exclusive lead package — Tier A priority delivery",
-  party_a: "LeadX",
+  party_a: "Acelune",
   party_b: "Acme Agency",
 };
 

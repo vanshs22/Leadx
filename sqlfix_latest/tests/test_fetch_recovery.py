@@ -184,7 +184,7 @@ async def test_browser_waits_for_content_that_renders_after_load(monkeypatch):
 
 # ---- (d) sitemap + robots crawl -------------------------------------------------------------------------------------------
 def test_robots_group_for_us_wins_and_wildcards_work():
-    txt = "User-agent: *\nDisallow: /private\nDisallow: /*.pdf$\n\nUser-agent: LeadX\nDisallow: /team\n\nSitemap: https://a.example/sm.xml\n"
+    txt = "User-agent: *\nDisallow: /private\nDisallow: /*.pdf$\n\nUser-agent: Acelune\nDisallow: /team\n\nSitemap: https://a.example/sm.xml\n"
     dis, maps = enricher.parse_robots(txt)
     assert dis == ["/team"] and maps == ["https://a.example/sm.xml"]
     dis, _ = enricher.parse_robots("User-agent: *\nDisallow: /private\nDisallow: /*.pdf$\nDisallow:\n")

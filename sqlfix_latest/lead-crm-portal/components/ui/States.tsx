@@ -106,7 +106,7 @@ export function ErrorState({
     <div role="alert" className="notice card my-1 flex-wrap !items-center !justify-start gap-x-4 gap-y-3">
       <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${unavailable ? "bg-amber-500" : "bg-rust-500"}`} />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-ink">{unavailable ? "LeadX is reconnecting" : "Couldn’t load this"}</p>
+        <p className="text-sm font-medium text-ink">{unavailable ? "Acelune is reconnecting" : "Couldn’t load this"}</p>
         <p className="mt-0.5 break-words text-xs text-ink-muted">{message}</p>
         {details.requestId ? <p className="mt-1 text-xs text-ink-faint">Request ID: <code className="font-mono">{details.requestId}</code></p> : null}
       </div>

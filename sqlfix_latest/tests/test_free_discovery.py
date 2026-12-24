@@ -247,7 +247,7 @@ def test_overpass_races_mirrors_sends_user_agent_and_cools_down_failed_mirror(mo
     first, second, n_first = asyncio.run(go())
     assert first == second == {"elements": [1]}
     assert n_first == 2 and len(hits) == 3 and hits[-1][0] == "https://b.example/i"
-    assert all(h[1].startswith("LeadX/") for h in hits)
+    assert all(h[1].startswith("Acelune/") for h in hits)
     ed._mirror_down_until.clear()
 
 

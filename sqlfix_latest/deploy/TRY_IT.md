@@ -1,4 +1,4 @@
-Run LeadX with one command
+Run Acelune with one command
 
 You need Docker (with Compose v2.24 or newer) and your Supabase project. Nothing else to install.
 
@@ -16,7 +16,7 @@ Or put those four lines (`NAME=value`) in a file called `.env` next to `docker-c
 
 The first start takes several minutes (it builds the app and the portal). When it finishes, a box like this appears in the output:
 
-    LeadX is running
+    Acelune is running
     Public link (share it):  https://something-random.trycloudflare.com
     Local link:              http://localhost:3000
     Client  (open /login)       client-xxxxxx@leadx-demo.test

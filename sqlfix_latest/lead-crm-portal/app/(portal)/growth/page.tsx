@@ -158,7 +158,7 @@ export default function GrowthPage() {
       missionError,
     };
     setData(next);
-    if (calls.every((call) => call.status === "rejected")) setError(new Error("LeadX could not load workspace growth data."));
+    if (calls.every((call) => call.status === "rejected")) setError(new Error("Acelune could not load workspace growth data."));
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -310,7 +310,7 @@ export default function GrowthPage() {
             <p className="mt-1 max-w-2xl text-[0.8125rem] leading-6 text-ink-muted">
               {latestRequest
                 ? "Existing verified inventory is reused first; only the gap is sent to fresh enrichment before assignment."
-                : "Set your first target below. LeadX checks verified inventory before requesting fresh enrichment."}
+                : "Set your first target below. Acelune checks verified inventory before requesting fresh enrichment."}
             </p>
           </div>
           {latestRequest ? (
@@ -364,7 +364,7 @@ export default function GrowthPage() {
             </div>
             <div className="mt-5 flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs leading-5 text-ink-muted">
-                <span className="font-semibold text-ink">Reuse first.</span> LeadX checks existing verified inventory before requesting fresh enrichment.{" "}
+                <span className="font-semibold text-ink">Reuse first.</span> Acelune checks existing verified inventory before requesting fresh enrichment.{" "}
                 {quota && <span className="tabular-nums">{fmt(quota.remaining)} of {fmt(quota.monthly_limit ?? quota.limit)} monthly leads available after {fmt(quota.reserved)} reserved.</span>}
               </p>
               <button type="submit" className="btn-primary shrink-0" disabled={submitting || quotaBlocked}>{submitting ? "Saving target…" : quotaBlocked ? "Quota unavailable" : "Request opportunities"}</button>

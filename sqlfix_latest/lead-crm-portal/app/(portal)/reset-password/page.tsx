@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { updatePassword } from "@/lib/auth";
+import { Logo } from "@/components/ui/Logo";
 
 const MIN_LENGTH = 8;
 
@@ -33,7 +34,7 @@ export default function ResetPasswordPage() {
     <div className="auth-shell">
       <form onSubmit={onSubmit} className="auth-card space-y-5">
         <div>
-          <span className="auth-logo">LX</span>
+          <Logo size={40} />
           <h1 className="auth-title">Choose a new password</h1>
           <p className="auth-copy">After saving you&apos;ll sign in again with the new password.</p>
         </div>

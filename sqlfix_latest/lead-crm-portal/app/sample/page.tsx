@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getApiBase } from "@/lib/config";
 import { Icon } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 /**
  * Public "get 10 free sample leads" landing page.
@@ -55,7 +56,7 @@ export default function PublicSamplePage() {
     <div className="min-h-screen bg-surface text-ink">
       <header className="border-b border-line bg-surface-2">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <Link href="/" className="flex items-center gap-2.5" aria-label="LeadX home"><span className="brand-mark">LX</span><span className="brand-wordmark">LeadX</span></Link>
+          <Link href="/" className="flex items-center gap-2.5" aria-label="Acelune home"><Logo /><span className="brand-wordmark">Acelune</span></Link>
           <div className="flex items-center gap-2">
             <Link href="/pricing" className="btn-ghost btn-sm">Pricing</Link>
             <Link href="/login" className="btn-secondary btn-sm">Sign in</Link>

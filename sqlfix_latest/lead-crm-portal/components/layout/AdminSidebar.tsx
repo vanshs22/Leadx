@@ -7,6 +7,7 @@ import { NotificationBell } from "@/components/layout/NotificationBell";
 import { ThemeToggle } from "@/components/theme/ThemeProvider";
 import { signOut } from "@/lib/auth";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 type NavItem = { href: string; label: string; icon: IconName; exact?: boolean };
 
@@ -51,14 +52,14 @@ export function AdminSidebar() {
   return <>
     <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center gap-2.5 border-b border-[rgb(46_46_52)] bg-[rgb(var(--rail))] px-3 text-white md:hidden">
       <button aria-label="Open operator navigation" aria-expanded={open} aria-controls="admin-navigation" onClick={() => setOpen(true)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 text-white/80"><Icon name="menu" size={17} /></button>
-      <span className="operator-brand-mark flex h-7 w-7 items-center justify-center rounded-md text-[9px] font-semibold">LX</span>
-      <span className="font-display text-sm font-semibold">LeadX Operator</span><span className="ml-auto"><NotificationBell scope="admin" /></span>
+      <Logo />
+      <span className="font-display text-sm font-semibold">Acelune Operator</span><span className="ml-auto"><NotificationBell scope="admin" /></span>
     </div>
     {open && <button aria-label="Close operator navigation" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/50 md:hidden" />}
     <aside id="admin-navigation" aria-label="Operator control plane navigation" className={`operator-rail fixed inset-y-0 left-0 z-50 flex h-screen w-[244px] shrink-0 flex-col border-r transition-[transform,visibility] md:sticky md:top-0 md:z-auto md:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full max-md:invisible"}`}>
       <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
-        <span className="operator-brand-mark flex h-8 w-8 items-center justify-center rounded-lg font-display text-[10px] font-semibold">LX</span>
-        <div className="min-w-0"><div className="brand-wordmark leading-tight">LeadX</div><div className="text-[11px] text-ink-faint">Control plane</div></div>
+        <Logo size={32} />
+        <div className="min-w-0"><div className="brand-wordmark leading-tight">Acelune</div><div className="text-[11px] text-ink-faint">Control plane</div></div>
         <span className="ml-auto rounded border border-line px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">Operator</span>
       </div>
       <nav id="admin-navigation-list" aria-label="Control plane sections" className="nav-slide min-h-0 flex-1 overflow-y-auto px-3 py-4">

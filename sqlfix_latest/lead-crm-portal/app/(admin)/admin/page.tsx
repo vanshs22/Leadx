@@ -97,7 +97,7 @@ export default function AdminOverviewPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="LeadX control plane" title="Operator console" description="Run the service, protect quality, and keep clients supplied." actions={<div className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${system?.ok === false ? "border-rust-300 bg-rust-50 text-rust-700 dark:bg-rust-500/10 dark:text-rust-300" : "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" /> API {system?.ok === false ? "degraded" : "healthy"}</div>} />
+      <PageHeader eyebrow="Acelune control plane" title="Operator console" description="Run the service, protect quality, and keep clients supplied." actions={<div className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${system?.ok === false ? "border-rust-300 bg-rust-50 text-rust-700 dark:bg-rust-500/10 dark:text-rust-300" : "border-emerald-300 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" /> API {system?.ok === false ? "degraded" : "healthy"}</div>} />
 
       {err && <ErrorState error={err} onRetry={refresh} />}
 

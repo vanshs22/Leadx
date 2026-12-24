@@ -48,7 +48,7 @@ export default function SecurityPage() {
   function exportAudit() {
     const rows = filteredAudit.map((x) => ({ action: x.action, actor_type: x.actor_type, resource_type: x.resource_type || "", resource_id: x.resource_id || "", reason: x.reason || "", created_at: x.created_at || "" }));
     if (!rows.length) return;
-    downloadCsv(rows, "leadx-audit-log.csv");
+    downloadCsv(rows, "acelune-audit-log.csv");
   }
 
   if (loading) return <div className="page"><h1 className="page-title">Audit center</h1><LoadingRows rows={6} cols={4} /></div>;

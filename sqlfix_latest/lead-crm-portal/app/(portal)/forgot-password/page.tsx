@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { requestPasswordReset } from "@/lib/auth";
+import { Logo } from "@/components/ui/Logo";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -27,7 +28,7 @@ export default function ForgotPasswordPage() {
     <div className="auth-shell">
       <form onSubmit={onSubmit} className="auth-card space-y-5">
         <div>
-          <span className="auth-logo">LX</span>
+          <Logo size={40} />
           <h1 className="auth-title">Reset your password</h1>
           <p className="auth-copy">Enter your account email and we&apos;ll send you a link to choose a new password.</p>
         </div>

@@ -79,7 +79,7 @@ export default function RevenuePage() {
         </div>
       </Panel>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="What your wins are teaching LeadX" description="Recommendations are derived from your recorded outcomes; scoring rules are not silently changed.">
+        <Panel title="What your wins are teaching Acelune" description="Recommendations are derived from your recorded outcomes; scoring rules are not silently changed.">
           <dl className="grid grid-cols-3 divide-x divide-line rounded-lg border border-line">
             {[["Outcomes", learning?.outcomes || 0], ["Won", learning?.won || 0], ["Win rate", `${learning?.win_rate_pct || 0}%`]].map(([name, value]) => <div className="px-4 py-3" key={String(name)}><dt className="stat-label">{name}</dt><dd className="mt-1.5 text-xl font-semibold tabular-nums text-ink">{value}</dd></div>)}
           </dl>

@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 const base = process.env.PLAYWRIGHT_BASE_URL || process.env.LEADX_E2E_URL;
 test.skip(!base, "Set PLAYWRIGHT_BASE_URL or LEADX_E2E_URL for staging smoke tests");
 
-test("LeadX critical browser flow", async ({ page }) => {
+test("Acelune critical browser flow", async ({ page }) => {
   await page.goto(`${base}/signup`);
   await expect(page.getByRole("heading", { name: /create your account/i })).toBeVisible();
   await page.goto(`${base}/login`);

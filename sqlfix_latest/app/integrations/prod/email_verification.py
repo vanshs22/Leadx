@@ -36,14 +36,14 @@ async def _send(to: str, code: str) -> dict:
     from app.integrations.prod.ses_domain import send_via_ses
     html = f"""
     <div style='font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:32px'>
-      <h2 style='margin:0 0 12px'>Verify your LeadX email</h2>
-      <p>Use this verification code to finish setting up your LeadX account:</p>
+      <h2 style='margin:0 0 12px'>Verify your Acelune email</h2>
+      <p>Use this verification code to finish setting up your Acelune account:</p>
       <div style='font-size:32px;font-weight:700;letter-spacing:8px;margin:24px 0'>{code}</div>
       <p>This code expires in {CODE_TTL_MINUTES} minutes. If you did not request this, you can ignore this email.</p>
     </div>
     """
-    text = f"Your LeadX verification code is {code}. It expires in {CODE_TTL_MINUTES} minutes."
-    return await send_via_ses(to, "Your LeadX verification code", html, text)
+    text = f"Your Acelune verification code is {code}. It expires in {CODE_TTL_MINUTES} minutes."
+    return await send_via_ses(to, "Your Acelune verification code", html, text)
 
 
 async def issue_code(email: str, auth_user_id: str | None = None, purpose: str = "signup") -> dict:

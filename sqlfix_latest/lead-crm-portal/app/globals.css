@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   LeadX design system
+   Acelune design system
    Obsidian black by default, warm paper in light mode. White or black primary buttons;
    violet only marks selection and chart lines.
    Cards are neutral, rise in and lift on hover.
@@ -215,8 +215,6 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
   .nav-group[open] .nav-chevron { transform: rotate(90deg); }
 
   /* Brand */
-  .brand-mark { @apply relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-800 font-display text-[10px] font-semibold tracking-tight text-white dark:bg-brand-100 dark:text-brand-900; }
-  .brand-mark::after { content: ""; position: absolute; right: 4px; top: 4px; width: 4px; height: 4px; border-radius: 999px; background: rgb(var(--accent)); }
   .brand-wordmark { @apply font-display text-[15px] font-semibold tracking-[-0.02em] text-ink; }
 
   /* Signal meter */
@@ -230,7 +228,6 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
   /* Auth */
   .auth-shell { @apply relative flex min-h-screen items-center justify-center overflow-hidden p-5 sm:p-8; background: rgb(var(--surface)); }
   .auth-card { @apply relative z-10 w-full max-w-[420px] rounded-xl border border-line bg-surface-2 p-7 sm:p-8; }
-  .auth-logo { @apply brand-mark h-10 w-10 rounded-lg text-[11px]; }
   .auth-title { @apply mt-5 font-display text-[1.375rem] font-semibold tracking-[-0.02em] text-ink; }
   .auth-copy { @apply mt-1.5 text-[0.8125rem] leading-6 text-ink-muted; }
 
@@ -250,8 +247,6 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 .workspace-rail, .operator-rail { --surface-2: 24 24 27; --surface-3: 24 24 27; --ink: 252 252 253; --ink-muted: 208 208 214; --ink-faint: 170 170 178; --line: 36 36 41; --line-strong: 68 68 76; background: rgb(var(--rail)); color: rgb(var(--ink)); border-color: rgb(var(--line)); }
 .workspace-rail .btn-secondary, .workspace-rail .btn-ghost, .operator-rail .btn-secondary, .operator-rail .btn-ghost { background: transparent; border-color: rgb(var(--line-strong)); color: rgb(var(--ink-muted)); }
 .workspace-rail .btn-secondary:hover, .workspace-rail .btn-ghost:hover, .operator-rail .btn-secondary:hover, .operator-rail .btn-ghost:hover { background: rgb(255 255 255 / .07); color: rgb(var(--ink)); }
-.workspace-rail .brand-mark, .operator-brand-mark { background: #6A46E8; color: white; }
-.workspace-rail .brand-mark::after { display: none; }
 .nav-icon { color: currentColor; }
 
 /* ---------- Motion / feedback -------------------------------------------- */
@@ -301,10 +296,6 @@ tbody tr:hover { background: rgb(var(--brand) / .035); }
 /* ---------- Public landing (dark editorial front door) ------------------- */
 .landing-page { font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif; background: #040405; }
 .landing-page::selection { background: rgb(139 110 255 / .3); color: white; }
-.landing-mark { position: relative; display: inline-flex; height: 32px; width: 32px; align-items: center; justify-content: center; border-radius: 9px; background: #242429; color: white; font: 600 11px/1 var(--font-display), sans-serif; }
-.landing-mark span { position: absolute; right: 5px; top: 5px; height: 4px; width: 4px; border-radius: 999px; background: #6A46E8; }
-.landing-mark-small { height: 22px; width: 22px; border-radius: 6px; font-size: 8px; }
-.landing-mark-small span { right: 3px; top: 3px; height: 3px; width: 3px; }
 .landing-eyebrow { display: inline-flex; align-items: center; gap: .55rem; color: #8B6EFF; font: 500 12px/1 var(--font-sans), sans-serif; }
 .landing-live-dot, .landing-console-dot { display: inline-block; height: 7px; width: 7px; border-radius: 999px; background: #5CC494; box-shadow: 0 0 0 4px rgb(92 196 148 / .14); }
 .landing-accent { color: #8B6EFF; }

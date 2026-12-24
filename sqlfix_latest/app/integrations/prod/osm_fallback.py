@@ -52,7 +52,7 @@ def _queries(industry: str, location: str) -> list[str]:
 async def discover_osm_businesses(industry: str, location: str, *, limit: int = 50) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    headers = {"User-Agent": os.getenv("OSM_USER_AGENT", "LeadX/1.0 OSM discovery")}
+    headers = {"User-Agent": os.getenv("OSM_USER_AGENT", "Acelune/1.0 OSM discovery")}
     try:
         async with httpx.AsyncClient(timeout=20, headers=headers, trust_env=False) as client:
             for query in _queries(industry, location):

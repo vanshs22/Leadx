@@ -23,7 +23,7 @@ from app.integrations.prod.plan_change import period_ts, plan_change
 from app.memory.supabase_client import get_supabase
 
 _log = logging.getLogger("lead_engine.billing")
-# Razorpay's state in the words the rest of LeadX uses. "active" means that the first charge succeeded.
+# Razorpay's state in the words the rest of Acelune uses. "active" means that the first charge succeeded.
 STATUS = {"active": "active", "pending": "past_due", "halted": "unpaid", "cancelled": "canceled", "completed": "canceled", "expired": "canceled", "paused": "paused"}
 LIVE = {"active", "trialing", "past_due", "paused"}
 CYCLES = {"monthly": 120, "annual": 10}  # ten years; Razorpay requires a number
@@ -79,7 +79,7 @@ def currency() -> str:
 def create_pack_link(tenant_id: str, pack: str, return_url: str) -> dict[str, Any]:
     spec, cur = LEAD_PACKS[pack], currency()
     return _remember(tenant_id, _call("POST", "payment_links", json={
-        "amount": spec[cur] * 100, "currency": cur, "description": f"LeadX: {spec['name']}", "reference_id": uuid.uuid4().hex,
+        "amount": spec[cur] * 100, "currency": cur, "description": f"Acelune: {spec['name']}", "reference_id": uuid.uuid4().hex,
         "callback_url": return_url, "callback_method": "get", "expire_by": int(time.time()) + 86400,
         "notes": {"tenant_id": tenant_id, "kind": spec["kind"], "leads": str(spec["leads"])}}))
 

@@ -77,7 +77,7 @@ export default function IntelligenceFabricPage() {
 
   return <div className="page">
     <PageHeader
-      eyebrow="LeadX intelligence fabric"
+      eyebrow="Acelune intelligence fabric"
       title="Discovery & intelligence"
       description="Preview a search plan and see which sources can run."
       actions={<button type="button" aria-label="Refresh intelligence fabric" className="btn-secondary" onClick={refresh}><Icon name="refresh" size={14} />Refresh</button>}

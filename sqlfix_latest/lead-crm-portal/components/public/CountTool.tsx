@@ -49,7 +49,7 @@ export function CountTool({ industry = "" }: { industry?: string }) {
             <StatCard label="List an email" value={n(found.count.email)} />
           </StatGrid>
           {found.count.total === 0 ? <Notice tone="warning">None found. Try a simpler word for the industry, or leave the city empty.</Notice> : null}
-          <p className="text-sm text-ink-muted">Counted in open business data. LeadX reads the websites to find more emails and owners.</p>
+          <p className="text-sm text-ink-muted">Counted in open business data. Acelune reads the websites to find more emails and owners.</p>
           <Link href="/signup" className="btn-primary">Get the first 100 free</Link>
         </> : null}
       </div>

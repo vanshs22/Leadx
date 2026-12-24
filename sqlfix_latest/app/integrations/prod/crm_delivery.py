@@ -295,7 +295,7 @@ class CloseAdapter(_BaseAdapter):
         base = str(config.get("base_url") or "https://api.close.com/api/v1").rstrip("/")
         resource = str(config.get("resource") or "lead")
         data = _mapped_data(request)
-        data.setdefault("name", request.lead.get("name") or request.lead.get("company_name") or request.lead.get("domain") or "LeadX lead")
+        data.setdefault("name", request.lead.get("name") or request.lead.get("company_name") or request.lead.get("domain") or "Acelune lead")
         data["leadx_operation_id"] = request.provider_operation_id
         headers = {"Content-Type": "application/json", **self._idempotency_headers(request)}
         # Close uses HTTP basic authentication with the API key as username.

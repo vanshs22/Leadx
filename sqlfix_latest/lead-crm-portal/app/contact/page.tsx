@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { LEGAL } from "@/lib/legal";
+import { Logo } from "@/components/ui/Logo";
 
-export const metadata = { title: "Contact · LeadX", description: "How to reach LeadX for sales, support, privacy and security." };
+export const metadata = { title: "Contact · Acelune", description: "How to reach Acelune for sales, support, privacy and security." };
 
 export default function ContactPage() {
   const rows = [
@@ -12,7 +13,7 @@ export default function ContactPage() {
   ];
   return (
     <div className="min-h-screen bg-surface text-ink">
-      <header className="border-b border-line bg-surface-2"><div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-4"><Link href="/" className="flex items-center gap-2.5" aria-label="LeadX home"><span className="brand-mark">LX</span><span className="brand-wordmark">LeadX</span></Link><Link href="/login" className="text-sm text-ink-muted hover:text-ink">Sign in</Link></div></header>
+      <header className="border-b border-line bg-surface-2"><div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-4"><Link href="/" className="flex items-center gap-2.5" aria-label="Acelune home"><Logo /><span className="brand-wordmark">Acelune</span></Link><Link href="/login" className="text-sm text-ink-muted hover:text-ink">Sign in</Link></div></header>
       <main className="mx-auto max-w-3xl px-5 py-12">
         <h1 className="font-display text-3xl font-semibold tracking-[-0.03em]">Contact</h1>
         <dl className="mt-8 divide-y divide-line rounded-lg border border-line">

@@ -193,7 +193,7 @@ export const admin = {
   setKeyStatus: (id: string, status: "active" | "disabled") => adminApi(`/leads/v2/admin/keys/${id}/status?status=${status}`, { method: "POST" }),
   keysHealth: () => adminApi("/leads/v2/keys/health"),
 
-  // LeadX 3.0 platform telemetry
+  // Acelune 3.0 platform telemetry
   platformSummary: () => adminApi("/leads/v2/admin/platform-summary"),
   auditLog: (limit=100, tenantId?: string) => adminApi(`/leads/v2/admin/audit-log?limit=${limit}${tenantId ? `&tenant_id=${encodeURIComponent(tenantId)}` : ""}`),
   securityEvents: (limit=100, severity?: string) => adminApi(`/leads/v2/admin/security-events?limit=${limit}${severity ? `&severity=${encodeURIComponent(severity)}` : ""}`),

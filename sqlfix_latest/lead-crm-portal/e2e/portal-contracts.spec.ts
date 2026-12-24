@@ -313,7 +313,7 @@ test.describe("admin prospecting null-state contract", () => {
           await expect(page.getByText("Synthetic Prospecting")).toBeVisible();
         } else if (state === "error") {
           await expect(page.getByText("Prospecting unavailable")).toBeVisible();
-          await expect(page.getByText("LeadX is reconnecting")).toBeVisible();
+          await expect(page.getByText("Acelune is reconnecting")).toBeVisible();
         } else {
           await expect(page.getByText("Synthetic Prospecting")).toBeVisible();
           await expect(page.getByText("7", { exact: true })).toBeVisible();

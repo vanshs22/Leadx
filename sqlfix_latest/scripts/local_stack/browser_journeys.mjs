@@ -34,7 +34,7 @@ await step(V, "free counter: count dentists without an account, then sign up", a
   await p.getByRole("link", { name: "Get the first 100 free" }).click(); await p.waitForURL(/signup/);
 });
 await step(V, "industry, help, sample and status pages open without an account", async p => {
-  for (const [path, text] of [["/industries/roofers", "Leads: roofers"], ["/help", "How do I get my first leads?"], ["/sample?industry=roofer", "Get 10 free sample leads"], ["/status", "LeadX status"]]) {
+  for (const [path, text] of [["/industries/roofers", "Leads: roofers"], ["/help", "How do I get my first leads?"], ["/sample?industry=roofer", "Get 10 free sample leads"], ["/status", "Acelune status"]]) {
     await p.goto(BASE + path); await settle(p); await expectText(p, text); await p.screenshot({ path: `${SHOTS}/public${path.replace(/[^a-z]/g, "-")}.png`, fullPage: true });
   }
   if ((await p.goto(BASE + "/industries/nonsense")).status() !== 404) throw new Error("unknown industry is not a 404");

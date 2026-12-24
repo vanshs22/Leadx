@@ -323,7 +323,7 @@ export default function LeadDetailPage() {
           {researchResult && (
             <Panel
               title="Research evidence"
-              description="LeadX merged new facts without replacing existing verified data."
+              description="Acelune merged new facts without replacing existing verified data."
               actions={<Badge tone="brand">{(researchResult.sources || []).join(" · ") || "no new source"}</Badge>}
             >
               {(researchResult.evidence || []).length ? (

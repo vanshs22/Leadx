@@ -659,7 +659,7 @@ async def research_lead(tenant_id: UUID, assignment_id: UUID, ctx: TenantContext
                           f"lead-score:{aid}:{now}")
     except Exception as e: logger.debug("research re-score skipped: %s", e)
     _invalidate_crm_caches(tid)
-    await _log_activity(tid, aid, str(lead_id), "research", "Deep lead research", "LeadX ran a multi-source research refresh.", {"sources": enriched.get("research_sources") or []}, ctx.user_id)
+    await _log_activity(tid, aid, str(lead_id), "research", "Deep lead research", "Acelune ran a multi-source research refresh.", {"sources": enriched.get("research_sources") or []}, ctx.user_id)
     return {"ok": True, "lead_id": str(lead_id), "sources": enriched.get("research_sources") or [], "evidence": enriched.get("research_evidence") or [], "lead": enriched}
 
 

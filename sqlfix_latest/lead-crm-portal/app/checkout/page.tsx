@@ -6,6 +6,7 @@ import { billing } from "@/lib/api";
 import { getSessionFast } from "@/lib/auth";
 import { PLANS, count } from "@/lib/plans";
 import { Icon } from "@/components/ui/Icon";
+import { Logo } from "@/components/ui/Logo";
 
 export default function CheckoutPage() {
   const [planKey, setPlanKey] = useState("growth");
@@ -64,14 +65,14 @@ export default function CheckoutPage() {
     <main className="min-h-screen bg-surface text-ink">
       <header className="border-b border-line bg-surface-2">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <Link href="/pricing" className="flex items-center gap-2.5" aria-label="LeadX pricing"><span className="brand-mark">LX</span><span className="brand-wordmark">LeadX</span></Link>
+          <Link href="/pricing" className="flex items-center gap-2.5" aria-label="Acelune pricing"><Logo /><span className="brand-wordmark">Acelune</span></Link>
           <Link href="/pricing" className="btn-ghost btn-sm">Back to pricing</Link>
         </div>
       </header>
       <div className="mx-auto grid max-w-5xl gap-8 px-5 py-12 sm:px-8 lg:grid-cols-[minmax(0,1fr)_400px]">
         <section className="pt-2">
           <p className="eyebrow inline-flex items-center gap-1.5 text-brand-700 dark:text-brand-300"><Icon name="security" size={13} /> Secure checkout</p>
-          <h1 className="mt-3 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">Upgrade your LeadX workspace.</h1>
+          <h1 className="mt-3 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">Upgrade your Acelune workspace.</h1>
           <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">One subscription covers finding leads, checking them, the CRM and email outreach. The payment provider handles your card details.</p>
           <div className="mt-8 grid gap-3 sm:grid-cols-2">
             <div className="card-pad">
@@ -89,7 +90,7 @@ export default function CheckoutPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2"><h2 className="section-title text-base">{plan.name}</h2>{planKey === "growth" ? <span className="badge-accent">Most popular</span> : null}</div>
-              <p className="mt-1 text-xs text-ink-faint">LeadX subscription</p>
+              <p className="mt-1 text-xs text-ink-faint">Acelune subscription</p>
             </div>
             <Link href={`/checkout?plan=${planKey}&interval=${interval === "annual" ? "monthly" : "annual"}`} className="link text-xs">Switch {interval === "annual" ? "monthly" : "annual"}</Link>
           </div>
@@ -107,7 +108,7 @@ export default function CheckoutPage() {
             <Link href={`/login?next=${encodeURIComponent(`/checkout?plan=${planKey}&interval=${interval}`)}`} className="btn-primary w-full py-2.5">Sign in to continue</Link>
           )}
           {error && <div className="mt-3 notice notice-danger" role="alert">{error}</div>}
-          <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-5 text-ink-faint"><Icon name="security" size={12} className="mt-1 shrink-0" />You pay on the payment provider&apos;s own page. LeadX does not store your full card number.</p>
+          <p className="mt-4 flex items-start justify-center gap-1.5 text-center text-[11px] leading-5 text-ink-faint"><Icon name="security" size={12} className="mt-1 shrink-0" />You pay on the payment provider&apos;s own page. Acelune does not store your full card number.</p>
         </section>
       </div>
     </main>

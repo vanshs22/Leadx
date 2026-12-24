@@ -141,7 +141,7 @@ async def _osm(h: dict) -> list[dict]:
     q = f"{h['name']} {h.get('city') or ''}".strip()
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": os.getenv("LEADX_HTTP_UA", "LeadX/1.0 (+contact)")}) as c:
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": os.getenv("LEADX_HTTP_UA", "Acelune/1.0 (+contact)")}) as c:
             r = await c.get(base, params={"q": q, "format": "jsonv2", "extratags": 1, "addressdetails": 1, "limit": 5})
             rows = r.json() if r.status_code == 200 else []
     except Exception as exc:

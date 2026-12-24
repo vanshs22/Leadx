@@ -453,7 +453,7 @@ export default function LeadsPage() {
         ) : loadError ? (
           <div className="p-5"><ErrorState error={loadError} onRetry={load} /></div>
         ) : leads.length === 0 ? (
-          <EmptyState title="No leads match these filters" hint="Clear a filter or wait for the next delivery batch. LeadX will keep this view current through the CRM stream." />
+          <EmptyState title="No leads match these filters" hint="Clear a filter or wait for the next delivery batch. Acelune will keep this view current through the CRM stream." />
         ) : view === "cards" && sortedLeads.length <= 100 ? (
           <ul className="lead-grid grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
             {sortedLeads.map((lead:any) => <LeadTile key={leadId(lead)} lead={lead} selected={selected} toggle={toggle} onPreview={setPreview} />)}
