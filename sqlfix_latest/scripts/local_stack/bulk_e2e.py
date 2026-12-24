@@ -16,6 +16,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+import fake_serper  # noqa: E402
 from app.integrations.prod import bulk_orders as bo  # noqa: E402
 
 SIZE = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 50_000
@@ -60,7 +61,8 @@ def tenant(limit: int) -> str:
 
 
 def worker() -> subprocess.Popen:
-    return subprocess.Popen([sys.executable, __file__, "worker"], env={**os.environ, "BULK_SOURCE": str(SOURCE), "WORKER_INTERNAL_CRON": "false", "LEADX_BULK_FILL_LANES": "1"},
+    maps = {"SERPER_BASE_URL": f"http://127.0.0.1:{SERPER_PORT}", "SERPER_API_KEY": "local-fake"}
+    return subprocess.Popen([sys.executable, __file__, "worker"], env={**os.environ, **maps, "BULK_SOURCE": str(SOURCE), "WORKER_INTERNAL_CRON": "false", "LEADX_BULK_FILL_LANES": "1"},
                             stdout=open("/tmp/bulk_worker.log", "a"), stderr=subprocess.STDOUT)
 
 
@@ -92,6 +94,8 @@ async def export(tid: str, oid: str) -> list[dict]:
 
 
 def main() -> None:
+    global SERPER_PORT
+    SERPER_PORT = fake_serper.serve()
     big, small = tenant(SIZE * 2), tenant(1000)
     # n % 100 == 7: opted out everywhere. 11: on this customer's block list. 13: already in the CRM.
     rows = [bo.to_lead(business(n), "dentist", "US") for n in range(SOURCE)]
@@ -99,7 +103,8 @@ def main() -> None:
     block = [x for n, x in enumerate(rows) if n % 100 == 11]
     own = [x for n, x in enumerate(rows) if n % 100 == 13]
     sb.table("global_opt_out").delete().like("phone_normalized", "212%").execute()  # left by an earlier run
-    for pattern in ("Practice %", "Register Practice %"):  # saved businesses of an earlier run would be sold already
+    sb.table("global_discovery_coverage").delete().eq("vertical_key", "dentist").execute()  # or Maps would be skipped as just searched
+    for pattern in ("Practice %", "Register Practice %", "Maps Practice %"):  # saved businesses of an earlier run would be sold already
         sb.table("leads_global").delete().like("name", pattern).execute()
     for i in range(0, len(out), 1000):
         sb.table("global_opt_out").insert([{"phone_normalized": x["phone_normalized"]} for x in out[i:i + 1000]]).execute()
@@ -165,6 +170,15 @@ def main() -> None:
         b = wait(order(tenant(100), 100, "from-bank"), lambda r: r["status"] == "completed", 120)
         assert b["delivered"] == 100 and b["scanned"] == 0, b  # saved businesses were enough: no source was read
         print("saved businesses first: ok")
+
+        sb.table("lead_assignments").update({"delivered_at": (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()}).eq("tenant_id", g["tenant_id"]).execute()
+        t = tenant(100)
+        m = wait(bo.create(t, key="maps", created_by="test", vertical="dentist", country="US", region="WA", city=None, require_contact="phone", requested=20, fill_in=False),
+                 lambda r: r["status"] == "completed", 120)
+        assert m["delivered"] == 20 and fake_serper.CALLS, (bo.receipt(m), fake_serper.CALLS)  # the register has 3, Maps gives the rest
+        saved = sb.table("leads_global").select("id").like("name", "Maps Practice %").execute().data
+        assert len(saved) >= 17, len(saved)
+        print(f"Maps top-up after free sources: ok ({len(fake_serper.CALLS)} calls)")
     finally:
         w.kill()
     print("ALL PASSED")

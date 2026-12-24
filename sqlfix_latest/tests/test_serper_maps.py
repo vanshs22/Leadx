@@ -126,3 +126,16 @@ def test_list_order_top_up_keeps_address_and_search(monkeypatch):
     lead = bo.to_lead(raw, "dentist", "IN")
     assert lead["phone_e164"] == "+919876543210" and lead["address"] == "4 MG Road, Pune, Maharashtra 411001"
     assert lead["raw_data"]["searched"] == "pune, india" and lead["source"] == "maps_serper"
+
+
+def test_only_a_vanished_website_counts_as_gone(monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations.prod import bulk_orders as bo, net_safety
+    answers = {"a": (None, "blocked:dns_failure"), "b": (SimpleNamespace(status_code=404), None),
+               "c": (None, "ConnectTimeout: "), "d": (SimpleNamespace(status_code=403), None), "e": (SimpleNamespace(status_code=200), None)}
+
+    async def safe_get(url, **kwargs):
+        return answers[url]
+
+    monkeypatch.setattr(net_safety, "safe_get", safe_get)
+    assert [asyncio.run(bo._website_gone(u)) for u in answers] == [True, True, False, False, False]

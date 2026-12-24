@@ -746,6 +746,18 @@ def admin_discovery_coverage(vertical: Optional[str] = None, limit: int = 500):
     return {"coverage": rows, "count": len(rows), "exhausted": exhausted, "active_frontier": len(rows)-exhausted}
 
 
+@router.get("/admin/lead-bank")
+def admin_lead_bank():
+    """Saved businesses by industry and city, and what the search memory has spared in paid calls."""
+    from app.memory.supabase_client import get_supabase
+    sb = get_supabase()
+    # shortcut: the view checks every saved business on each read; store a nightly count once the bank passes ~200k.
+    rows = sb.table("leadx_bank_stats").select("*").order("saved", desc=True).limit(10000).execute().data or []
+    calls = sb.table("global_discovery_coverage").select("calls,calls_saved").gt("calls", 0).order("last_run_at", desc=True).limit(10000).execute().data or []
+    return {"saved": sum(r["saved"] for r in rows), "sellable_now": sum(r["sellable_now"] for r in rows), "top": rows[:20],
+            "paid_calls": sum(r["calls"] for r in calls), "paid_calls_saved": sum(r["calls_saved"] for r in calls)}
+
+
 @router.get("/admin/tenants")
 def list_tenants(status: Optional[str] = None, limit: int = 100):
     """List clients for operator panel. Never 500 on schema drift."""

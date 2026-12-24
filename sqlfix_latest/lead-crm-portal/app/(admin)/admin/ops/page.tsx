@@ -18,6 +18,7 @@ export default function AdminOpsPage() {
   const [health, setHealth] = useState<any>(null);
   const [keys, setKeys] = useState<any>(null);
   const [providers, setProviders] = useState<any>(null);
+  const [bank, setBank] = useState<any>(null);
   const [days, setDays] = useState(14);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -36,6 +37,8 @@ export default function AdminOpsPage() {
     if (providersResult.status === "fulfilled") setProviders(providersResult.value);
     setLoading(false);
   }, [days]);
+
+  useEffect(() => { admin.leadBank().then(setBank).catch(() => setBank(null)); }, []);  // once: it counts every saved business
 
   useLiveLoader(load, 30000, [days], { onDeadline: () => setPollingExpired(true) });
 
@@ -73,6 +76,13 @@ export default function AdminOpsPage() {
         <div className="data-card p-5"><div className="flex items-start justify-between gap-3"><div><div className="section-kicker">Provider lanes</div><h2 className="mt-1 text-lg font-semibold text-ink">Discovery and enrichment dependencies</h2></div><Icon name="integration" className="text-brand-600 dark:text-brand-300" /></div>{loading && !providers ? <LoadingRows rows={4} cols={3} /> : providerRows.length === 0 ? <EmptyState title="No provider details returned" hint="No provider-level data in this environment." /> : <div className="mt-4 grid gap-2 sm:grid-cols-2">{providerRows.slice(0, 8).map((provider: any, index: number) => <div key={provider.id || provider.name || index} className="action-card"><div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-semibold text-ink">{provider.name || provider.provider || provider.key || `Provider ${index + 1}`}</span><span className={`pill ${provider.ok === false || provider.status === "down" ? "bg-rust-50 text-rust-700 dark:bg-rust-900/30 dark:text-rust-300" : "bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300"}`}>{provider.ok === false || provider.status === "down" ? "Degraded" : "Ready"}</span></div><div className="mt-1 text-xs text-ink-faint">{provider.reason || provider.latency_ms ? `${provider.reason || "Latency"}${provider.latency_ms ? ` · ${provider.latency_ms}ms` : ""}` : "Telemetry available"}</div></div>)}</div>}</div>
         <div className="data-card p-5"><div className="flex items-start justify-between gap-3"><div><div className="section-kicker">Credential pool</div><h2 className="mt-1 text-lg font-semibold text-ink">Keys and cooldowns</h2></div><Icon name="key" className="text-brand-600 dark:text-brand-300" /></div><div className="mt-4 grid grid-cols-2 gap-3">{[["Healthy", keys?.healthy ?? keys?.ok ?? "—"], ["Cooldown", keys?.cooldown ?? keys?.cooling_down ?? "—"], ["Exhausted", keys?.exhausted ?? "—"], ["Total", keys?.total ?? "—"]].map(([label, value]) => <div className="action-card" key={String(label)}><div className="stat-label">{label}</div><div className="mt-1 text-xl font-semibold text-ink">{String(value)}</div></div>)}</div><a href="/admin/keys" className="mt-4 inline-flex text-xs font-semibold text-brand-600 dark:text-brand-300 hover:underline">Manage provider keys →</a></div>
       </section>
+
+      {bank && <section className="data-card p-5">
+        <div className="section-kicker">Lead bank</div>
+        <h2 className="mt-1 text-lg font-semibold text-ink">Saved businesses</h2>
+        <p className="mt-1 text-sm text-ink-muted">{bank.saved.toLocaleString()} saved, {bank.sellable_now.toLocaleString()} sellable to a new kind of buyer now. Serper Maps calls: {bank.paid_calls.toLocaleString()} made, {bank.paid_calls_saved.toLocaleString()} spared by search memory.</p>
+        {bank.top.length === 0 ? <EmptyState title="Nothing saved yet" hint="Businesses appear here after the first order." /> : <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-ink-faint"><th className="py-1 pr-3">Industry</th><th className="py-1 pr-3">City</th><th className="py-1 pr-3">Saved</th><th className="py-1">Sellable now</th></tr></thead><tbody>{bank.top.map((row: any) => <tr key={`${row.category}|${row.city}`} className="text-ink"><td className="py-1 pr-3">{row.category}</td><td className="py-1 pr-3">{row.city || "—"}</td><td className="py-1 pr-3">{row.saved.toLocaleString()}</td><td className="py-1">{row.sellable_now.toLocaleString()}</td></tr>)}</tbody></table></div>}
+      </section>}
 
       <section className="data-card p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="section-kicker">Quality calibration</div><h2 className="mt-1 text-lg font-semibold text-ink">Refresh vertical priors</h2><p className="mt-1 text-sm text-ink-muted">Use recent outcomes to tune fit and opportunity scoring before the next target run.</p></div><Icon name="growth" className="text-signal-600 dark:text-signal-300" /></div><div className="mt-4 flex flex-wrap gap-2">{["medspa", "salon", "dental", "gym", "wellness"].map((vertical) => <button type="button" key={vertical} onClick={() => void refreshPriors(vertical)} disabled={!!busy} className="btn-secondary">{busy === vertical ? "Refreshing…" : vertical}</button>)}</div></section>
     </div>

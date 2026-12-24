@@ -169,12 +169,66 @@ async def _maps_places(order: dict, short: int) -> list[dict]:
              "searched": (r.get("raw_data") or {}).get("searched")} for r in rows]
 
 
+STALE_DAYS = 90
+SITE_CHECKS = 30  # websites asked at once
+
+
+async def _website_gone(url: str) -> bool:
+    """Only an address that no longer exists counts. A slow or refusing site proves nothing."""
+    from app.integrations.prod.net_safety import safe_get
+    response, error = await safe_get(url, timeout=8.0, max_bytes=20_000)
+    return error == "blocked:dns_failure" or (response is not None and response.status_code in (404, 410))
+
+
+async def _refresh_saved(order: dict) -> None:
+    """Saved businesses are scored for this order, and one not checked for 90 days must still have its website."""
+    from app.integrations.prod.quality import score_lead_detailed
+    stale_before = datetime.now(timezone.utc) - timedelta(days=STALE_DAYS)
+    gate, after = asyncio.Semaphore(SITE_CHECKS), -1
+
+    async def check(item: dict, gone: set) -> None:
+        async with gate:
+            if await _website_gone(item["lead"]["website"]):
+                gone.add(item["source_id"])
+
+    while True:
+        items = await asyncio.to_thread(lambda: _sb().table("bulk_order_items").select("source_id,seq,lead").eq("order_id", order["id"])
+                                        .eq("state", "waiting").like("source_id", "bank:%").gt("seq", after).order("seq").limit(1000).execute().data or [])
+        items_left = [i for i in items if not i["lead"].get("scored")]
+        if not items:
+            return
+        after = items[-1]["seq"]
+        ids = [i["source_id"][5:] for i in items_left]
+        seen = {}
+        for n in range(0, len(ids), 200):
+            for r in await asyncio.to_thread(lambda: _sb().table("leads_global").select("id,last_verified_at,last_discovered_at").in_("id", ids[n:n + 200]).execute().data or []):
+                seen[r["id"]] = r.get("last_verified_at") or r.get("last_discovered_at")
+        stale = [i for i in items_left if i["lead"].get("website") and seen.get(i["source_id"][5:])
+                 and datetime.fromisoformat(seen[i["source_id"][5:]].replace("Z", "+00:00")) < stale_before]
+        gone: set = set()
+        await asyncio.gather(*(check(i, gone) for i in stale))
+        rows = []
+        for i in items_left:
+            lead = i["lead"]
+            score, tier, reasoning, *_ = score_lead_detailed({**lead, "phone": lead.get("phone_e164"), "business_status": "OPERATIONAL"}, order["vertical"])
+            lead.update(score=int(score), tier=tier if tier in {"A", "B", "C"} else "C", reasoning=str(reasoning)[:500], scored=True)
+            dead = i["source_id"] in gone
+            rows.append({"order_id": order["id"], "source_id": i["source_id"], "seq": i["seq"], "lead": lead,
+                         "state": "rejected" if dead else "waiting", "reason": "website_gone" if dead else None})
+        if rows:
+            await asyncio.to_thread(lambda: _sb().table("bulk_order_items").upsert(rows, on_conflict="order_id,source_id", returning="minimal").execute())
+        alive = [i["source_id"][5:] for i in stale if i["source_id"] not in gone]
+        for n in range(0, len(alive), 200):
+            await asyncio.to_thread(lambda: _sb().table("leads_global").update({"last_verified_at": _now()}).in_("id", alive[n:n + 200]).execute())
+
+
 async def _find(order: dict) -> dict:
     """Saved businesses first, then the next page of the free sources, then Maps. A repeat after a crash reads the same page,
     and rows that exist are left alone."""
     need = order["requested"] - order["delivered"]
     size = need + need // 3 + 300
     waiting = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_from_bank", {"p_order_id": order["id"], "p_n": size}).execute())).data or 0
+    await _refresh_saved(order)
     if waiting >= need:  # enough saved already: no source is read
         await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
         change = {"status": "delivering", "updated_at": _now()}

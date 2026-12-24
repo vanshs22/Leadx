@@ -114,6 +114,7 @@ export const admin = {
   bulkEmail: (tenantId: string, body: Record<string, unknown>) => adminApi(`/crm/${tenantId}/email/bulk`, { method: "POST", body: JSON.stringify(body) }),
   approveDiscovery: (id: string, body: { approved_leads: number; reason: string; approved_by?: string }) => adminApi(`/leads/v2/admin/discovery-requests/${id}/approve`, { method: "POST", body: JSON.stringify(body) }),
   rejectDiscovery: (id: string, reason: string) => adminApi(`/leads/v2/admin/discovery-requests/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) }),
+  leadBank: () => adminApi("/leads/v2/admin/lead-bank"),
   discoveryCoverage: (vertical?: string) => adminApi(`/leads/v2/admin/discovery-coverage${vertical ? `?vertical=${encodeURIComponent(vertical)}` : ""}`),
 
   // Tenants
