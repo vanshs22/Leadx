@@ -16,7 +16,7 @@ const SIZES = [500, 5000, 50000];
 const STATUS: Record<BulkOrder["status"], string> = { finding: "Finding businesses", delivering: "Delivering", quota: "Monthly limit reached", completed: "Completed", stopped: "Stopped", failed: "Failed" };
 const REASONS: Record<string, string> = {
   duplicate: "Same business listed twice", opted_out: "Asked not to be contacted", on_your_block_list: "On your block list", contact_not_usable: "Contact not usable",
-  shared_limit: "Already with 5 other customers", no_usable_name: "No usable name", closed: "Closed", held_exclusively: "Sold exclusively to another customer",
+  shared_limit: "Already with the most customers allowed", category_limit: "Already with 3 sellers like you", window_limit: "Sold often lately", sold_recently: "Sold to another customer a short time ago", no_usable_name: "No usable name", closed: "Closed", held_exclusively: "Sold exclusively to another customer",
 };
 
 export default function OrdersPage() {

@@ -45,3 +45,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261225000400_leadx_shared_clock.sql` — one clock for all workers, so timed jobs run once per interval; leftover candidates of completed orders are deleted and counted.
 - `20261226000100_leadx_support_and_launch.sql` — records of read-only support views; customer health also shows signup, first lead, paying and provider cost.
 - `20261226000200_leadx_index_cleanup.sql` — removes two indexes of `20261225000300` that already existed under other names; fixed search path for `leadx_extra_used`. No data is touched.
+- `20261227000100_leadx_lead_bank.sql` — lead bank and reuse rules (3 per seller category, 3 in 90 days, 14 days between sales, 12 in total), leftovers saved, orders filled from the bank, bank statistics. Additive; raises a shared-lead limit of 5 to 12.
