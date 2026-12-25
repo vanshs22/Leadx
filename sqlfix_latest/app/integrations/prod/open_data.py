@@ -48,7 +48,7 @@ _ALIASES = {"dentist": "dental", "dentists": "dental", "dental clinic": "dental"
             "hair salon": "salon", "fitness": "gym", "plumber": "plumbing", "roofer": "roofing", "law firm": "lawyer",
             "attorney": "lawyer", "hvac contractor": "hvac", "software": "saas"}
 
-_release_cache: dict[str, str] = {}
+_release_cache: dict[str, tuple[str, float]] = {}
 _query_cache: dict[tuple, tuple[float, list[dict]]] = {}  # same city asked again within an hour is instant
 
 
@@ -70,16 +70,30 @@ def taxonomy_terms(industry: str) -> list[str]:
 
 
 async def latest_release() -> str:
+    """The newest map data release. Old releases are removed after about two months, so it is asked for again daily."""
     if os.getenv("OVERTURE_RELEASE"):
         return os.environ["OVERTURE_RELEASE"]
-    if "r" not in _release_cache:
+    release, at = _release_cache.get("r", ("", 0.0))
+    if release and time.monotonic() - at < 86_400:
+        return release
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            release = (await c.get("https://stac.overturemaps.org/catalog.json")).json()["latest"]
+    except Exception as exc:
+        logger.warning("overture release lookup failed (%s); listing the data bucket", type(exc).__name__)
         try:
-            async with httpx.AsyncClient(timeout=15) as c:
-                _release_cache["r"] = (await c.get("https://stac.overturemaps.org/catalog.json")).json()["latest"]
-        except Exception as exc:
-            logger.warning("overture release lookup failed (%s); using pinned fallback", type(exc).__name__)
-            _release_cache["r"] = "2026-10-21.0"
-    return _release_cache["r"]
+            release = await asyncio.to_thread(_newest_in_bucket)
+        except Exception as again:  # not remembered, so the next call asks again
+            logger.warning("overture bucket listing failed (%s)", type(again).__name__)
+            return release or "2026-12-16.0"
+    _release_cache["r"] = (release, time.monotonic())
+    return release
+
+
+def _newest_in_bucket() -> str:
+    r = httpx.get(_BUCKET, params={"list-type": "2", "prefix": "release/", "delimiter": "/"}, timeout=20)
+    r.raise_for_status()
+    return max(re.findall(r"<Prefix>release/(\d{4}-\d{2}-\d{2}\.\d+)/", r.text))
 
 
 _BUCKET = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"

@@ -266,3 +266,24 @@ def test_the_care_directory_gives_english_dentists_of_the_town(monkeypatch):
 
     assert names("dentists", "Leeds") == ["Oak Dental"] and names("dentist", "London") == ["Borough Dental"]
     assert names("care home", "Leeds") == ["Oak Care"] and names("plumber", "Leeds") == []
+
+
+def test_a_failed_release_lookup_takes_the_newest_release_that_still_exists(monkeypatch):
+    from app.integrations.prod import open_data
+
+    class Down:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            raise OSError("down")
+
+        async def __aexit__(self, *a):
+            return False
+
+    listing = "<Prefix>release/2027-01-20.0/</Prefix><Prefix>release/2027-02-17.0/</Prefix>"
+    monkeypatch.delenv("OVERTURE_RELEASE", raising=False)
+    monkeypatch.setattr(open_data.httpx, "AsyncClient", Down)
+    monkeypatch.setattr(open_data.httpx, "get", lambda *a, **kw: type("R", (), {"raise_for_status": lambda s: None, "text": listing})())
+    monkeypatch.setattr(open_data, "_release_cache", {})
+    assert asyncio.run(open_data.latest_release()) == "2027-02-17.0"
