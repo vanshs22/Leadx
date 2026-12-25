@@ -45,15 +45,16 @@ async def nppes_organizations(industry: str, location: str, *, max_rows: int = 1
     m = _US_LOC.match(location or "")
     key = _ALIASES.get((industry or "").strip().lower(), (industry or "").strip().lower().replace(" ", ""))
     tax = NPPES_TAXONOMY.get(key) or []
-    if not m or not tax:
+    whole_state = re.match(r"^\s*([A-Z]{2}), United States$", location or "")
+    if not (m or whole_state) or not tax:
         return []
-    city, state = m.group(1).strip(), m.group(2).upper()
+    city, state = (m.group(1).strip(), m.group(2).upper()) if m else ("", whole_state.group(1))
     out: list[dict] = []
     async with httpx.AsyncClient(timeout=30) as c:
         for desc in tax:
             for skip in range(0, min(max_rows, 1200), 200):  # API allows skip <= 1000
                 try:
-                    r = await c.get(NPPES_URL, params={"version": "2.1", "city": city, "state": state, "taxonomy_description": desc,
+                    r = await c.get(NPPES_URL, params={"version": "2.1", **({"city": city} if city else {}), "state": state, "taxonomy_description": desc,
                                                        "enumeration_type": "NPI-2", "limit": 200, "skip": skip})
                     r.raise_for_status()
                     page = (r.json() or {}).get("results") or []

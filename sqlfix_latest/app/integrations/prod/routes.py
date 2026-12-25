@@ -201,6 +201,13 @@ async def _read_lists(urls: list[str], country: str, region: Optional[str], city
     return rows
 
 
+def _save_owners(sb, owners: list[dict]) -> None:
+    """A register's owner reaches a lead already delivered without one. A name read earlier is never replaced."""
+    sb.table("enrichment").upsert(owners, on_conflict="lead_id", ignore_duplicates=True).execute()
+    for o in owners:
+        sb.table("enrichment").update({"owner_name": o["owner_name"]}).eq("lead_id", o["lead_id"]).is_("owner_name", "null").execute()
+
+
 async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
     """Every business found is kept, so a later order for the same town gets it without searching again."""
     from app.integrations.prod.bulk_orders import to_lead
@@ -212,7 +219,7 @@ async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
             await upsert_global_batch(leads[i:i + 200])
             owners = [{"lead_id": x["id"], "owner_name": x["owner_name"]} for x in leads[i:i + 200] if x.get("id") and x.get("owner_name")]
             if owners:
-                await asyncio.to_thread(lambda: get_supabase().table("enrichment").upsert(owners, on_conflict="lead_id", ignore_duplicates=True).execute())
+                await asyncio.to_thread(_save_owners, get_supabase(), owners)
         except Exception as exc:  # the order itself still has these rows
             logger.warning("could not save %s found businesses: %s", len(leads[i:i + 200]), type(exc).__name__)
 

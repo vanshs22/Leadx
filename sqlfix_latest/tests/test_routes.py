@@ -136,3 +136,29 @@ def test_report_says_what_each_route_did():
     assert lines["manta.com"]["status"] == "not run yet"
     assert lines["manta.com"]["lanes"] >= 4
     assert {x["status"] for x in routes.report([], {})} >= {"needs key", "not run yet"}
+
+
+def test_the_healthcare_register_answers_for_a_whole_state(monkeypatch):
+    from app.integrations.prod import registries
+    asked = []
+
+    class Client:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params):
+            asked.append(params)
+            return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: {"results": []}})()
+
+    monkeypatch.setattr(registries.httpx, "AsyncClient", Client)
+    asyncio.run(registries.nppes_organizations("dentist", "TX, United States"))
+    assert asked and asked[0]["state"] == "TX" and "city" not in asked[0]
+    asked.clear()
+    asyncio.run(registries.nppes_organizations("dentist", "London, United Kingdom"))
+    assert not asked
