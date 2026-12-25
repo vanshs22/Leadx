@@ -1,5 +1,6 @@
 "use client";
 
+import { clearVisibleInterval, setVisibleInterval } from "@/lib/live";
 import { useEffect, useState } from "react";
 import { getApiBase } from "@/lib/config";
 
@@ -14,8 +15,8 @@ export default function StatusPage() {
       .then((s) => { setStatus(s); setFailed(false); })
       .catch(() => setFailed(true));
     void check();
-    const timer = window.setInterval(check, 60_000);
-    return () => window.clearInterval(timer);
+    const timer = setVisibleInterval(check, 60_000);
+    return () => clearVisibleInterval(timer);
   }, []);
   const rows: Array<[string, string]> = [["Service", failed ? "down" : status?.api ?? "checking"], ["Database", failed ? "unknown" : status?.database ?? "checking"], ["Background jobs", failed ? "unknown" : status?.background_jobs ?? "checking"]];
   return <main className="mx-auto min-h-screen max-w-md px-5 py-16 text-ink">

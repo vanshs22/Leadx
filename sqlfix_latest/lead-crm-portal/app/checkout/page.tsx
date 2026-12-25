@@ -1,5 +1,6 @@
 "use client";
 
+import { clearVisibleInterval, setVisibleInterval } from "@/lib/live";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PAY_LABELS, billing, type PayMethod } from "@/lib/api";
@@ -27,8 +28,8 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (!payUrl) return;
-    const timer = setInterval(() => billing.status().then((s) => { if (s.subscribed && s.plan === planKey) { setPaid(true); setPayUrl(""); } }).catch(() => {}), 5000);
-    return () => clearInterval(timer);
+    const timer = setVisibleInterval(() => billing.status().then((s) => { if (s.subscribed && s.plan === planKey) { setPaid(true); setPayUrl(""); } }).catch(() => {}), 5000);
+    return () => clearVisibleInterval(timer);
   }, [payUrl, planKey]);
 
   const plan = PLANS.find((x) => x.key === planKey) || PLANS.find((x) => x.key === "growth")!;
