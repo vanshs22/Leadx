@@ -110,6 +110,8 @@ async def _scrub_shared(sb, tid: str, em: str, contact_names: list) -> None:
                                                   .in_("lead_id", held))).data or []}
     local = em.partition("@")[0]
     shared = {g["id"]: g for g in (await aexec(sb.table("leads_global").select("id,email,raw_data").in_("id", held))).data or []}
+    social = {r["lead_id"]: r for r in (await aexec(sb.table("social_enrichment").select("lead_id,decision_maker_name,decision_makers")
+                                                    .in_("lead_id", held))).data or []}
     for lead_id in held:
         g = shared.get(lead_id) or {}
         row, raw = read.get(lead_id) or {}, dict(g.get("raw_data") or {})
@@ -126,6 +128,10 @@ async def _scrub_shared(sb, tid: str, em: str, contact_names: list) -> None:
             await aexec(sb.table("enrichment").update(change).eq("lead_id", lead_id))
         elif names and not row:  # delivery adds a register's owner only where no row exists
             await aexec(sb.table("enrichment").upsert({"lead_id": lead_id}, on_conflict="lead_id", ignore_duplicates=True))
+        found = social.get(lead_id) or {}
+        if name_key(found.get("decision_maker_name")) in names:
+            others = [p for p in found.get("decision_makers") or [] if not (isinstance(p, dict) and name_key(p.get("name")) in names)]
+            await aexec(sb.table("social_enrichment").update({"decision_maker_name": None, "decision_makers": others}).eq("lead_id", lead_id))
         change = {"email": None} if str(g.get("email") or "").lower() == em else {}
         if names:
             if name_key(raw.get("owner_title_of")) in names:

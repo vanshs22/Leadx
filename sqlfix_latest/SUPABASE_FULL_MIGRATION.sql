@@ -14597,7 +14597,6 @@ UPDATE public.tenants t SET leads_per_month_limit = 300
 UPDATE public.tenants SET pending_leads_per_month_limit = 300
  WHERE pending_plan = 'starter' AND pending_leads_per_month_limit = 100;
 
-COMMIT;
 
 -- ============================================================================
 -- CANONICAL MIGRATION 69: 20261229000200_leadx_export_people.sql
@@ -14636,3 +14635,5 @@ REVOKE ALL ON FUNCTION public.leadx_export_leads(uuid, uuid, integer, uuid, text
 GRANT EXECUTE ON FUNCTION public.leadx_export_leads(uuid, uuid, integer, uuid, text, text) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
+
+COMMIT;

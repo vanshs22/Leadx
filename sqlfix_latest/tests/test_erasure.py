@@ -43,6 +43,7 @@ def test_erasure_clears_names_and_guesses_only_on_leads_the_workspace_holds(monk
     guessed = record("b", raw_extraction={"email_guess": "jane@oak.com", "phones": ["2"]})
     other = record("c", email="jane@oak.com")
     tables = {"contacts": [], "enrichment": [mine, guessed, other], "leads_global": [{"id": "a", "email": "jane@oak.com"}],
+              "social_enrichment": [{"lead_id": "a", "decision_maker_name": "Jane Roe", "decision_makers": []}],
               "lead_assignments": [{"tenant_id": "t", "lead_id": "a"}, {"tenant_id": "t", "lead_id": "b"}]}
     monkeypatch.setattr(data_rights, "_sb", lambda: SimpleNamespace(table=lambda name: Query(tables[name])))
     opted = []
@@ -55,4 +56,4 @@ def test_erasure_clears_names_and_guesses_only_on_leads_the_workspace_holds(monk
     assert (mine["email"], mine["emails"], mine["owner_name"], mine["raw_extraction"]) == (None, ["info@oak.com"], None, {"phones": ["1"]})
     assert guessed["raw_extraction"] == {"phones": ["2"]} and guessed["owner_name"] is None
     assert other["owner_name"] == "Jane Roe" and tables["leads_global"][0]["email"] is None
-    assert opted == ["jane@oak.com"]
+    assert opted == ["jane@oak.com"] and tables["social_enrichment"][0]["decision_maker_name"] is None
