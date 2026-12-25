@@ -437,7 +437,7 @@ export default function LeadDetailPage() {
             <KeyValue columns={1} items={[
               { label: "Phone", value: phone ? <span className="flex items-center gap-1"><a className="link tabular-nums" href={`tel:${phone}`}>{phone}</a><CopyButton value={phone} /></span> : "—" },
               { label: "Email", value: email ? <span className="flex min-w-0 items-center gap-1"><a className="link truncate" href={`mailto:${email}`} title={email}>{email}</a><CopyButton value={email} /></span> : "—" },
-              { label: "Owner", value: l.owner_name || l.decision_maker_name || "—" },
+              { label: "Owner", value: l.owner_name || l.decision_maker_name ? <span className="block">{l.owner_name || l.decision_maker_name}{l.owner_source ? <span className="block text-xs text-ink-muted">From {l.owner_source}</span> : null}</span> : "—" },
               ...(l.team?.length ? [{ label: "Team (from their website)", value: <span className="block">{l.team.map((p: any) => <span key={p.name} className="block">{p.name} · {p.title}</span>)}</span> }] : []),
               ...(l.email_guess_unverified ? [{ label: "Guessed email (unverified)", value: <span className="flex min-w-0 items-center gap-1"><span className="truncate" title={l.email_guess_unverified}>{l.email_guess_unverified}</span><CopyButton value={l.email_guess_unverified} /></span> }] : []),
               { label: "Website", value: l.website ? <a className="link" href={l.website} target="_blank" rel="noreferrer" title={l.website}>{String(l.website).replace(/^https?:\/\//, "")}</a> : "—" },

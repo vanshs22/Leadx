@@ -874,6 +874,11 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
                       .eq("contact_type", "email").order("verified_at", desc=True).limit(20).execute().data or [])
             facts = build_facts(card, enriched, checks)
             read = (enriched or {}).get("raw_extraction") or {}
+            owner = str(card.get("owner_name") or "").lower()
+            if owner:
+                on_site = owner in [str(p.get("name") or "").lower() for p in read.get("people") or []] or owner == str(read.get("owner_name") or "").lower()
+                found = None if on_site else (sb.table("leads_global").select("source").eq("id", str(lead_id)).limit(1).execute().data or [{}])[0].get("source")
+                card = {**card, "owner_source": "their website" if on_site else f"public record ({found})" if found else None}
             card = {**card, "email_guess_unverified": None if card.get("email") else read.get("email_guess"),
                     "team": [{"name": p["name"], "title": p["title"]} for p in read.get("people") or [] if p.get("name") and p.get("title")][:5]}
         except Exception as exc:
