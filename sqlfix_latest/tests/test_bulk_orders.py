@@ -53,3 +53,11 @@ def test_a_register_row_keeps_its_source_and_owner():
     assert [f.__name__ for f in _sources("US", "PA")] == ["_pennsylvania_childcare", "motor_carriers"]
     assert [f.__name__ for f in _sources("US", "TX")] == ["motor_carriers"]
     assert "_care_quality" in [f.__name__ for f in _sources("GB", None)] and not _sources("DE", None)
+
+
+def test_chain_outlets_queue_behind_local_businesses():
+    from app.integrations.prod.bulk_orders import _chains_last
+    found = [(n, {"name": name, "website_domain": domain}) for n, (name, domain) in enumerate([
+        ("Burger King #1", "bk.com"), ("Burger King #2", "bk.com"), ("Joe's Diner", "joes.com"), ("Burger King", None),
+        ("Burger King #3", "bk.com"), ("Two Sites", "two.com"), ("Two Sites", "two.com")])] + [(7, None)]
+    assert [n for n, _ in _chains_last(found)] == [2, 5, 6, 7, 0, 1, 3, 4]

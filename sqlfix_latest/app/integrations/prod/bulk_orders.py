@@ -139,10 +139,22 @@ def _used_before(order: dict) -> int:
     return sum(int(r["delivered"] or 0) for r in q.execute().data or [])
 
 
+def _chains_last(found: list[tuple]) -> list[tuple]:
+    """A chain's outlets go to the back of the queue, so local businesses are delivered first. None is dropped.
+    Three or more with one website or one name count as a chain."""
+    def keys(lead: Optional[dict]) -> list[str]:
+        return [k for k in (lead and lead.get("website_domain"), lead and re.sub(r"\W|\d", "", lead["name"].lower())) if k]
+
+    counts: dict[str, int] = {}
+    for _, lead in found:
+        for k in set(keys(lead)):
+            counts[k] = counts.get(k, 0) + 1
+    return sorted(found, key=lambda pair: any(counts[k] >= 3 for k in keys(pair[1])))
+
+
 def _save_items(order: dict, raws: list[dict]) -> None:
     rows, order_id = [], order["id"]
-    for n, raw in enumerate(raws):
-        lead = to_lead(raw, order["vertical"], order["country"])
+    for n, (raw, lead) in enumerate(_chains_last([(raw, to_lead(raw, order["vertical"], order["country"])) for raw in raws])):
         reason = "no_usable_name" if lead is None else None if _has(lead, order["require_contact"]) else "contact_not_usable"
         rows.append({"order_id": order_id, "source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "seq": int(order["scanned"]) + n,
                      "lead": lead or {"name": raw.get("name")}, "state": "rejected" if reason else "waiting", "reason": reason})
