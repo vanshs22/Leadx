@@ -92,6 +92,7 @@ async def run_core_discovery(*, industry: str, locations: list[str], queries: li
     telemetry["paid_fallback_mode"] = paid_fallback_mode()
     # Without a stated need we cannot call free "sufficient", so paid lanes stay available.
     _need = int(want) if want else 10**9
+
     _paid_ok_for_lanes, _ = paid_stage_allowed(
         free_geo, _need,
         credential_available=bool(await has_key("serper") or os.getenv("DECODO_API_KEY") or os.getenv("APOLLO_API_KEY") or os.getenv("HUNTER_API_KEY")),
@@ -99,27 +100,13 @@ async def run_core_discovery(*, industry: str, locations: list[str], queries: li
         remaining_quota=int(os.getenv("LEADX_DISCOVERY_REMAINING_QUOTA", str(_need))),
     )
 
-    # 1B. Intensive self-hosted web discovery. The mesh contains 1,200+
-    # Google site-restricted lanes built from validated public destinations.
-    from app.integrations.prod.intensive_discovery import intensive_web_discovery, source_lane_count
-    lane_budget = int(os.getenv("CORE_ENGINE_INTENSIVE_SOURCE_BUDGET", "1000"))
-    intensive_rows = []
-    intensive_stats = []
-    for location in expanded_locations:
-        rows, stats = await intensive_web_discovery(
-            industry, location, expanded_queries,
-            lane_budget=lane_budget,
-            google_pages=int(os.getenv("LEADX_GOOGLE_MAX_PAGES", "0")),
-            allow_paid_fallback=_paid_ok_for_lanes,
-        )
-        intensive_rows.extend(rows)
-        intensive_stats.append({"location": location, **stats})
-    all_leads.extend(intensive_rows)
-    telemetry["sources"]["intensive_free_web"] = {
-        "hits": len(intensive_rows), "mode": "free_then_serper",
-        "configured_lane_budget": lane_budget, "catalog_lane_count": source_lane_count(),
-        "runs": intensive_stats,
-    }
+    # 1B. Every search lane. Each place gets the next batch not searched in the last 30 days.
+    from app.integrations.prod.routes import search_location
+    lane_rows: list[dict] = []
+    for location in locations:
+        lane_rows.extend(await search_location(industry, location, allow_paid_fallback=_paid_ok_for_lanes))
+    all_leads.extend(lane_rows)
+    telemetry["sources"]["search_lanes"] = {"hits": len(lane_rows), "mode": "search"}
 
     # 2. Serper Maps is explicitly after the free lanes. We use exhaustive
     # pagination and query expansion; no paid map request is made when the

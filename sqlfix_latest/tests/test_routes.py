@@ -179,3 +179,38 @@ def test_the_motor_carrier_census_gives_officer_and_contact_for_trucking_only(mo
     assert "phy_state='TX'" in asked[0]
     asked.clear()
     assert asyncio.run(pr.register_places("dentist", "US", "TX")) == [] and asked == []
+
+
+def test_a_campaign_place_is_read_as_town_and_state_and_gives_canonical_leads(monkeypatch):
+    asked = []
+
+    async def lanes(industry, country, region, city):
+        asked.append((country, region, city))
+        return [{"id": "1", "source": "search:yell.com", "name": "Oak Dental", "phone": "(512) 555-0101", "city": city, "region": region}], False
+
+    monkeypatch.setattr(routes, "search_lanes", lanes)
+    (lead,) = asyncio.run(routes.search_location("dentist", "Austin, TX"))
+    for location in ("New Jersey", "Austin, TX, United States", "Leeds, United Kingdom"):
+        asyncio.run(routes.search_location("dentist", location))
+    assert asked == [("US", "TX", "Austin"), ("US", "NJ", None), ("US", "TX", "Austin"), ("GB", None, "Leeds")]
+    assert (lead["company_name"], lead["phone"], lead["source_mode"]) == ("Oak Dental", "+15125550101", "serper")
+
+
+def test_a_lane_failure_leaves_the_rest_of_discovery_alone(monkeypatch):
+    async def boom(*a):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(routes, "search_lanes", boom)
+    assert asyncio.run(routes.search_location("dentist", "Austin, TX")) == []
+
+
+def test_no_paid_search_when_the_operator_switched_paid_calls_off(monkeypatch):
+    async def has_key(provider):
+        return True
+
+    monkeypatch.setattr(routes, "has_key", has_key)
+    monkeypatch.setattr(routes, "searxng_url", lambda: None)
+    assert asyncio.run(routes.search_ready())
+    monkeypatch.setenv("LEADX_PAID_FALLBACK", "never")
+    assert not asyncio.run(routes.search_ready())
+    assert asyncio.run(routes.search_location("dentist", "Austin, TX", allow_paid_fallback=False)) == []

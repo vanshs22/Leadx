@@ -1,4 +1,4 @@
-"""Every discovery route in one place, used by bulk orders: the free sources, then every search lane, then paid connectors.
+"""Every discovery route in one place, used by every order path: the free sources, then every search lane, then paid connectors.
 
 A lane is one site searched one way. The 1,000 lanes of ``intensive_discovery`` and the web sites of ``discovery_catalog``
 share searches, so each search is run once. What a search found is remembered per industry and town for 30 days
@@ -22,6 +22,7 @@ from app.integrations.prod.discovery_catalog import DISCOVERY_LANES, DISCOVERY_S
 from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES, _record_global_coverage
 from app.integrations.prod.intensive_discovery import SOURCE_LANES
 from app.integrations.prod.key_pool import has_key
+from app.integrations.prod.paid_policy import paid_fallback_mode
 from app.integrations.prod.web_search import norm_url, searxng_search, searxng_url, serper_search
 
 logger = logging.getLogger("lead_engine.routes")
@@ -134,15 +135,18 @@ def _used_this_month() -> int:
 
 
 async def search_ready() -> bool:
-    """A search service: SearXNG, or a Serper key from the environment or the admin key pool."""
-    return os.getenv("LEADX_SEARCH_LANES", "1") != "0" and bool(searxng_url() or await has_key("serper"))
+    """A search service: SearXNG, or a Serper key from the environment or the admin key pool.
+    LEADX_PAID_FALLBACK=never leaves only SearXNG."""
+    if os.getenv("LEADX_SEARCH_LANES", "1") == "0":
+        return False
+    return bool(searxng_url()) or (paid_fallback_mode() != "never" and await has_key("serper"))
 
 
 async def _search(query: str) -> list[dict]:
     """Raises when the search service fails, so a failed search is never remembered as an empty one."""
     if searxng_url():
         rows = await searxng_search(query, 1)
-        if rows or not await has_key("serper"):
+        if rows or paid_fallback_mode() == "never" or not await has_key("serper"):
             return rows
     return await serper_search(query, 1, strict=True)
 
@@ -183,6 +187,37 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     # written, would otherwise ask for the same searches forever, and pay for them each time.
     remembered = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
     return found, len(todo) > len(batch) and any(q.strip().lower() in remembered for q in batch)
+
+
+async def search_location(industry: str, location: str, *, allow_paid_fallback: bool = True) -> list[dict]:
+    """The next batch of lanes for a place as campaigns write it: "Austin, TX", "Leeds, United Kingdom" or "New Jersey".
+    Gives canonical lead records. A lane problem never stops the other discovery the caller runs."""
+    from app.integrations.prod.bulk_orders import to_lead
+    from app.integrations.prod.exhaustive_discovery import _country_of
+    from app.integrations.prod.send_policy import _STATE_NAMES
+    parts = [p.strip() for p in str(location or "").split(",") if p.strip()]
+    country = _country_of(location)
+    if len(parts) > 1 and parts[-1].lower() in COUNTRY_NAMES:
+        parts.pop()
+    if not parts or not (allow_paid_fallback or searxng_url()):
+        return []
+    region, city = None, parts[0]
+    if country == "US":
+        region = _STATE_NAMES.get(parts[-1].lower()) or (parts[-1].upper() if parts[-1].upper() in _STATE_NAMES.values() else None)
+        if region:
+            city = parts[-2] if len(parts) > 1 else None
+    try:
+        raws, _ = await search_lanes(industry, country, region, city)
+    except Exception as exc:
+        logger.warning("search lanes failed: %s", type(exc).__name__)
+        return []
+    out = []
+    for raw in raws:
+        lead = to_lead(raw, industry, country)
+        if lead:
+            out.append({**lead, "company_name": lead["name"], "phone": lead["phone_e164"], "industry": industry, "sources_hit": [lead["source"]],
+                        "source_ids": {lead["source"]: raw["id"]}, "source_mode": "serper"})
+    return out
 
 
 async def _read_lists(urls: list[str], country: str, region: Optional[str], city: Optional[str]) -> list[dict]:

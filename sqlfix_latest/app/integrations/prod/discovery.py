@@ -112,6 +112,10 @@ async def discover_leads(
             budget=budget,
             min_quality=social_min_quality,
         )
+        if include_web:
+            from app.integrations.prod.routes import search_location
+            for location in locations:
+                leads = list(leads) + await search_location(industry, location)
         return leads
     except Exception as e:
         # Never silently degrade the product to Maps-only. If the bounded

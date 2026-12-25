@@ -1,3 +1,5 @@
+import inspect
+
 import pytest
 
 from app.integrations.prod import intensive_discovery as mod
@@ -9,16 +11,9 @@ def test_intensive_catalog_has_500_to_1000_google_lanes():
     assert len({x.domain for x in mod.SOURCE_LANES}) >= 100
 
 
-def test_google_url_is_paginated():
-    u = mod._google_url('site:example.com dentist New York', start=70)
-    assert 'start=70' in u
-    assert 'num=100' in u
-
-
-def test_site_result_parser_keeps_only_target_domain():
-    html = '''<a href="https://example.com/a">Acme Dental</a>\n<a href="https://other.com/b">Other</a>'''
-    rows = mod._extract_google_links(html, 'example.com')
-    assert [x['link'] for x in rows] == ['https://example.com/a']
+def test_no_search_engine_pages_are_fetched():
+    """The lanes go through the search service (routes.py): Google's robots.txt disallows fetching its result pages."""
+    assert "google.com/search" not in inspect.getsource(mod)
 
 
 @pytest.mark.asyncio
