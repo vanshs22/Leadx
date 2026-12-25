@@ -34,6 +34,7 @@ REST_PID=$!
 SUPABASE_PUBLIC_URL="http://127.0.0.1:$GWPORT" PORTAL_URL="http://127.0.0.1:${PORTALPORT:-3000}" "$PY" "$HERE/gateway.py" "$GWPORT" "$RESTPORT" >"$TOOLS/gw.log" 2>&1 &
 GW_PID=$!
 if [ "${PLACES_FIXTURE:-0}" = 1 ]; then  # a small fixed copy of the open business data instead of the real one
+  export LEADX_FREE_SOURCES="${LEADX_FREE_SOURCES:-none}"  # a fixture run must not read other live sources either
   export OVERTURE_RELEASE=2000-01-01.0 LEADX_PLACES_DIR="$TOOLS/places"; "$PY" "$HERE/make_places.py" "$LEADX_PLACES_DIR" "$OVERTURE_RELEASE" || exit 1
 fi
 "$PY" "$HERE/test_email_validator.py" "$VALPORT" >"$TOOLS/validator.log" 2>&1 &
