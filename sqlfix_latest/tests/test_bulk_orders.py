@@ -49,5 +49,7 @@ def test_a_register_row_keeps_its_source_and_owner():
     row = _row("brreg", "927431416", "https://example.test/927431416", "A AFRIDI", phone="45632453", owner="Ada Afridi", city="OSLO")
     lead = to_lead(row, "dentist", "NO")
     assert (lead["source"], lead["owner_name"], lead["phone_e164"], lead["raw_data"]["source_id"]) == ("brreg", "Ada Afridi", "+4745632453", "brreg:927431416")
-    assert [f.__name__ for f in _sources("US", "PA")] == ["_pennsylvania_childcare"]
-    assert not _sources("US", "TX") and not _sources("GB", None)
+    # State registers where one exists, and the national ones: US motor carriers, England's care directory.
+    assert [f.__name__ for f in _sources("US", "PA")] == ["_pennsylvania_childcare", "motor_carriers"]
+    assert [f.__name__ for f in _sources("US", "TX")] == ["motor_carriers"]
+    assert "_care_quality" in [f.__name__ for f in _sources("GB", None)] and not _sources("DE", None)

@@ -6,9 +6,12 @@ Each row has the shape of ``open_data.country_places`` plus ``source``, ``source
 from __future__ import annotations
 
 import asyncio
+import csv
 import logging
 import os
 import re
+import time
+from urllib.parse import urljoin
 from typing import Any, Optional
 
 import httpx
@@ -126,6 +129,7 @@ CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25
     ("Pennsylvania childcare", "US: Pennsylvania", "Childcare", "phone email"),
     ("New York childcare", "US: New York", "Childcare", "phone owner"),
     ("US motor carrier census", "US: all states", "Trucking, movers", "phone email owner"),
+    ("Care Quality Commission directory", "England", "Dentists, care homes, doctors, home care", "phone website"),
     ("Norway business register", "Norway", "Dentists, trades, salons", "phone email website"),
     ("Mexico DENUE", "Mexico", "Most trades", "phone email website"),
     ("BC city licences", "Canada: Burnaby, Victoria, Maple Ridge, Coquitlam, Delta", "Most trades", "phone email"),
@@ -166,9 +170,54 @@ def _trucking(region: str):
     return motor_carriers
 
 
+_CQC_PAGE = "https://www.cqc.org.uk/about-us/transparency/using-cqc-data"
+CQC_SERVICES = {"dent": "dentist", "care home": "homes", "nursing": "nursing homes", "home care": "homecare", "doctor": "doctors", "gp ": "doctors"}
+_cqc: tuple[float, list[dict]] = (0.0, [])
+
+
+async def _cqc_directory(c: httpx.AsyncClient) -> list[dict]:
+    """England's care regulator publishes every registered location as one file (Open Government Licence). Read once a day."""
+    global _cqc
+    if _cqc[1] and time.monotonic() - _cqc[0] < 86_400:
+        return _cqc[1]
+    named = {"User-Agent": "Acelune-Discovery/4.0"}  # the site refuses a client that does not say who it is
+    page = await c.get(_CQC_PAGE, headers=named, follow_redirects=True)
+    page.raise_for_status()
+    link = re.search(r'href="([^"]*CQC_directory\.csv)"', page.text)
+    if not link:
+        raise ValueError("care directory link not found")
+    got = await c.get(urljoin(_CQC_PAGE, link.group(1)), headers=named, follow_redirects=True)
+    got.raise_for_status()
+    lines = got.text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Name,"))
+    _cqc = (time.monotonic(), list(csv.DictReader(lines[start:])))
+    return _cqc[1]
+
+
+async def _care_quality(c, industry, city, limit):
+    service = _pick(CQC_SERVICES, f"{industry} ")
+    if service is None:
+        return []
+    town, out = city.lower(), []
+    for r in await _cqc_directory(c):
+        if service not in str(r.get("Service types") or "").lower():
+            continue
+        street, _, last = str(r.get("Address") or "").rpartition(",")
+        if town and town not in {last.strip().lower(), str(r.get("Local authority") or "").lower(), str(r.get("Region") or "").lower()}:
+            continue
+        out.append(_row("cqc", r.get("CQC Location ID (for office use only)"), r.get("Location URL") or _CQC_PAGE, r.get("Name"), street=street,
+                        city=last.strip(), postcode=r.get("Postcode"), phone=r.get("Phone number"),
+                        website=r.get("Service's website (if available)"), category=r.get("Service types")))
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _sources(country: str, region: Optional[str]) -> list:
     if country == "NO":
         return [_norway] if not region else []
+    if country == "GB":
+        return world_registers.sources(country, region) + [_care_quality]
     if country != "US":
         return world_registers.sources(country, region)
     by_state = {"WA": [_washington_contractors, _seattle], "PA": [_pennsylvania_childcare], "NY": [_new_york_childcare]}

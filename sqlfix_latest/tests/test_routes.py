@@ -246,3 +246,23 @@ def test_companies_house_gives_the_serving_director_and_nothing_private(monkeypa
     (row,) = asyncio.run(registries.companies_house("dentist", "Leeds, United Kingdom"))
     assert (row["owner_name"], row["owner_title"]) == ("Priya Shah", "Director")
     assert not {"date_of_birth", "month"} & set(row) and "9" not in row["address"]
+
+
+def test_the_care_directory_gives_english_dentists_of_the_town(monkeypatch):
+    from app.integrations.prod import public_registers as pr
+    rows = [{"Name": "Oak Dental", "Address": "1 High St,Leeds", "Service types": "Dentist", "Phone number": "01134960000",
+             "Service's website (if available)": "https://oakdental.co.uk", "CQC Location ID (for office use only)": "1-1"},
+            {"Name": "Borough Dental", "Address": "2 Road,Chislehurst", "Service types": "Dentist", "Region": "London",
+             "CQC Location ID (for office use only)": "1-2"},
+            {"Name": "Oak Care", "Address": "3 Road,Leeds", "Service types": "Nursing homes", "CQC Location ID (for office use only)": "1-3"}]
+
+    async def directory(c):
+        return rows
+
+    monkeypatch.setattr(pr, "_cqc_directory", directory)
+
+    def names(industry, city):
+        return [r["name"] for r in asyncio.run(pr.register_places(industry, "GB", None, city)) if r["source"] == "cqc"]
+
+    assert names("dentists", "Leeds") == ["Oak Dental"] and names("dentist", "London") == ["Borough Dental"]
+    assert names("care home", "Leeds") == ["Oak Care"] and names("plumber", "Leeds") == []
