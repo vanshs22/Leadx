@@ -15,7 +15,7 @@ class _Handler(BaseHTTPRequestHandler):
         start = (int(body.get("page") or 1) - 1) * 10
         places = [{"title": f"Maps Practice {n}", "placeId": f"place-{n}", "phoneNumber": f"(360) 555-{1000 + n}",
                    "address": f"{n} Pine St, Tacoma, WA 98402", "rating": 4.5} for n in range(start, min(start + 10, PLACES))]
-        out = json.dumps({"places": places}).encode()
+        out = json.dumps({"organic": []} if self.path.startswith("/search") else {"places": places}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(out)))

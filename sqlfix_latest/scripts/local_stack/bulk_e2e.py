@@ -41,6 +41,7 @@ async def fake_registers(vertical, country, region=None, city=None):
 
 
 bo.country_places, bo.register_places = fake_source, fake_registers
+os.environ["LEADX_FREE_SOURCES"] = "none"  # the other free routes would read the real internet
 
 if sys.argv[1:] == ["worker"]:
     SOURCE = int(os.environ["BULK_SOURCE"])

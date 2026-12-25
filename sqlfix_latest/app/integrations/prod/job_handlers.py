@@ -264,6 +264,13 @@ async def _bulk_fill(payload: dict) -> dict:
     return await fill(payload)
 
 
+@register("bulk.sweep")
+async def _bulk_sweep(payload: dict) -> dict:
+    from app.integrations.prod.bulk_orders import sweep
+
+    return await sweep(payload)
+
+
 @register("bulk.watch")
 async def _bulk_watch(payload: dict) -> dict:
     from app.integrations.prod.bulk_orders import watch

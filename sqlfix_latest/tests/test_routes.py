@@ -1,0 +1,104 @@
+"""The route registry: every lane covered once, search results turned into businesses with no page titles slipping in."""
+import asyncio
+
+import pytest
+
+from app.integrations.prod import routes
+from app.integrations.prod.discovery_catalog import DISCOVERY_LANES, DISCOVERY_SOURCES
+from app.integrations.prod.intensive_discovery import SOURCE_LANES
+
+
+def test_every_lane_belongs_to_exactly_one_search():
+    covered = [lane for lanes in routes.lanes_by_search().values() for lane in lanes]
+    web = {s.name for s in DISCOVERY_SOURCES if s.mode == "web_domain"}
+    expected = [x.name for x in SOURCE_LANES] + [x["lane_id"] for x in DISCOVERY_LANES if x["source"] in web]
+    assert sorted(covered) == sorted(expected)
+    assert len(covered) > len(routes.lanes_by_search()) > 1000
+
+
+def _result(title, snippet="", link="https://www.yelp.com/biz/bright-smiles-austin"):
+    return {"title": title, "snippet": snippet, "link": link}
+
+
+def test_a_profile_with_a_phone_becomes_a_business():
+    got = routes.business(_result("Bright Smiles Dental - Austin, TX - Yelp", "123 Oak St, Austin. Call (512) 555-0188."), "dentist", "US", "TX", "Austin")
+    assert (got["name"], got["phone"], got["source"], got["website"]) == ("Bright Smiles Dental", "(512) 555-0188", "search:yelp.com", None)
+
+
+@pytest.mark.parametrize("title,snippet", [
+    ("THE BEST 10 Dentists in Austin, TX - Yelp", "Call (512) 555-0188"),
+    ("Dentists in Austin, TX | Yellow Pages", "Austin (512) 555-0188"),
+    ("Dentist Jobs in Austin", "Austin (512) 555-0188"),
+    ("Bright Smiles Dental - Yelp", "A dentist in Austin. No number here."),
+    ("Bright Smiles Dental - Yelp", "Dallas clinic, (214) 555-0188"),
+])
+def test_lists_adverts_and_pages_without_a_contact_or_the_town_are_not_leads(title, snippet):
+    assert routes.business(_result(title, snippet, "https://example.com/x"), "dentist", "US", "TX", "Austin") is None
+
+
+def test_uk_numbers_and_social_profiles():
+    got = routes.business(_result("Harley Smile Clinic (@harleysmile) • Instagram", "London dentist. 020 7946 0991",
+                                  "https://www.instagram.com/harleysmile/"), "dentist", "GB", None, "London")
+    assert got["name"] == "Harley Smile Clinic" and got["phone"] == "020 7946 0991" and got["socials"]
+
+
+def test_a_directory_helpline_is_dropped():
+    rows = [{"name": n, "phone": "800 555 0100"} for n in "abc"] + [{"name": "d", "phone": "512 555 0188"}]
+    assert [r["name"] for r in routes.drop_shared_phones(rows)] == ["d"]
+
+
+def _fake(monkeypatch, search, done=()):
+    saved, remembered = [], []
+
+    async def record(vertical, source, location, query, **kw):
+        remembered.append(query)
+
+    async def save(rows, industry, country):
+        saved.extend(rows)
+
+    async def no_lists(urls, *a):
+        return []
+
+    monkeypatch.setenv("SERPER_API_KEY", "test")
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    monkeypatch.setattr(routes, "_done_searches", lambda *a: set(done))
+    monkeypatch.setattr(routes, "_record_global_coverage", record)
+    monkeypatch.setattr(routes, "save_to_bank", save)
+    monkeypatch.setattr(routes, "_read_lists", no_lists)
+    monkeypatch.setattr(routes, "_search", search)
+    return saved, remembered
+
+
+def test_a_batch_remembers_what_it_searched_and_skips_it_next_time(monkeypatch):
+    async def search(q):
+        return []
+
+    _, remembered = _fake(monkeypatch, search)
+    _, more = asyncio.run(routes.search_lanes("dentist", "US", "TX", "Austin"))
+    assert more and len(remembered) == 40
+    _, second = _fake(monkeypatch, search, done={q.strip().lower() for q in remembered})
+    asyncio.run(routes.search_lanes("dentist", "US", "TX", "Austin"))
+    assert len(second) == 40 and not set(second) & set(remembered)
+
+
+def test_a_failing_search_service_is_not_remembered_and_stops(monkeypatch):
+    async def search(q):
+        raise RuntimeError("Not enough credits")
+
+    _, remembered = _fake(monkeypatch, search)
+    assert asyncio.run(routes.search_lanes("dentist", "US", "TX", "Austin")) == ([], False)
+    assert remembered == []
+
+
+def test_report_says_what_each_route_did():
+    rows = [{"source": "lane_search", "query_key": 'site:yelp.com "dentist" "austin, tx"', "raw_found": 3, "runs": 1},
+            {"source": "lane_search", "query_key": "site:bbb.org dentist austin, tx", "raw_found": 0, "runs": 1},
+            {"source": "route:osm", "query_key": "all", "raw_found": 0, "runs": 1, "last_error": "403 blocked"}]
+    lines = {x["route"]: x for x in routes.report(rows, {"SERPER_API_KEY": "k"})}
+    assert lines["yelp.com"]["status"] == "works" and lines["yelp.com"]["found"] == 3
+    assert lines["bbb.org"]["status"] == "no results"
+    assert lines["osm"]["status"] == "blocked"
+    assert lines["companies_house"]["status"] == "needs key"
+    assert lines["manta.com"]["status"] == "not run yet"
+    assert lines["manta.com"]["lanes"] >= 4
+    assert {x["status"] for x in routes.report([], {})} >= {"needs key", "not run yet"}

@@ -88,7 +88,8 @@ def _serper_client() -> httpx.AsyncClient:
     return _serper_state["client"]
 
 
-async def serper_search(query: str, max_pages: int = 1) -> list[dict]:
+async def serper_search(query: str, max_pages: int = 1, *, strict: bool = False) -> list[dict]:
+    """``strict`` raises when the service fails, for callers that must tell a failure from an empty answer."""
     q = (query or "").strip()
     if len(q) < 2:
         return []
@@ -100,7 +101,8 @@ async def serper_search(query: str, max_pages: int = 1) -> list[dict]:
             for attempt in range(3):
                 async with _serper_gate():
                     await asyncio.sleep(_serper_spacing())
-                    r = await _serper_client().post(SERPER_SEARCH, headers={"X-API-KEY": api_key},
+                    url = (os.getenv("SERPER_BASE_URL") or "").rstrip("/") + "/search" if os.getenv("SERPER_BASE_URL") else SERPER_SEARCH
+                    r = await _serper_client().post(url, headers={"X-API-KEY": api_key},
                                                     json={"q": q, "num": 10, "page": _page}, timeout=25)
                 if r.status_code == 429 and attempt < 2:
                     await asyncio.sleep(1.0 + attempt)
@@ -112,6 +114,8 @@ async def serper_search(query: str, max_pages: int = 1) -> list[dict]:
             rows = await with_key_rotation("serper", _call)
         except Exception as exc:
             logger.warning("serper search failed: %s", type(exc).__name__)
+            if strict:
+                raise
             break
         fresh = 0
         for row in rows:

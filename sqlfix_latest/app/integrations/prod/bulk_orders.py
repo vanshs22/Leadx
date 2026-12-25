@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from app.integrations.prod import routes
 from app.integrations.prod.open_data import country_places
 from app.integrations.prod.public_registers import register_places
 from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
@@ -251,10 +252,17 @@ async def _find(order: dict) -> dict:
     raws = await country_places(order["vertical"], order["country"], order.get("region"), order.get("city"), order["require_contact"],
                                 offset=order["scanned"], limit=size)
     done = len(raws) < size
-    if done:  # map data is used up, so top up from state and national registers
-        raws += await register_places(order["vertical"], order["country"], order.get("region"), order.get("city"))
+    if done:  # map data is used up: every other free route, then Maps, then the search lanes a batch at a time
+        where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
+        raws += [r for r in await routes.free_routes(*where) if _inside(order, r)]
         if waiting + len(raws) < need:
             raws += await _maps_places(order, need - waiting - len(raws))
+        if waiting + len(raws) < need:
+            raws += await routes.paid_connectors(*where)
+        if waiting + len(raws) < need:
+            found, more = await routes.search_lanes(*where)
+            raws += found
+            done = not more
     await asyncio.to_thread(_save_items, order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
     change = {"scanned": order["scanned"] + len(raws), "source_done": done, "status": "delivering", "updated_at": _now()}
@@ -279,10 +287,26 @@ async def run(payload: dict) -> dict:
             break
     if order["status"] == "completed":
         await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_tidy", {"p_order_id": order["id"]}).execute())
+    if order["status"] == "completed":  # the routes this order did not need still run, and fill the bank for the next one
+        await asyncio.to_thread(_next, order, "bulk.sweep", "sweep:0", priority=-2)
     # Lanes that are still running also pick up leads delivered later.
     if order["fill_in"] and order["delivered"] and (order["fill_done"] or not order["fill_at"]) and order["status"] in {"completed", "quota", "stopped"}:
         await asyncio.to_thread(start_fill, order)
     return {"ok": True, "status": order["status"], "delivered": order["delivered"]}
+
+
+async def sweep(payload: dict) -> dict:
+    """Job ``bulk.sweep``: run what has not run lately for this industry and place, one batch per job."""
+    order = await asyncio.to_thread(_load, str(payload["order_id"]))
+    if not order:
+        return {"ok": True, "status": "missing"}
+    where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
+    await routes.free_routes(*where)
+    await routes.paid_connectors(*where)
+    _, more = await routes.search_lanes(*where)
+    if more:
+        await asyncio.to_thread(_next, order, "bulk.sweep", f"sweep:{int(time.time() * 1000)}", priority=-2)
+    return {"ok": True, "status": "running" if more else "done"}
 
 
 def start_fill(order: dict) -> None:
