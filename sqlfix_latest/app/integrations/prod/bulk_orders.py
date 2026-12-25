@@ -87,7 +87,7 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
     lead = {
         "name": name, "phone_normalized": phone, "phone_e164": e164, "website": website, "website_domain": domain, "email": email,
         "address": raw.get("address") or ", ".join(x for x in (clean.get("street"), clean.get("city"), region, clean.get("postcode")) if x)[:500] or None,
-        "city": clean.get("city"), "state": region, "category": vertical, "source": raw.get("source") or "overture",
+        "city": clean.get("city"), "state": region, "category": vertical, "source": "+".join(raw.get("found_in") or [raw.get("source") or "overture"]),
         "source_url": raw.get("source_url") or (None if raw.get("source") not in (None, "overture") else f"https://explore.overturemaps.org/?feature=places.place.{raw['id']}"),
         "owner_name": raw.get("owner_name"),
         "fingerprint": fingerprint(name, e164, website),
@@ -152,16 +152,53 @@ def _chains_last(found: list[tuple]) -> list[tuple]:
     return sorted(found, key=lambda pair: any(counts[k] >= 3 for k in keys(pair[1])))
 
 
-def _in_turn(raws: list[dict]) -> list[dict]:
-    """One business from each source in turn, so a source with thousands of rows does not take every place in an order."""
-    seen: dict = {}
+MATCH_ROWS = 20000  # how much map data other sources are matched against
 
-    def turn(raw: dict) -> int:
-        source = raw.get("source") or "overture"
-        seen[source] = seen.get(source, 0) + 1
-        return seen[source]
 
-    return sorted(raws, key=turn)
+def _match_keys(raw: dict) -> list:
+    digits = re.sub(r"\D", "", str(raw.get("phone") or ""))[-9:]
+    name = re.sub(r"[\W_]", "", re.sub(r"\b(?:ltd|limited|llc|inc|pllc|pc|the)\b", "", str(raw.get("name") or "").lower()))
+    post = re.findall(r"\b\d{5}\b|\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b", f"{raw.get('address') or ''} {raw.get('postcode') or ''}".upper())
+    return ([digits] if len(digits) == 9 else []) + ([(name, post[-1].replace(" ", ""))] if name and post else [])
+
+
+def _join(page: list[dict], extra: list[dict], rest: list[dict] = []) -> list[dict]:
+    """One row for a business that several sources know: the same phone, or the same name at the same postcode. Its empty
+    fields are filled from the others. Rows of one source are never joined, so branches of a chain stay apart."""
+    out, index, listed = list(page), {}, {id(r) for r in page}
+    found: dict = {}  # id(row) -> sources that know it
+
+    def add(row: dict) -> None:
+        found.setdefault(id(row), [row.get("source") or "overture"])
+        for key in _match_keys(row):
+            index.setdefault(key, row)
+
+    for row in [*page, *rest]:
+        add(row)
+    for row in extra:
+        source = row.get("source") or "overture"
+        match = next((index[k] for k in _match_keys(row) if k in index and source not in found[id(index[k])]), None)
+        if match is None:
+            out.append(row)
+            listed.add(id(row))
+            add(row)
+            continue
+        found[id(match)].append(source)
+        for key in ("phone", "website", "email", "socials"):
+            if not match.get(key) and row.get(key):
+                match[key] = row[key]
+        if not match.get("owner_name") and row.get("owner_name"):
+            match["owner_name"], match["owner_title"] = row["owner_name"], row.get("owner_title")
+        match["found_in"] = found[id(match)]
+        if id(match) not in listed:
+            out.append(match)
+            listed.add(id(match))
+    return out
+
+
+def _best_first(raws: list[dict]) -> list[dict]:
+    """The businesses with the most ways to reach a named person go first."""
+    return sorted(raws, key=lambda r: -sum(bool(r.get(k)) for k in ("email", "website", "phone", "owner_name")))
 
 
 def _save_items(order: dict, raws: list[dict]) -> None:
@@ -282,14 +319,16 @@ async def _find(order: dict) -> dict:
     async def later() -> list[dict]:
         return []
 
-    # An order's first page asks every free route, not only the map data: each order shows what all of them found.
-    raws, extra = await asyncio.gather(country_places(*where, order["require_contact"], offset=order["scanned"], limit=size),
+    # An order's first page asks every free route, not only the map data: what they know is joined onto the same business.
+    pool, extra = await asyncio.gather(country_places(*where, order["require_contact"], offset=order["scanned"],
+                                                      limit=size if order["scanned"] else max(size, MATCH_ROWS)),
                                        later() if order["scanned"] else others())
-    mapped = len(raws)
+    page = pool[:size]
+    mapped = len(page)
     done = mapped < size
     if done and order["scanned"]:  # map data is used up
         extra = await others()
-    raws = _in_turn(raws + extra)
+    raws = _best_first(_join(page, extra, pool[size:])) if extra else page
     if done:  # then Maps, then the search lanes a batch at a time
         if waiting + len(raws) < need:
             raws += await _maps_places(order, need - waiting - len(raws))

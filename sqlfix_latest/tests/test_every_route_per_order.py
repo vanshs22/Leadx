@@ -23,10 +23,15 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
         return None
 
     async def maps_data(*a, offset=0, limit=0, **k):
-        return [{"id": str(n), "source": "overture", "name": f"Map {n}"} for n in range(limit)]
+        rows = [{"id": str(n), "source": "overture", "name": f"Map {n}", "email": "a@b.com"} for n in range(600)]
+        rows[0]["phone"] = "+1 (206) 555-0101"
+        rows[500]["postcode"] = "98101"
+        return rows[offset:offset + limit]
 
     async def free(*a):
-        return [{"id": "r1", "source": "wa_contractors", "name": "Register one"}, {"id": "o1", "source": "osm", "name": "Open map one"}]
+        return [{"id": "r1", "source": "wa_contractors", "name": "Register one", "phone": "206-555-0101", "owner_name": "Jane Roe"},
+                {"id": "r2", "source": "wa_contractors", "name": "Map 500 LLC", "address": "1 Main St, Seattle, WA 98101", "owner_name": "Sam Poe"},
+                {"id": "o1", "source": "osm", "name": "Open map one"}]
 
     monkeypatch.setattr(bulk_orders, "_sb", lambda: SimpleNamespace(rpc=lambda *a: Query(), table=lambda *a: Query()))
     monkeypatch.setattr(bulk_orders, "_refresh_saved", nothing)
@@ -37,8 +42,11 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
     order = {"id": "1", "requested": 10, "delivered": 0, "scanned": 0, "vertical": "plumber", "country": "US", "region": "WA",
              "city": None, "require_contact": "any"}
     asyncio.run(bulk_orders._find(order))
-    assert [r["source"] for r in saved[:3]] == ["overture", "wa_contractors", "osm"]
-    assert changes[-1]["scanned"] == len(saved) - 2 and changes[-1]["source_done"] is False
+    by_id = {r["id"]: r for r in saved}
+    assert saved[0]["id"] == "0" and saved[0]["owner_name"] == "Jane Roe" and saved[0]["found_in"] == ["overture", "wa_contractors"]
+    assert by_id["500"]["owner_name"] == "Sam Poe" and not {"r1", "r2"} & set(by_id)  # joined, also beyond the first page
+    assert saved[-1]["id"] == "o1"  # nothing to reach them by: last
+    assert changes[-1]["scanned"] == 313 and changes[-1]["source_done"] is False
 
 
 def test_the_healthcare_register_reads_a_state_as_an_order_names_it(monkeypatch):
