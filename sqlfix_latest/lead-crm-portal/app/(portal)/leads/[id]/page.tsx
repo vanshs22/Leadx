@@ -438,6 +438,8 @@ export default function LeadDetailPage() {
               { label: "Phone", value: phone ? <span className="flex items-center gap-1"><a className="link tabular-nums" href={`tel:${phone}`}>{phone}</a><CopyButton value={phone} /></span> : "—" },
               { label: "Email", value: email ? <span className="flex min-w-0 items-center gap-1"><a className="link truncate" href={`mailto:${email}`} title={email}>{email}</a><CopyButton value={email} /></span> : "—" },
               { label: "Owner", value: l.owner_name || l.decision_maker_name || "—" },
+              ...(l.team?.length ? [{ label: "Team", value: <span className="block">{l.team.map((p: any) => <span key={p.name} className="block">{p.name} · {p.title}</span>)}</span> }] : []),
+              ...(l.email_guess_unverified ? [{ label: "Guessed email (unverified)", value: <span className="flex min-w-0 items-center gap-1"><span className="truncate" title={l.email_guess_unverified}>{l.email_guess_unverified}</span><CopyButton value={l.email_guess_unverified} /></span> }] : []),
               { label: "Website", value: l.website ? <a className="link" href={l.website} target="_blank" rel="noreferrer" title={l.website}>{String(l.website).replace(/^https?:\/\//, "")}</a> : "—" },
               { label: "Location", value: <span title={location}>{location || "—"}</span> },
             ]} />

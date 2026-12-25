@@ -93,6 +93,7 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
         "fingerprint": fingerprint(name, e164, website),
         "raw_data": {"source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
                      **({"searched": raw["searched"]} if raw.get("searched") else {}),
+                     **({"owner_title": str(raw["owner_title"])[:120], "owner_title_of": raw["owner_name"]} if raw.get("owner_title") and raw.get("owner_name") else {}),
                      "social_links": {s["platform"]: s["url"] for s in map(classify_social, raw.get("socials") or []) if s}},
     }
     if not domain and not phone:

@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **68 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **69 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -48,3 +48,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261227000100_leadx_lead_bank.sql` — lead bank and reuse rules (3 per seller category, 3 in 90 days, 14 days between sales, 12 in total), leftovers saved, orders filled from the bank, bank statistics. Additive; raises a shared-lead limit of 5 to 12.
 - `20261228000100_leadx_crypto_payments.sql` — crypto payments and paid-until date, applied once in the database; an agency client that paid with crypto has its own quota. Additive.
 - `20261229000100_leadx_starter_verified_300.sql` — raises the verified limit of Starter workspaces from 100 to 300, and a waiting change to Starter as well. Other limits and agency clients that use the agency's quota stay as they are.
+- `20261229000200_leadx_export_people.sql` — the lead export also returns the owner's title, the team named on the website and an unverified address guess. Replaces one function; no table changes.

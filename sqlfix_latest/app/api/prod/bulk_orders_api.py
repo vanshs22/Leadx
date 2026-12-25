@@ -25,7 +25,8 @@ router = APIRouter(prefix="/crm", tags=["bulk-orders"], dependencies=[Depends(re
 _counts: dict[str, dict] = {}                  # finished counts of this process; Redis shares them when it is configured
 _counting: dict[str, asyncio.Task] = {}
 _COLUMNS = ("company", "owner", "phone", "email", "email_status", "website", "address", "city", "state", "industry", "tier", "score", "stage",
-            "booking", "priority", "source", "delivered_at")
+            "booking", "priority", "source", "delivered_at",
+            "owner_title", "team", "email_guess_unverified")
 
 
 class Order(BaseModel):
