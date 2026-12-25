@@ -37,7 +37,7 @@ sudo docker compose --env-file /etc/leadx/production.env -f docker-compose.produ
 Never put these values in the repository or in a chat. Keep a copy of the file somewhere safe. `.env.example` explains every optional setting. A line with nothing after `=` counts as set to empty.
 
 ## 6. Payments (test keys first)
-`docs/RAZORPAY_SETUP.md` (India), `docs/STRIPE_SETUP.md` (cards abroad), `docs/CRYPTO_SETUP.md` (crypto). Webhook addresses all start with `https://acelune.com/backend/billing/webhook`. Prices in each dashboard must match the pricing page. Ask Razorpay and Stripe in writing whether they accept selling business contact data.
+`docs/RAZORPAY_SETUP.md` (India), `docs/STRIPE_SETUP.md` (cards abroad), `docs/CRYPTO_SETUP.md` (crypto). Webhook addresses all start with `https://acelune.com/backend/billing/webhook`. Prices in each dashboard must match the pricing page. In NOWPayments keep **underpayment tolerance off**, or short payments count as paid. Ask Razorpay and Stripe in writing whether they accept selling business contact data.
 
 ## 7. Deploy and go back
 ```

@@ -362,7 +362,7 @@ def _razorpay_checkout(row: dict[str, Any], plan: str, interval: str) -> dict[st
         raise HTTPException(503, "Payments are not configured yet.")
     if not razorpay.plan_id(plan, interval):
         raise HTTPException(503, f"This plan is not configured for {interval} payment yet.")
-    if _live_provider(row):
+    if _live_provider(row) in {"stripe", "razorpay"}:  # crypto does not renew: the last days are open to any card plan
         # A new Razorpay subscription is charged in full at once and ends the old one, so it only makes sense for a bigger plan.
         current = normalize_plan(row.get("plan"))
         if row.get("billing_status") == "past_due":
@@ -650,7 +650,7 @@ async def stripe_webhook(request: Request):
                 # Older schemas can still reconcile provider state through the
                 # legacy columns. Never fail a valid webhook only on projections.
                 compatible_updates = dict(updates)
-                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "billing_cancel_at_period_end", "razorpay_subscription_id", "crypto_paid_until", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
+                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "billing_cancel_at_period_end", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
                     compatible_updates.pop(optional, None)
                 try:
                     updated = await aexec(_sb().table("tenants").update(compatible_updates).eq("id", tenant_id))
@@ -691,9 +691,9 @@ async def stripe_webhook(request: Request):
                 await release_event_on_failure()
                 return {"received": True, "type": event_type, "stale": True}
             updates = {"billing_outbound_suspended": True, "stripe_event_created": event_created}
+            if current and current[0].get("crypto_paid_until"):
+                del updates["billing_outbound_suspended"]  # about a card payment; the crypto plan is still paid
             if event_type == "charge.refunded":
-                if current and current[0].get("crypto_paid_until"):
-                    del updates["billing_outbound_suspended"]  # the refund is for a card payment; the crypto plan is still paid
                 updates["stripe_refund_at"] = datetime.now(timezone.utc).isoformat()
                 updates["stripe_refund_amount_cents"] = int(obj.get("amount_refunded") or obj.get("amount") or 0)
             else:

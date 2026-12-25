@@ -158,6 +158,10 @@ assert razorpay.sync_subscription(rzp_sub) == "refund_needed" and razorpay.sync_
 assert httpx.get(f"{RZP}/v1/subscriptions/{rzp_sub}").json()["status"] == "cancelled" and unchanged() == kept and notices("billing.refund_needed", U) == 4
 # In the last days a card may take over, but never the subscription that was already refused.
 db("PATCH", f"tenants?id=eq.{U}", json={"crypto_paid_until": (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()})
+suspended = tenant(U).get("billing_outbound_suspended")
+stripe_event("charge.dispute.created", {"id": "dp_1", "customer": "cus_card", "status": "needs_response"})
+assert tenant(U).get("billing_outbound_suspended") == suspended, "a card dispute must not stop a paid crypto plan"
+plan(b, "starter", method="razorpay")  # renewing by card in the last days
 assert card("updated", "sub_small", "starter")["result"] == "refund_needed" and tenant(U)["plan"] == "growth" and notices("billing.refund_needed", U) == 4
 card("created", "sub_new", "growth")
 assert tenant(U)["crypto_paid_until"] is None and (tenant(U)["plan"], tenant(U)["stripe_subscription_id"]) == ("growth", "sub_new")
