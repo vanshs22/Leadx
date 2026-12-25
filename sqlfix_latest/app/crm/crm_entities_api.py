@@ -390,6 +390,19 @@ class LeadConvertRequest(BaseModel):
 _COMPANY_SORTS = ("created_at", "updated_at", "name", "status", "industry", "annual_revenue", "employee_count")
 
 
+def _title_on_website(lead_id, name: Optional[str]) -> Optional[str]:
+    """The role the business's own website gives this person, else the role the register gave."""
+    if not (lead_id and name):
+        return None
+    rows = _exec(_sb().table("enrichment").select("raw_extraction").eq("lead_id", str(lead_id)).limit(1)).data or []
+    for person in ((rows[0].get("raw_extraction") or {}).get("people") or []) if rows else []:
+        if str(person.get("name") or "").lower() == name.lower() and person.get("title"):
+            return person["title"]
+    found = _exec(_sb().table("leads_global").select("raw_data").eq("id", str(lead_id)).limit(1)).data or []
+    raw = (found[0].get("raw_data") or {}) if found else {}
+    return raw.get("owner_title") if str(raw.get("owner_title_of") or "").lower() == name.lower() else None
+
+
 @router.get("/{tenant_id}/companies")
 def list_companies(
     tenant_id: UUID,
@@ -1167,7 +1180,7 @@ def convert_lead(
                     "tenant_id": tid,
                     "company_id": str(company_id),
                     "full_name": full_name,
-                    "title": card.get("decision_maker_title"),
+                    "title": card.get("decision_maker_title") or _title_on_website(lead_id, full_name),
                     "email": email,
                     "phone": card.get("phone"),
                     "linkedin_url": card.get("linkedin_url"),
