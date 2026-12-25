@@ -2,7 +2,7 @@ import Link from "next/link";
 import { DOCS, LEGAL } from "@/lib/legal";
 import { Logo } from "@/components/ui/Logo";
 
-const NAV = [["privacy", "Privacy"], ["terms", "Terms"], ["dpa", "DPA"], ["security", "Security"], ["cookies", "Cookies"], ["acceptable-use", "Acceptable use"], ["subprocessors", "Subprocessors"]] as const;
+const NAV = [["privacy", "Privacy"], ["terms", "Terms"], ["dpa", "DPA"], ["security", "Security"], ["cookies", "Cookies"], ["acceptable-use", "Acceptable use"], ["refunds", "Refunds"], ["subprocessors", "Subprocessors"]] as const;
 
 export function LegalDoc({ slug }: { slug: keyof typeof DOCS }) {
   const doc = DOCS[slug];

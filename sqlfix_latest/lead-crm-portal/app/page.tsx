@@ -262,6 +262,7 @@ export default function Landing() {
             <Link href="/dpa" className="hover:text-white">DPA</Link>
             <Link href="/cookies" className="hover:text-white">Cookies</Link>
             <Link href="/acceptable-use" className="hover:text-white">Acceptable use</Link>
+            <Link href="/refunds" className="hover:text-white">Refunds</Link>
             <Link href="/subprocessors" className="hover:text-white">Subprocessors</Link>
             <Link href="/contact" className="hover:text-white">Contact</Link>
           </nav>

@@ -6,7 +6,7 @@ export const LEGAL = {
   email: process.env.NEXT_PUBLIC_CONTACT_EMAIL || "support@acelune.com",
   securityEmail: process.env.NEXT_PUBLIC_SECURITY_EMAIL || process.env.NEXT_PUBLIC_CONTACT_EMAIL || "security@acelune.com",
   law: process.env.NEXT_PUBLIC_GOVERNING_LAW || "",
-  updated: "18 November 2026",
+  updated: "25 December 2026",
 };
 
 export type Section = { id: string; title: string; body: string[] };
@@ -30,7 +30,8 @@ export const DOCS: Record<string, Doc> = {
         "To keep the platform secure, prevent abuse and improve quality (legitimate interests).",
         "To process business contact data in our lead database (legitimate interests in B2B prospecting, balanced against the individual's rights; every contact can be suppressed, see Your rights).",
         "To meet legal obligations such as tax and accounting records.",
-        "We do not sell personal data and we do not use workspace data to train third-party AI models.",
+        "Business lead data is not exclusive unless your plan says so: the same business and its public contact details can be delivered to more than one customer, at intervals and within a limit on the number of customers.",
+        "We do not sell the personal data in your account or workspace, and we do not use workspace data to train third-party AI models.",
       ] },
       { id: "sharing", title: "Who receives data", body: ["We share data only with service providers that help us operate Acelune, listed on the Subprocessors page, and when the law requires it. When you enable an optional provider (email delivery, search, web extraction or AI writing), the data needed for that feature is sent to that provider."] },
       { id: "retention", title: "Retention", body: ["Workspace data is kept while your account is active. You can export it and ask us to delete it. Suppression records (people who opted out) are kept so that they are not contacted again. Logs and security events are kept for a limited period and then removed or anonymised."] },
@@ -59,7 +60,7 @@ export const DOCS: Record<string, Doc> = {
       ] },
       { id: "content", title: "Your data", body: ["You own the data you upload and the records in your workspace. You grant us the rights needed to host and process it to provide the service. Lead data we source remains subject to the source's terms and to applicable law; you may use delivered leads for your own business prospecting but not resell them as a database."] },
       { id: "billing", title: "Plans, billing and cancellation", body: [
-        "Paid plans are subscriptions billed in advance, monthly or annually, through the payment provider shown at checkout (Stripe or Razorpay). Each plan includes a monthly allowance of list leads and of verified leads, shown on the Pricing page; unused allowance does not roll over unless the plan says so. Extra lead packs are one-time payments; their leads stay in your workspace until you use them.",
+        "Paid plans are subscriptions billed in advance, monthly or annually, through the payment provider shown at checkout (Stripe or Razorpay). Where crypto is offered, a crypto payment buys one month or one year and does not renew. Each plan includes a monthly allowance of list leads and of verified leads, shown on the Pricing page; unused allowance does not roll over unless the plan says so. Extra lead packs are one-time payments; their leads stay in your workspace until you use them.",
         "You can change or cancel your plan in Settings, Billing. Cancellation takes effect at the end of the paid period unless you choose immediate cancellation. Taxes are added where required.",
         "Leads reported in the app within 14 days as a wrong number, a bounced email, a closed business or a duplicate are credited back to your allowance automatically up to a monthly limit; other reports are credited after review. Other refunds are at our discretion except where the law requires otherwise.",
         "If a payment fails we may restrict outbound features after a grace period and will tell you by email.",
@@ -67,7 +68,7 @@ export const DOCS: Record<string, Doc> = {
       { id: "availability", title: "Availability and changes", body: ["We work to keep Acelune available but do not promise uninterrupted service. We may change features, and will give notice of material reductions to paid features."] },
       { id: "termination", title: "Suspension and termination", body: ["You can close your workspace at any time. We may suspend or terminate access for breach of these terms, legal risk or non-payment. After termination you can request an export of your data for a reasonable period."] },
       { id: "liability", title: "Warranties and liability", body: ["The service is provided 'as is'. To the extent the law allows, we exclude implied warranties and are not liable for indirect or consequential loss, and our total liability is limited to the fees you paid in the 12 months before the claim. Nothing limits liability that cannot be limited by law."] },
-      { id: "law", title: "Governing law", body: [LEGAL.law ? `These terms are governed by the laws of ${LEGAL.law}.` : "Governing law and venue are set in your order form or, if none, by the laws of the jurisdiction where the Acelune operator is established. [Operator: set NEXT_PUBLIC_GOVERNING_LAW before launch.]"] },
+      { id: "law", title: "Governing law", body: [LEGAL.law ? `These terms are governed by the laws of ${LEGAL.law}.` : "Governing law and venue are set in your order form or, if none, by the laws of the jurisdiction where the Acelune operator is established."] },
       { id: "contact", title: "Contact", body: [`Questions about these terms: ${LEGAL.email}.`] },
     ],
   },
@@ -124,11 +125,19 @@ export const DOCS: Record<string, Doc> = {
       { id: "enforcement", title: "Enforcement", body: ["We may throttle, suspend or terminate accounts that breach this policy, and we may report unlawful activity. Bounce, complaint and unsubscribe rates are monitored to protect shared sending reputation."] },
     ],
   },
+  refunds: {
+    path: "/refunds", title: "Refunds and Cancellation", summary: "How to cancel, and when money or leads are given back.",
+    sections: [
+      { id: "cancel", title: "Cancelling", body: ["You can change or cancel your plan in Settings, Billing. Cancellation takes effect at the end of the paid period unless you choose immediate cancellation.", "A crypto payment buys one month or one year and does not renew, so there is nothing to cancel."] },
+      { id: "credits", title: "Bad leads", body: ["Leads reported in the app within 14 days as a wrong number, a bounced email, a closed business or a duplicate are credited back to your allowance automatically up to a monthly limit; other reports are credited after review."] },
+      { id: "refunds", title: "Refunds", body: ["Other refunds are at our discretion except where the law requires otherwise. Refunds of crypto payments are agreed case by case.", `To ask for a refund, write to ${LEGAL.email} with your workspace name and the invoice or payment reference.`] },
+    ],
+  },
   subprocessors: {
     path: "/subprocessors", title: "Subprocessors", summary: "Providers that may process data on Acelune's behalf.",
     sections: [
-      { id: "core", title: "Core infrastructure", body: ["Supabase: database, authentication and file storage (region is chosen by the operator at project creation).", "Stripe or Razorpay: payment processing and subscription billing. Card data is handled by the payment provider and never stored by Acelune.", "Application hosting provider: runs the API, worker and portal [operator: name your host and region before launch]."] },
-      { id: "optional", title: "Optional providers (only if enabled for your workspace)", body: ["Amazon Web Services SES: email delivery and bounce/complaint handling.", "Serper: web search results used to find business websites.", "Firecrawl: page extraction when free extraction fails.", "AI providers (OpenRouter, OpenAI, Anthropic, Groq): drafting and parsing features, only when an AI key is configured.", "Contact-data and verification providers you add yourself (for example Hunter, Apollo, ZeroBounce)."] },
+      { id: "core", title: "Core infrastructure", body: ["Supabase: database, authentication and file storage (Tokyo, Japan region).", "Stripe, Razorpay or NOWPayments (for crypto): payment processing and billing. Card data is handled by the payment provider and never stored by Acelune.", "Oracle Cloud Infrastructure: hosts the API, worker and website.", "Resend: sign-up codes, password reset and account email."] },
+      { id: "optional", title: "Optional providers (only if enabled for your workspace)", body: ["Amazon Web Services SES: email delivery and bounce/complaint handling.", "Serper: web search and Google Maps results used to find businesses and their websites.", "Firecrawl: page extraction when free extraction fails.", "AI providers (OpenRouter, OpenAI, Anthropic, Groq): drafting and parsing features, only when an AI key is configured.", "Contact-data and verification providers you add yourself (for example Hunter, Apollo, ZeroBounce)."] },
       { id: "changes", title: "Changes", body: ["We notify workspace owners before adding a subprocessor that will process customer data."] },
     ],
   },
