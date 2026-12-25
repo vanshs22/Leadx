@@ -90,6 +90,25 @@ def export_tenant(tenant_id: str, *, max_rows_per_table: int = 50_000) -> dict[s
     return out
 
 
+async def _scrub_shared(sb, tid: str, em: str) -> None:
+    """The shared business records hold names read from websites and registers, and guessed addresses.
+    Only records this workspace was given are changed, so one workspace cannot wipe the shared bank."""
+    rows = []
+    for column in ("email", "raw_extraction->>email_guess"):
+        rows += (await aexec(sb.table("enrichment").select("lead_id,emails,raw_extraction").eq(column, em))).data or []
+    if not rows:
+        return
+    held = {r["lead_id"] for r in (await aexec(sb.table("lead_assignments").select("lead_id").eq("tenant_id", tid)
+                                               .in_("lead_id", [r["lead_id"] for r in rows]))).data or []}
+    for r in rows:
+        if r["lead_id"] not in held:
+            continue
+        read = {k: v for k, v in (r.get("raw_extraction") or {}).items() if k not in ("people", "email_guess")}
+        await aexec(sb.table("enrichment").update({"email": None, "emails": [x for x in r.get("emails") or [] if str(x).lower() != em],
+                                                   "owner_name": None, "decision_makers": [], "raw_extraction": read}).eq("lead_id", r["lead_id"]))
+        await aexec(sb.table("leads_global").update({"email": None}).eq("id", r["lead_id"]).eq("email", em))
+
+
 async def delete_contact_pii(tenant_id: str, email: str) -> dict[str, Any]:
     """Erase one person from a tenant's CRM and opt them out globally."""
     tid = str(tenant_id)
@@ -136,6 +155,12 @@ async def delete_contact_pii(tenant_id: str, email: str) -> dict[str, Any]:
         except Exception as e:  # noqa: BLE001
             logger.error("erasure: contact scrub failed tenant=%s: %s", tid, e)
             return {"ok": False, "error": f"contact scrub failed: {e}"[:300]}
+
+    try:
+        await _scrub_shared(sb, tid, em)
+    except Exception as e:  # noqa: BLE001
+        logger.error("erasure: shared record scrub failed tenant=%s: %s", tid, e)
+        return {"ok": False, "error": f"shared record scrub failed: {e}"[:300]}
 
     # Global opt-out last: if the scrub above failed we don't want a
     # half-erased record marked as handled.
