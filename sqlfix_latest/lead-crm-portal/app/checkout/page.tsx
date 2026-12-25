@@ -12,7 +12,7 @@ export default function CheckoutPage() {
   const [planKey, setPlanKey] = useState("growth");
   const [interval, setBillingInterval] = useState<"monthly" | "annual">("annual");
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<PayMethod | "one" | "">("");
   const [error, setError] = useState("");
   const [payUrl, setPayUrl] = useState("");  // Razorpay's page does not send the customer back, so it opens in a new tab and this page waits
   const [paid, setPaid] = useState(false);
@@ -36,16 +36,16 @@ export default function CheckoutPage() {
   const yearlyTotal = price * 12;
 
   async function pay(method?: PayMethod) {
-    setBusy(true); setError("");
+    setBusy(method || "one"); setError("");
     try {
       const result = await billing.createCheckout(planKey, interval, method);
-      if (result.redirect_url && result.provider === "razorpay") { setPayUrl(result.redirect_url); setBusy(false); }
+      if (result.redirect_url && result.provider === "razorpay") { setPayUrl(result.redirect_url); setBusy(""); }
       else if (result.redirect_url) window.location.href = result.redirect_url;
       else if (result.free) window.location.href = "/dashboard";
       else throw new Error("Checkout session was not created.");
     } catch (e: any) {
       setError(e?.message || "Could not start checkout");
-      setBusy(false);
+      setBusy("");
     }
   }
 
@@ -106,10 +106,10 @@ export default function CheckoutPage() {
           ) : signedIn ? (
             methods.length > 1 || methods[0] === "crypto" ? (
               <div className="space-y-2">
-                {methods.map((m, i) => <button key={m} type="button" onClick={() => pay(m)} disabled={busy} className={`${i ? "btn-secondary" : "btn-primary"} w-full py-2.5`}>{busy ? "Opening secure checkout…" : `Pay with ${PAY_LABELS[m]}`}</button>)}
+                {methods.map((m, i) => <button key={m} type="button" onClick={() => pay(m)} disabled={!!busy} className={`${i ? "btn-secondary" : "btn-primary"} w-full py-2.5`}>{busy === m ? "Opening secure checkout…" : `Pay with ${PAY_LABELS[m]}`}</button>)}
                 {methods.includes("crypto") ? <p className="text-center text-xs leading-5 text-ink-muted">Crypto is one payment for {interval === "annual" ? "one year" : "one month"} and does not renew. Moving to a bigger plan starts it at once and ends the time left on the current one.</p> : null}
               </div>
-            ) : <button type="button" onClick={() => pay(methods[0])} disabled={busy} className="btn-primary w-full py-2.5">{busy ? "Opening secure checkout…" : "Continue to secure payment"}</button>
+            ) : <button type="button" onClick={() => pay(methods[0])} disabled={!!busy} className="btn-primary w-full py-2.5">{busy ? "Opening secure checkout…" : "Continue to secure payment"}</button>
           ) : (
             <Link href={`/login?next=${encodeURIComponent(`/checkout?plan=${planKey}&interval=${interval}`)}`} className="btn-primary w-full py-2.5">Sign in to continue</Link>
           )}

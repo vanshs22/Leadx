@@ -124,7 +124,7 @@ await step(C, "billing and top bar show both kinds of lead", async p => {
 await step(C, "billing: buy extra leads opens the payment page; a paid pack shows in the quota and the history", async p => {
   await p.goto(BASE + "/settings/billing"); await settle(p); await expectText(p, "Extra leads", 10000);
   await p.route(/rzp\.test/, r => r.fulfill({ contentType: "text/html", body: "Payment page" }));  // the provider's page is not on this machine
-  await p.getByRole("button", { name: "Buy 100 verified leads" }).click(); await p.waitForURL(/rzp\.test\/plink_/, { timeout: 15000 });
+  await p.getByRole("button", { name: "Buy 100 verified leads: UPI or card (India)" }).click(); await p.waitForURL(/rzp\.test\/plink_/, { timeout: 15000 });
   const id = p.url().split("/").pop(); await fetch(process.env.RAZORPAY_API_BASE + "/__set", { method: "POST", body: JSON.stringify({ id, status: "paid" }) });
   const body = JSON.stringify({ event: "payment_link.paid", payload: { payment_link: { entity: { id } } } }); const sig = (await import("node:crypto")).createHmac("sha256", "rzp_whsec_local").update(body).digest("hex");
   const r = await fetch(process.env.API_URL + "/billing/webhook/razorpay", { method: "POST", body, headers: { "x-razorpay-signature": sig } }); if (!r.ok) throw new Error("webhook " + r.status);
@@ -145,8 +145,9 @@ await step(C, "clients: add a client workspace, change its share, invite the cli
 await step(C, "pricing: choosing a paid plan reaches Stripe checkout (stand-in)", async p => {
   await p.goto(BASE + "/pricing"); await settle(p);
   await p.getByRole("button", { name: "Choose Growth" }).click(); await p.waitForURL(/\/checkout/, { timeout: 15000 }); await settle(p);
+  await p.route(/stripe\.test/, r => r.fulfill({ contentType: "text/html", body: "Payment page" }));  // the provider's page is not on this machine
   const resp = p.waitForResponse(r => r.url().includes("/create-checkout-session"), { timeout: 20000 });
-  await p.getByRole("button", { name: /Continue to secure payment/ }).click(); const r = await resp;
+  await p.getByRole("button", { name: /Continue to secure payment|^Pay with Card$/ }).click(); const r = await resp;  // two ways to pay show one button each
   if (r.status() !== 200) throw new Error("checkout session request returned " + r.status());
   await p.waitForTimeout(1500);
 });
