@@ -20,7 +20,7 @@ A missing price returns a clear 503 for that plan only; a missing secret key ret
 `STRIPE_API_BASE` exists only for tests and is ignored when `ENVIRONMENT` is production or staging.
 
 ## 3. Webhook
-Add an endpoint `https://<api-domain>/billing/webhook` and subscribe to: `checkout.session.completed`, `customer.subscription.created`,
+Add an endpoint `https://acelune.com/backend/billing/webhook` and subscribe to: `checkout.session.completed`, `customer.subscription.created`,
 `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`, `invoice.paid`, `charge.refunded`, `charge.dispute.created`.
 Copy the signing secret into `STRIPE_WEBHOOK_SECRET`. Locally: `stripe listen --forward-to localhost:8000/billing/webhook`.
 

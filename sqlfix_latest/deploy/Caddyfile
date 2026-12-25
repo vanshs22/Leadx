@@ -1,3 +1,8 @@
+# Visitors who type www get the same site.
+www.{$LEADX_PUBLIC_HOST} {
+    redir https://{$LEADX_PUBLIC_HOST}{uri} permanent
+}
+
 {$LEADX_PUBLIC_HOST} {
     encode gzip
     reverse_proxy portal:3000

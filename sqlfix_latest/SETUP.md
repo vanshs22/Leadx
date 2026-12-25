@@ -21,7 +21,7 @@ Production/staging requires `SUPABASE_URL`, server-only `SUPABASE_SERVICE_KEY`, 
 For the Acelune deployment, keep these origins and URLs separate:
 
 - `SUPABASE_URL` is the Supabase project URL, not the public API URL.
-- `PUBLIC_API_URL=https://api.acelune.com` is the externally reachable API origin.
+- `PUBLIC_API_URL=https://acelune.com/backend` is the externally reachable API address: the website passes `/backend` on to the API.
 - `APP_PUBLIC_URL=https://acelune.com` is the portal/app URL.
 - `CORS_ORIGINS=https://acelune.com,https://www.acelune.com` explicitly allows the two browser origins. Do not use `*` in production; unlisted origins must remain denied.
 

@@ -19,7 +19,7 @@ APP_PUBLIC_URL=https://your-portal-domain
 A plan without an id answers "not configured" for that plan only. With Stripe keys present too, set `BILLING_PROVIDER=razorpay`.
 
 ## 4. Webhook
-Address: `https://<api-domain>/billing/webhook/razorpay`. Events: every `subscription.*` event and `payment_link.paid`.
+Address: `https://acelune.com/backend/billing/webhook/razorpay`. Events: every `subscription.*` event and `payment_link.paid`.
 The webhook is only a signal. LeadX then asks Razorpay for the real state, so repeated or late messages do no harm. A job repeats that check every hour for payment pages opened in the last 3 days, late payments and periods that have ended.
 Razorpay turns a webhook off after 24 hours of failures. Turn it on again in the dashboard if that happens.
 
