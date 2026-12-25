@@ -59,9 +59,12 @@ def _fake(monkeypatch, search, done=()):
     async def no_lists(urls, *a):
         return []
 
-    monkeypatch.setenv("SERPER_API_KEY", "test")
+    async def has_key(provider):
+        return True
+
+    monkeypatch.setattr(routes, "has_key", has_key)
     monkeypatch.delenv("SEARXNG_URL", raising=False)
-    monkeypatch.setattr(routes, "_done_searches", lambda *a: set(done))
+    monkeypatch.setattr(routes, "_done_searches", lambda *a: set(done) | {q.strip().lower() for q in remembered})
     monkeypatch.setattr(routes, "_record_global_coverage", record)
     monkeypatch.setattr(routes, "save_to_bank", save)
     monkeypatch.setattr(routes, "_read_lists", no_lists)
@@ -88,6 +91,37 @@ def test_a_failing_search_service_is_not_remembered_and_stops(monkeypatch):
     _, remembered = _fake(monkeypatch, search)
     assert asyncio.run(routes.search_lanes("dentist", "US", "TX", "Austin")) == ([], False)
     assert remembered == []
+
+
+def test_a_memory_that_cannot_be_written_stops_the_searching(monkeypatch):
+    async def search(q):
+        return []
+
+    _fake(monkeypatch, search)
+
+    async def lost(*a, **kw):
+        return None
+
+    monkeypatch.setattr(routes, "_record_global_coverage", lost)
+    assert asyncio.run(routes.search_lanes("dentist", "US", "TX", "Austin")) == ([], False)
+
+
+def test_memory_is_read_past_one_thousand_rows():
+    pages = []
+
+    class Query:
+        def order(self, *_):
+            return self
+
+        def range(self, a, b):
+            pages.append((a, b))
+            self.data = [{"n": n} for n in range(a, min(b + 1, 1500))]
+            return self
+
+        def execute(self):
+            return self
+
+    assert len(routes._all(Query)) == 1500 and pages == [(0, 999), (1000, 1999)]
 
 
 def test_report_says_what_each_route_did():

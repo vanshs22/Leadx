@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from app.integrations.prod.discovery_catalog import DISCOVERY_LANES, DISCOVERY_SOURCES
 from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES, _record_global_coverage
 from app.integrations.prod.intensive_discovery import SOURCE_LANES
+from app.integrations.prod.key_pool import has_key
 from app.integrations.prod.web_search import norm_url, searxng_search, searxng_url, serper_search
 
 logger = logging.getLogger("lead_engine.routes")
@@ -106,38 +107,49 @@ def drop_shared_phones(rows: list[dict]) -> list[dict]:
     return [r for r in rows if not r.get("phone") or len(names[re.sub(r"\D", "", r["phone"])]) < 3]
 
 
+def _all(query) -> list[dict]:
+    """Every row of a query. Supabase answers at most 1,000 at a time, and one town has more searches than that."""
+    rows: list[dict] = []
+    for page in range(200):
+        got = query().order("id").range(page * 1000, page * 1000 + 999).execute().data or []
+        rows += got
+        if len(got) < 1000:
+            break
+    return rows
+
+
 def _done_searches(industry: str, location: str, source: str) -> set[str]:
     from app.memory.supabase_client import get_supabase
     since = (datetime.now(timezone.utc) - timedelta(days=int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30")))).isoformat()
-    rows = get_supabase().table("global_discovery_coverage").select("query_key").match(
+    return {r["query_key"] for r in _all(lambda: get_supabase().table("global_discovery_coverage").select("query_key").match(
         {"vertical_key": industry.strip().lower(), "source": source, "location_key": location.strip().lower()}
-    ).eq("exhausted", True).gte("last_run_at", since).limit(5000).execute().data or []
-    return {r["query_key"] for r in rows}
+    ).eq("exhausted", True).gte("last_run_at", since))}
 
 
 def _used_this_month() -> int:
     from app.memory.supabase_client import get_supabase
     start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
-    rows = get_supabase().table("global_discovery_coverage").select("calls").eq("source", "lane_search").gte("last_run_at", start).limit(100_000).execute().data or []
-    return sum(int(r.get("calls") or 0) for r in rows)
+    return sum(int(r.get("calls") or 0) for r in _all(lambda: get_supabase().table("global_discovery_coverage").select("calls")
+                                                      .eq("source", "lane_search").gte("last_run_at", start)))
 
 
-def search_ready() -> bool:
-    return os.getenv("LEADX_SEARCH_LANES", "1") != "0" and bool(searxng_url() or os.getenv("SERPER_API_KEY"))
+async def search_ready() -> bool:
+    """A search service: SearXNG, or a Serper key from the environment or the admin key pool."""
+    return os.getenv("LEADX_SEARCH_LANES", "1") != "0" and bool(searxng_url() or await has_key("serper"))
 
 
 async def _search(query: str) -> list[dict]:
     """Raises when the search service fails, so a failed search is never remembered as an empty one."""
     if searxng_url():
         rows = await searxng_search(query, 1)
-        if rows or not os.getenv("SERPER_API_KEY"):
+        if rows or not await has_key("serper"):
             return rows
     return await serper_search(query, 1, strict=True)
 
 
 async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str]) -> tuple[list[dict], bool]:
     """The next batch of searches not run lately for this industry and place. Returns (businesses, more searches left)."""
-    if not search_ready():
+    if not await search_ready():
         return [], False
     location = place(country, region, city)
     done = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
@@ -167,8 +179,10 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     found += await _read_lists(list(dict.fromkeys(lists)), country, region, city)
     found = drop_shared_phones(found)
     await save_to_bank(found, industry, country)
-    # When every search failed the service is down or out of credit: stop instead of asking again at once.
-    return found, len(failed) < len(batch) and len(todo) > len(batch)
+    # Stop unless this batch is now remembered. A service that is down or out of credit, or a memory that cannot be
+    # written, would otherwise ask for the same searches forever, and pay for them each time.
+    remembered = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
+    return found, len(todo) > len(batch) and any(q.strip().lower() in remembered for q in batch)
 
 
 async def _read_lists(urls: list[str], country: str, region: Optional[str], city: Optional[str]) -> list[dict]:
@@ -258,7 +272,18 @@ async def paid_connectors(industry: str, country: str, region: Optional[str], ci
     return rows
 
 
-def report(rows: list[dict], env: Optional[dict] = None) -> list[dict]:
+async def route_status() -> list[dict]:
+    """The report over everything the search memory holds, for the admin screen."""
+    from app.memory.supabase_client import get_supabase
+
+    def rows(filtered):
+        return _all(lambda: filtered(get_supabase().table("global_discovery_coverage").select("source,query_key,raw_found,runs,last_error")))
+
+    memory = await asyncio.to_thread(lambda: rows(lambda q: q.eq("source", "lane_search")) + rows(lambda q: q.like("source", "route:%")))
+    return report(memory, searchable=await search_ready())
+
+
+def report(rows: list[dict], env: Optional[dict] = None, *, searchable: bool = False) -> list[dict]:
     """One line per route from the search memory rows: works, needs key, blocked, no results or not run yet."""
     env = os.environ if env is None else env
     seen: dict[str, dict] = {}
@@ -291,7 +316,7 @@ def report(rows: list[dict], env: Optional[dict] = None) -> list[dict]:
             status = "blocked" if got["error"] and re.search("block|403|captcha", got["error"], re.I) else "failed" if got["error"] else "no results"
         return {"route": route, "kind": kind, "lanes": lane_count, "status": status, "needs": needs, "found": got["found"] if got else 0}
 
-    search_key = None if env.get("SEARXNG_URL") or env.get("SERPER_API_KEY") else "SERPER_API_KEY"
+    search_key = None if searchable or env.get("SEARXNG_URL") or env.get("SERPER_API_KEY") else "SERPER_API_KEY"
     out = [line(name, "free", 1, "COMPANIES_HOUSE_API_KEY" if name == "companies_house" and not env.get("COMPANIES_HOUSE_API_KEY") else None)
            for name in FREE_ROUTES]
     out += [line(domain, "search", len(names), search_key) for domain, names in lanes.items()]

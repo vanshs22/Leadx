@@ -1841,6 +1841,13 @@ def list_sources():
     return {"sources": CATALOG}
 
 
+@router.get("/admin/routes")
+async def list_routes():
+    """Every discovery route: works, needs key, blocked, failed, no results or not run yet."""
+    from app.integrations.prod.routes import route_status
+    return {"routes": await route_status()}
+
+
 def _age_days(at: Any) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(str(at).replace("Z", "+00:00"))).total_seconds() / 86400
 
