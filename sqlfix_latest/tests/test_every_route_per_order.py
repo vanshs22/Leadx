@@ -39,3 +39,26 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
     asyncio.run(bulk_orders._find(order))
     assert [r["source"] for r in saved[:3]] == ["overture", "wa_contractors", "osm"]
     assert changes[-1]["scanned"] == len(saved) - 2 and changes[-1]["source_done"] is False
+
+
+def test_the_healthcare_register_reads_a_state_as_an_order_names_it(monkeypatch):
+    from app.integrations.prod import registries
+    asked = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, params=None):
+            asked.append(params)
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"results": []})
+
+    monkeypatch.setattr(registries.httpx, "AsyncClient", Client)
+    asyncio.run(registries.nppes_organizations("dentist", routes.place("US", "US-TX", None)))
+    assert asked and asked[0]["state"] == "TX" and "city" not in asked[0]

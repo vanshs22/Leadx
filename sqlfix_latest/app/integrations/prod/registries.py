@@ -48,7 +48,7 @@ async def nppes_organizations(industry: str, location: str, *, max_rows: int = 1
     m = _US_LOC.match(location or "")
     key = _ALIASES.get((industry or "").strip().lower(), (industry or "").strip().lower().replace(" ", ""))
     tax = NPPES_TAXONOMY.get(key) or []
-    whole_state = re.match(r"^\s*([A-Z]{2}), United States$", location or "")
+    whole_state = re.match(r"^\s*([A-Z]{2}), (?i:united states|usa)$", location or "")
     if not (m or whole_state) or not tax:
         return []
     city, state = (m.group(1).strip(), m.group(2).upper()) if m else ("", whole_state.group(1))
