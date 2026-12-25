@@ -152,6 +152,18 @@ def _chains_last(found: list[tuple]) -> list[tuple]:
     return sorted(found, key=lambda pair: any(counts[k] >= 3 for k in keys(pair[1])))
 
 
+def _in_turn(raws: list[dict]) -> list[dict]:
+    """One business from each source in turn, so a source with thousands of rows does not take every place in an order."""
+    seen: dict = {}
+
+    def turn(raw: dict) -> int:
+        source = raw.get("source") or "overture"
+        seen[source] = seen.get(source, 0) + 1
+        return seen[source]
+
+    return sorted(raws, key=turn)
+
+
 def _save_items(order: dict, raws: list[dict]) -> None:
     rows, order_id = [], order["id"]
     for n, (raw, lead) in enumerate(_chains_last([(raw, to_lead(raw, order["vertical"], order["country"])) for raw in raws])):
@@ -262,12 +274,23 @@ async def _find(order: dict) -> dict:
         await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
         return {**order, **change}
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
-    raws = await country_places(order["vertical"], order["country"], order.get("region"), order.get("city"), order["require_contact"],
-                                offset=order["scanned"], limit=size)
-    done = len(raws) < size
-    if done:  # map data is used up: every other free route, then Maps, then the search lanes a batch at a time
-        where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
-        raws += [r for r in await routes.free_routes(*where) if _inside(order, r)]
+    where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
+
+    async def others() -> list[dict]:
+        return [r for r in await routes.free_routes(*where) if _inside(order, r)]
+
+    async def later() -> list[dict]:
+        return []
+
+    # An order's first page asks every free route, not only the map data: each order shows what all of them found.
+    raws, extra = await asyncio.gather(country_places(*where, order["require_contact"], offset=order["scanned"], limit=size),
+                                       later() if order["scanned"] else others())
+    mapped = len(raws)
+    done = mapped < size
+    if done and order["scanned"]:  # map data is used up
+        extra = await others()
+    raws = _in_turn(raws + extra)
+    if done:  # then Maps, then the search lanes a batch at a time
         if waiting + len(raws) < need:
             raws += await _maps_places(order, need - waiting - len(raws))
         if waiting + len(raws) < need:
@@ -278,7 +301,8 @@ async def _find(order: dict) -> dict:
             done = not more
     await asyncio.to_thread(_save_items, order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
-    change = {"scanned": order["scanned"] + len(raws), "source_done": done, "status": "delivering", "updated_at": _now()}
+    change = {"scanned": order["scanned"] + (len(raws) if done else mapped), "source_done": done,  # an unfinished map read resumes after its own rows
+              "status": "delivering", "updated_at": _now()}
     # Only a still-running order moves on: the customer may have stopped it during the read.
     await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
     return {**order, **change}
