@@ -35,9 +35,15 @@ This is not a certified penetration test.
 - AI email writing does not mark scraped text as untrusted everywhere. Keep campaign auto-send off.
 
 ## Needs you
-1. **Agency sub-accounts:** quota given to a client is not subtracted from the agency's own quota, so an agency can receive more leads than it pays for. Should it be subtracted?
-2. Turn on **leaked password protection** in Supabase (Authentication settings).
-3. Deploy to a server and set the production environment values.
+1. Before launch: switch off the test admin accounts in the live database and apply `20261228000100_leadx_crypto_payments.sql`.
+2. Turn on **leaked password protection** in Supabase (needs the Pro plan).
+3. Deploy: `docs/DEPLOY.md`.
+4. Before adding crypto keys, ask a chartered accountant whether your business may take crypto.
+
+## Update, 25 December 2026
+- Agency sub-accounts: client quota **is** subtracted from the agency (`20261225000100`); the earlier note was out of date.
+- Added: lead bank, Stripe lead packs, crypto payments, refund page, ARM build check, server settings script.
+- Still open: a crypto payment and a card activation processed at the same instant can leave the card in charge. A crypto payment whose first message is lost after the payer switched coin must be resent from the NOWPayments dashboard.
 
 ## Not tested (no real accounts or server)
 Real Supabase login and email confirmation, real AI providers, real email sending and bounces, real Stripe payments, real CRM sync, a real server under load, DNS rebinding.
