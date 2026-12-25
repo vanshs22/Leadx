@@ -162,3 +162,20 @@ def test_the_healthcare_register_answers_for_a_whole_state(monkeypatch):
     asked.clear()
     asyncio.run(registries.nppes_organizations("dentist", "London, United Kingdom"))
     assert not asked
+
+
+def test_the_motor_carrier_census_gives_officer_and_contact_for_trucking_only(monkeypatch):
+    from app.integrations.prod import public_registers as pr
+    asked = []
+
+    async def socrata(c, host, dataset, where, order, limit):
+        asked.append(where)
+        return [{"dot_number": "7", "legal_name": "LONE STAR HAULING LLC", "phone": "5125550101", "email_address": "ops@lonestarhauling.com",
+                 "company_officer_1": "MARIA LOPEZ", "phy_city": "AUSTIN", "phy_state": "TX"}]
+
+    monkeypatch.setattr(pr, "_socrata", socrata)
+    (row,) = asyncio.run(pr.register_places("trucking", "US", "TX", "Austin"))
+    assert (row["source"], row["owner_name"], row["email"], row["region"]) == ("fmcsa", "Maria Lopez", "ops@lonestarhauling.com", "TX")
+    assert "phy_state='TX'" in asked[0]
+    asked.clear()
+    assert asyncio.run(pr.register_places("dentist", "US", "TX")) == [] and asked == []

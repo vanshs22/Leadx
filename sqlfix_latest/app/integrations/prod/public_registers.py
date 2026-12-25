@@ -14,7 +14,7 @@ from typing import Any, Optional
 import httpx
 
 from app.integrations.prod import world_registers
-from app.integrations.prod.city_records import NAICS, _pick, _quote, _title, person
+from app.integrations.prod.city_records import _CORPORATE, NAICS, _pick, _quote, _title, person
 
 logger = logging.getLogger("lead_engine.public_registers")
 
@@ -125,11 +125,45 @@ CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25
     ("Seattle licences", "US: Seattle", "Most trades", "phone"),
     ("Pennsylvania childcare", "US: Pennsylvania", "Childcare", "phone email"),
     ("New York childcare", "US: New York", "Childcare", "phone owner"),
+    ("US motor carrier census", "US: all states", "Trucking, movers", "phone email owner"),
     ("Norway business register", "Norway", "Dentists, trades, salons", "phone email website"),
     ("Mexico DENUE", "Mexico", "Most trades", "phone email website"),
     ("BC city licences", "Canada: Burnaby, Victoria, Maple Ridge, Coquitlam, Delta", "Most trades", "phone email"),
     ("Calgary licences", "Canada: Calgary", "Salons and some trades", ""),
 )]
+
+
+_OFFICER_TITLE = re.compile(r"[\s,/-]+(owner|president|vice president|ceo|manager|member|secretary|partner)$", re.I)
+
+
+def _officer(value: Any) -> dict:
+    """The census field holds a person, written first name first, sometimes with the title after it."""
+    text = re.sub(r"\s+", " ", str(value or "")).strip(" .,")
+    title = _OFFICER_TITLE.search(text)
+    text = text[:title.start()] if title else text
+    if not 2 <= len(text.split()) <= 4 or _CORPORATE.search(text):
+        return {"owner_name": None, "owner_title": None}
+    return {"owner_name": _title(text), "owner_title": title.group(1).title() if title else "Company officer"}
+
+
+def _trucking(region: str):
+    """US federal motor carrier census: every active trucking and moving company, with its first named officer."""
+    async def motor_carriers(c, industry, city, limit):
+        words = industry.strip().lower()
+        moving = words.startswith(("mov", "household"))
+        if not moving and not words.startswith(("truck", "freight", "carrier", "haul")):
+            return []
+        where = "status_code='A' and phone is not null" + (f" and phy_state={_quote(region)}" if region else "")
+        if city:
+            where += f" and upper(phy_city)={_quote(city.upper())}"
+        if moving:
+            where += " and crgo_household='X'"
+        rows = await _socrata(c, "data.transportation.gov", "az4n-8mr2", where, "dot_number DESC", limit)
+        return [{**_row("fmcsa", r.get("dot_number"), "https://data.transportation.gov/d/az4n-8mr2", r.get("dba_name") or r.get("legal_name"),
+                     street=r.get("phy_street"), city=r.get("phy_city"), region=r.get("phy_state") or region, postcode=r.get("phy_zip"),
+                     phone=r.get("phone"), email=r.get("email_address"), category="motor carrier"),
+                 **_officer(r.get("company_officer_1"))} for r in rows]
+    return motor_carriers
 
 
 def _sources(country: str, region: Optional[str]) -> list:
@@ -138,7 +172,8 @@ def _sources(country: str, region: Optional[str]) -> list:
     if country != "US":
         return world_registers.sources(country, region)
     by_state = {"WA": [_washington_contractors, _seattle], "PA": [_pennsylvania_childcare], "NY": [_new_york_childcare]}
-    return by_state.get(region.upper(), []) if region else [f for fs in by_state.values() for f in fs]
+    local = by_state.get(region.upper(), []) if region else [f for fs in by_state.values() for f in fs]
+    return local + [_trucking((region or "").upper())]
 
 
 async def register_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None, *, limit: int = MAX_ROWS) -> list[dict]:
