@@ -3,14 +3,19 @@ usage: fake_stripe.py <port>"""
 import json, sys, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
-LOG = []
+LOG, CANCELLED = [], []
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _send(self, code, obj):
         b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         if self.path == "/__log": return self._send(200, LOG)
+        if self.path.split("/")[-1] in CANCELLED: return self._send(200, {"id": self.path.split("/")[-1], "object": "subscription", "status": "canceled"})
         self._send(404, {"error": {"message": "not modelled"}})
+    def do_DELETE(self):
+        sid = self.path.split("/")[-1]
+        if sid in CANCELLED: return self._send(404, {"error": {"message": "No such subscription"}})
+        CANCELLED.append(sid); self._send(200, {"id": sid, "object": "subscription", "status": "canceled"})
     def do_POST(self):
         form = parse_qs(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()); LOG.append({"path": self.path, "form": {k: v[0] for k, v in form.items()}, "auth": self.headers.get("Authorization", "")[:12]})
         if self.path == "/v1/checkout/sessions":

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { billing, crm } from "@/lib/api";
+import { PAY_LABELS, billing, crm, type PayMethod } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
 import { EmptyState, ErrorState } from "@/components/ui/States";
 import { Badge, PageHeader, Panel, StatusBadge } from "@/components/ui/Primitives";
@@ -80,12 +80,13 @@ export default function BillingSettingsPage() {
             })}
           </div>
         </Panel>
-        <Panel title="Payment" description={data.subscribed ? (ending ? `Ends on ${until}. You keep the plan until then.` : `Renews on ${until}.`) : "No paid subscription."}>
+        <Panel title="Payment" description={data.subscribed ? (data.provider === "crypto" ? `Paid with crypto until ${until}. It does not renew by itself.` : ending ? `Ends on ${until}. You keep the plan until then.` : `Renews on ${until}.`) : "No paid subscription."}>
           <dl className="space-y-3 text-[0.8125rem]">
             <div className="flex items-center justify-between gap-3"><dt className="text-ink-muted">Billing status</dt><dd><StatusBadge status={status === "free" ? "active" : status} label={status} /></dd></div>
             <div className="flex items-center justify-between gap-3"><dt className="text-ink-muted">Payment method</dt><dd><StatusBadge status={data.has_payment_method ? "connected" : "pending"} label={data.has_payment_method ? "On file" : "None"} /></dd></div>
             <div className="flex items-center justify-between gap-3"><dt className="text-ink-muted">Checkout</dt><dd><StatusBadge status={data.checkout_available ? "connected" : "pending"} label={data.checkout_available ? "Available" : "Not configured"} /></dd></div>
           </dl>
+          {data.subscribed && data.provider === "crypto" ? <Link href={`/checkout?plan=${data.plan}&interval=${data.billing_interval || "monthly"}`} className="btn-secondary mt-4 w-full">Add more time</Link> : null}
           {data.subscribed && data.provider === "stripe" ? <button type="button" className="btn-secondary mt-4 w-full" disabled={!!busy} onClick={() => run("portal", () => go(billing.portal()))}>Change card, invoices or cancel</button> : null}
           {data.subscribed && data.provider === "razorpay" && !ending ? (confirmCancel ? (
             <div className="mt-4 space-y-2">
@@ -101,9 +102,9 @@ export default function BillingSettingsPage() {
       {data.lead_packs?.length ? (
         <Panel title="Extra leads" description="One payment, no subscription. Used after your plan's own leads, and kept until you use them.">
           <div className="grid gap-3 sm:grid-cols-3">
-            {data.lead_packs.map((p: any) => <div key={p.key} className="flex items-center justify-between gap-3 rounded-xl border border-line p-4">
-              <div><p className="text-sm font-semibold text-ink">{p.name}</p><p className="mt-0.5 text-xs tabular-nums text-ink-muted">{money(p.price, p.currency)}</p></div>
-              <button type="button" className="btn-secondary btn-sm" aria-label={`Buy ${p.name}`} disabled={!!busy} onClick={() => run(p.key, () => go(billing.buyPack(p.key)))}>{busy === p.key ? "Opening…" : "Buy"}</button>
+            {data.lead_packs.map((p: any) => <div key={p.key} className="space-y-3 rounded-xl border border-line p-4">
+              <p className="text-sm font-semibold text-ink">{p.name}</p>
+              {(Object.keys(p.prices) as PayMethod[]).map((m) => <button key={m} type="button" className="btn-secondary btn-sm w-full" aria-label={`Buy ${p.name}: ${PAY_LABELS[m]}`} disabled={!!busy} onClick={() => run(p.key + m, () => go(billing.buyPack(p.key, m)))}>{busy === p.key + m ? "Opening…" : `${PAY_LABELS[m]} · ${money(p.prices[m].price, p.prices[m].currency)}`}</button>)}
             </div>)}
           </div>
         </Panel>

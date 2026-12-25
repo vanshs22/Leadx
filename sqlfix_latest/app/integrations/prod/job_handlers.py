@@ -341,10 +341,11 @@ async def _quality_guarantee_tick(payload: dict) -> dict:
 
 @register("billing.razorpay_sync")
 async def _razorpay_sync(payload: dict) -> dict:
-    """Repair plans whose Razorpay webhook never arrived."""
-    from app.integrations.prod.razorpay import sync_due
+    """Repair payments whose webhook never arrived, and end crypto plans whose paid time is over."""
+    from app.integrations.prod import nowpayments, razorpay
     from app.services.aio import offload
-    return {"ok": True, **await offload(sync_due)}
+    crypto = await offload(nowpayments.sync_due)  # first: it must run even when Razorpay fails
+    return {"ok": True, **crypto, **await offload(razorpay.sync_due)}
 
 
 @register("scoreboard.refresh")

@@ -19,7 +19,7 @@ import httpx
 
 from app.core.plans import LEAD_PACKS, PLAN_CATALOG_VERSION, RAZORPAY_PLAN_ENV_KEYS, catalog_snapshot, normalize_plan, plan_rank
 from app.integrations.prod.notifications import notify_sync
-from app.integrations.prod.plan_change import period_ts, plan_change
+from app.integrations.prod.plan_change import crypto_time_left, period_ts, plan_change
 from app.memory.supabase_client import get_supabase
 
 _log = logging.getLogger("lead_engine.billing")
@@ -124,7 +124,7 @@ def sync_subscription(subscription_id: str) -> str:
     sub = _call("GET", f"subscriptions/{subscription_id}")
     status = STATUS.get(str(sub.get("status") or ""))
     sb = get_supabase()
-    columns = "id,plan,billing_status,billing_interval,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_current_period_start,razorpay_subscription_id"
+    columns = "id,plan,billing_status,billing_interval,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_current_period_start,razorpay_subscription_id,crypto_paid_until"
     rows = sb.table("tenants").select(columns).eq("razorpay_subscription_id", subscription_id).limit(1).execute().data or []
     adopted = not rows
     if adopted:
@@ -142,6 +142,8 @@ def sync_subscription(subscription_id: str) -> str:
         raise RazorpayError("unknown_plan_id")
     if adopted:
         previous, current = tenant.get("razorpay_subscription_id"), normalize_plan(tenant.get("plan"))
+        if crypto_time_left(tenant):
+            return _not_wanted(tenant["id"], subscription_id)
         if previous and current != "free" and tenant.get("billing_status") in LIVE and (plan_rank(plan), interval != tenant.get("billing_interval")) <= (plan_rank(current), False):
             return _not_wanted(tenant["id"], subscription_id)
         if previous:
@@ -152,7 +154,7 @@ def sync_subscription(subscription_id: str) -> str:
     start, end = _iso(sub.get("current_start")), _iso(sub.get("current_end"))
     new_cycle = adopted or int(sub.get("current_start") or 0) > period_ts(tenant.get("stripe_current_period_start"))
     changes = plan_change(tenant, plan or str(tenant.get("plan")), status, new_cycle=new_cycle, interval=interval, period_start=start, period_end=end)
-    updates = {"billing_status": status, "razorpay_subscription_id": subscription_id, "stripe_event_created": seen_at, **changes,
+    updates = {"billing_status": status, "razorpay_subscription_id": subscription_id, "stripe_event_created": seen_at, **changes, **({"crypto_paid_until": None} if adopted else {}),
                "billing_catalog_version": PLAN_CATALOG_VERSION, "billing_plan_snapshot": catalog_snapshot(changes.get("plan") or tenant.get("plan"), interval),
                "payment_method_state": "present" if status == "active" else "unknown"}
     if interval:
@@ -183,7 +185,7 @@ def _stop(subscription_id: str) -> None:
 
 
 def _not_wanted(tenant_id: str, subscription_id: str) -> str:
-    """Paid from an old tab: the workspace already has this plan or a bigger one. Keep that, end the new one, ask an operator to refund."""
+    """Paid from an old tab: the workspace already has this plan, a bigger one, or time paid with crypto. Keep that, end the new one, ask an operator to refund."""
     get_supabase().table("billing_checkouts").upsert({"payment_ref": subscription_id, "tenant_id": tenant_id, "state": "refund"}).execute()
     notify_sync(scope="admin", kind="billing.refund_needed", severity="critical", tenant_id=tenant_id, title="Refund a double payment",
                 body=f"A customer paid for a second subscription. It was cancelled; refund its payment in the Razorpay dashboard: {subscription_id}")
@@ -220,10 +222,3 @@ def sync_due() -> dict[str, int]:
             failed += 1
             _log.warning("razorpay sync failed: %s", type(exc).__name__)
     return {"checked": len(refs), "failed": failed}
-
-
-def packs() -> list[dict[str, Any]]:
-    cur = currency()
-    return [{"key": key, "name": spec["name"], "kind": spec["kind"], "leads": spec["leads"], "price": spec[cur], "currency": cur} for key, spec in LEAD_PACKS.items()]
-
-

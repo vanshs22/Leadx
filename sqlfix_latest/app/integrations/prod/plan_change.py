@@ -8,6 +8,7 @@ from app.core.plans import PLANS, PLAN_LIMITS, list_limit, normalize_plan, plan_
 
 FREE = {"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "list_leads_per_month_limit": list_limit("free"), "allow_tier_b": False, "billing_grace_until": None}
 NO_PENDING = {"pending_plan": None, "pending_leads_per_month_limit": None, "pending_list_leads_per_month_limit": None}
+RENEW_DAYS = 5  # a card subscription may replace a crypto plan this close to its end; the first reminder is sent then too
 
 
 def prorated_upgrade_limit(current_limit: int, new_limit: int, period_start: str | None, period_end: str | None) -> int:
@@ -37,6 +38,11 @@ def period_ts(value: Any) -> int:
         return int(datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()) if value else 0
     except Exception:
         return 0
+
+
+def crypto_time_left(tenant: dict[str, Any]) -> bool:
+    """True while a card subscription must not replace the plan that was paid with crypto, because the paid time would be lost."""
+    return period_ts(tenant.get("crypto_paid_until")) > datetime.now(timezone.utc).timestamp() + RENEW_DAYS * 86400
 
 
 def plan_change(current: dict[str, Any], plan: str, status: str, *, new_cycle: bool, interval: str | None = None,

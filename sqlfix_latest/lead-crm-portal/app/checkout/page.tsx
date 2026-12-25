@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { billing } from "@/lib/api";
+import { PAY_LABELS, billing, type PayMethod } from "@/lib/api";
 import { getSessionFast } from "@/lib/auth";
 import { PLANS, count } from "@/lib/plans";
 import { Icon } from "@/components/ui/Icon";
@@ -16,12 +16,13 @@ export default function CheckoutPage() {
   const [error, setError] = useState("");
   const [payUrl, setPayUrl] = useState("");  // Razorpay's page does not send the customer back, so it opens in a new tab and this page waits
   const [paid, setPaid] = useState(false);
+  const [methods, setMethods] = useState<PayMethod[]>([]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setPlanKey(params.get("plan") || "growth");
     setBillingInterval(params.get("interval") === "monthly" ? "monthly" : "annual");
-    getSessionFast().then((s) => setSignedIn(!!s));
+    getSessionFast().then((s) => { setSignedIn(!!s); if (s) billing.status().then((b) => setMethods(b.methods || [])).catch(() => {}); });
   }, []);
 
   useEffect(() => {
@@ -34,10 +35,10 @@ export default function CheckoutPage() {
   const price = interval === "annual" ? plan.annual : plan.price;
   const yearlyTotal = price * 12;
 
-  async function pay() {
+  async function pay(method?: PayMethod) {
     setBusy(true); setError("");
     try {
-      const result = await billing.createCheckout(planKey, interval);
+      const result = await billing.createCheckout(planKey, interval, method);
       if (result.redirect_url && result.provider === "razorpay") { setPayUrl(result.redirect_url); setBusy(false); }
       else if (result.redirect_url) window.location.href = result.redirect_url;
       else if (result.free) window.location.href = "/dashboard";
@@ -103,7 +104,12 @@ export default function CheckoutPage() {
               <p className="mt-3 text-center text-xs leading-5 text-ink-muted">It opens in a new tab and shows the exact amount in your currency. Come back here after paying. This page updates by itself.</p>
             </div>
           ) : signedIn ? (
-            <button type="button" onClick={pay} disabled={busy} className="btn-primary w-full py-2.5">{busy ? "Opening secure checkout…" : "Continue to secure payment"}</button>
+            methods.length > 1 || methods[0] === "crypto" ? (
+              <div className="space-y-2">
+                {methods.map((m, i) => <button key={m} type="button" onClick={() => pay(m)} disabled={busy} className={`${i ? "btn-secondary" : "btn-primary"} w-full py-2.5`}>{busy ? "Opening secure checkout…" : `Pay with ${PAY_LABELS[m]}`}</button>)}
+                {methods.includes("crypto") ? <p className="text-center text-xs leading-5 text-ink-muted">Crypto is one payment for {interval === "annual" ? "one year" : "one month"} and does not renew. Moving to a bigger plan starts it at once and ends the time left on the current one.</p> : null}
+              </div>
+            ) : <button type="button" onClick={() => pay(methods[0])} disabled={busy} className="btn-primary w-full py-2.5">{busy ? "Opening secure checkout…" : "Continue to secure payment"}</button>
           ) : (
             <Link href={`/login?next=${encodeURIComponent(`/checkout?plan=${planKey}&interval=${interval}`)}`} className="btn-primary w-full py-2.5">Sign in to continue</Link>
           )}

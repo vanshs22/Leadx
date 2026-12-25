@@ -1154,17 +1154,20 @@ export const agency = {
   report: (tenantId: string, clientId: string) => api<{ share_path: string }>(`/agency/${tenantId}/clients/${clientId}/report`, { method: "POST", body: JSON.stringify({ days: 30 }) }),
 };
 
+export type PayMethod = "razorpay" | "stripe" | "crypto";
+export const PAY_LABELS: Record<PayMethod, string> = { razorpay: "UPI or card (India)", stripe: "Card", crypto: "Crypto (USDC/USDT)" };
+
 export const billing = {
   status: () => api<any>(`/billing/status`),
-  createCheckout: (plan: string, interval: "monthly" | "annual") =>
-    api<{ ok: boolean; free?: boolean; redirect_url?: string; session_id?: string; provider?: "stripe" | "razorpay"; plan?: string; interval?: string }>(
+  createCheckout: (plan: string, interval: "monthly" | "annual", method?: PayMethod) =>
+    api<{ ok: boolean; free?: boolean; redirect_url?: string; session_id?: string; provider?: PayMethod; plan?: string; interval?: string }>(
       `/billing/create-checkout-session`,
-      { method: "POST", body: JSON.stringify({ plan, interval }) }
+      { method: "POST", body: JSON.stringify({ plan, interval, method }) }
     ),
   invoices: () => api<{ invoices: any[] }>(`/billing/invoices`),
   portal: () => api<{ redirect_url?: string }>(`/billing/create-portal-session`, { method: "POST", body: JSON.stringify({ return_url: window.location.href }) }),
   cancel: () => api<{ cancellation: string }>(`/billing/cancel`, { method: "POST", body: JSON.stringify({}) }),
-  buyPack: (pack: string) => api<{ redirect_url?: string }>(`/billing/lead-pack`, { method: "POST", body: JSON.stringify({ pack }) }),
+  buyPack: (pack: string, method?: PayMethod) => api<{ redirect_url?: string }>(`/billing/lead-pack`, { method: "POST", body: JSON.stringify({ pack, method }) }),
 };
 
 // Revenue intelligence: SLA queue, pipeline health, attribution and shareable audits.

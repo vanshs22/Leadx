@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -17,8 +17,9 @@ from app.core.plans import (
     plan_rank, public_plans, PLAN_CATALOG_VERSION,
     catalog_snapshot, entitlement_from_snapshot,
 )
-from app.integrations.prod import razorpay
-from app.integrations.prod.plan_change import period_ts, plan_change
+from app.integrations.prod import nowpayments, razorpay
+from app.integrations.prod.notifications import notify_sync
+from app.integrations.prod.plan_change import RENEW_DAYS, crypto_time_left, period_ts, plan_change
 from app.memory.supabase_client import get_supabase
 
 _log = logging.getLogger("lead_engine.billing")
@@ -30,9 +31,13 @@ def get_public_plans():
     return {"ok": True, "plans": public_plans()}
 
 
+Method = Literal["razorpay", "stripe", "crypto"]
+
+
 class CheckoutRequest(BaseModel):
     plan: str
     interval: str = "monthly"
+    method: Method | None = None  # None: the provider of the current plan, else the default one
 
 
 def _stripe():
@@ -79,7 +84,7 @@ def _billing_tenant(tenant_id: str) -> dict[str, Any] | None:
     columns = (
         "id,name,plan,leads_per_month_limit,stripe_customer_id,stripe_price_id,stripe_subscription_id,billing_status,billing_interval,"
         "billing_catalog_version,billing_plan_snapshot,payment_method_state,stripe_payment_method_id,billing_cancel_at_period_end,"
-        "razorpay_subscription_id,stripe_current_period_end"
+        "razorpay_subscription_id,stripe_current_period_end,crypto_paid_until"
     )
     try:
         base = (_sb().table("tenants").select(columns).eq("id", tenant_id).limit(1).execute().data or [])
@@ -101,9 +106,11 @@ def _payment_method_state(row: dict[str, Any]) -> str:
 
 
 def _live_provider(row: dict[str, Any]) -> str | None:
-    """The provider that is charging this workspace now, if any."""
+    """The provider that this workspace's paid plan comes from now, if any."""
     if normalize_plan(row.get("plan")) == "free" or str(row.get("billing_status") or "") not in razorpay.LIVE:
         return None
+    if row.get("crypto_paid_until"):
+        return "crypto"
     return "razorpay" if row.get("razorpay_subscription_id") else "stripe" if row.get("stripe_subscription_id") else None
 
 
@@ -112,7 +119,31 @@ def _provider() -> str:
     choice = os.getenv("BILLING_PROVIDER", "").strip().lower()
     if choice in {"stripe", "razorpay"}:
         return choice
-    return "razorpay" if razorpay.configured() and not os.getenv("STRIPE_SECRET_KEY", "").strip() else "stripe"
+    methods = _methods()
+    return methods[0] if methods and "stripe" not in methods else "stripe"
+
+
+def _methods() -> list[str]:
+    """Ways to pay that have keys."""
+    ready = {"razorpay": razorpay.configured(), "stripe": bool(os.getenv("STRIPE_SECRET_KEY", "").strip()), "crypto": nowpayments.configured()}
+    return [name for name, on in ready.items() if on]
+
+
+def _pack_method() -> str:
+    """Razorpay sold the packs first, so it stays the default for them."""
+    return (_methods() or ["razorpay"])[0]
+
+
+def _lead_packs() -> list[dict[str, Any]]:
+    """`price` is the default way to pay; `prices` has every way."""
+    methods = _methods()
+    if not methods:
+        return []
+    result = []
+    for key, spec in LEAD_PACKS.items():
+        prices = {m: {"price": spec[cur], "currency": cur} for m in methods for cur in [razorpay.currency() if m == "razorpay" else "USD"]}
+        result.append({"key": key, "name": spec["name"], "kind": spec["kind"], "leads": spec["leads"], **prices[_pack_method()], "prices": prices})
+    return result
 
 
 @router.get("/status")
@@ -147,8 +178,7 @@ def billing_status(ctx: TenantContext = Depends(require_tenant)):
         live = _live_provider(row)
         result.update({
             "provider": live or _provider(), "subscribed": bool(live), "period_end": row.get("stripe_current_period_end"),
-            "checkout_available": razorpay.configured() if _provider() == "razorpay" else bool(os.getenv("STRIPE_SECRET_KEY")),
-            "lead_packs": razorpay.packs() if razorpay.configured() else [],
+            "checkout_available": bool(_methods()), "methods": _methods(), "lead_packs": _lead_packs(),
         })
     return result
 
@@ -184,6 +214,8 @@ async def cancel_subscription(body: CancellationRequest, ctx: TenantContext = De
     row = _billing_tenant(ctx.tenant_id)
     if row and _live_provider(row) == "razorpay":
         return await offload(_cancel_razorpay, ctx.tenant_id, row["razorpay_subscription_id"], body.immediate)
+    if row and _live_provider(row) == "crypto":
+        raise HTTPException(409, "A crypto payment does not renew, so there is nothing to cancel. The plan ends by itself on the paid date.")
     stripe = _stripe()
     subscription = row.get("stripe_subscription_id") if row else None
     if not subscription:
@@ -233,19 +265,28 @@ def list_invoices(ctx: TenantContext = Depends(require_admin)):
     if "razorpay_subscription_id" in row:
         packs = _sb().table("lead_pack_purchases").select("payment_ref,kind,leads,amount,currency,created_at").eq("tenant_id", ctx.tenant_id).order("created_at", desc=True).limit(100).execute().data or []
         found += [{"id": p["payment_ref"], "number": f"{p['leads']:,} {p['kind']} leads", "status": "paid", "amount": p["amount"] / 100, "currency": p["currency"], "created_at": p["created_at"], "url": None} for p in packs]
+    if "crypto_paid_until" in row:
+        paid = _sb().table("crypto_payments").select("payment_ref,plan,billing_interval,amount,currency,paid_at").eq("tenant_id", ctx.tenant_id).eq("state", "paid").not_.is_("plan", "null").order("paid_at", desc=True).limit(100).execute().data or []
+        found += [{"id": p["payment_ref"], "number": f"{PLANS[p['plan']]['name']} plan, 1 {'year' if p['billing_interval'] == 'annual' else 'month'} (crypto)", "status": "paid", "amount": p["amount"] / 100, "currency": p["currency"], "created_at": p["paid_at"], "url": None} for p in paid]
     return {"ok": True, "invoices": sorted(found, key=lambda i: str(i.get("created_at") or ""), reverse=True)}
 
 
 class LeadPackRequest(BaseModel):
     pack: str
+    method: Method | None = None
 
 
 @router.post("/lead-pack")
 def buy_lead_pack(body: LeadPackRequest, ctx: TenantContext = Depends(require_admin)):
     if body.pack not in LEAD_PACKS:
         raise HTTPException(400, "Unknown pack")
-    if not razorpay.configured():
-        raise HTTPException(503, "Lead packs are not available yet.")
+    method = body.method or _pack_method()
+    if method not in _methods():
+        raise HTTPException(503, "Lead packs are not available yet." if body.method is None else "This way to pay is not available yet.")
+    if method == "crypto":
+        return {"ok": True, "provider": "crypto", "redirect_url": _crypto_page(ctx.tenant_id, pack=body.pack)}
+    if method == "stripe":
+        return {"ok": True, "provider": "stripe", "redirect_url": _stripe_pack(ctx, body.pack)}
     try:
         link = razorpay.create_pack_link(ctx.tenant_id, body.pack, f"{_origin()}/settings/billing?pack=1")
     except razorpay.RazorpayError as exc:
@@ -253,8 +294,67 @@ def buy_lead_pack(body: LeadPackRequest, ctx: TenantContext = Depends(require_ad
     return {"ok": True, "redirect_url": link.get("short_url")}
 
 
+def _crypto_page(tenant_id: str, **bought: Any) -> str:
+    try:
+        return nowpayments.create_checkout(str(tenant_id), _origin(), **bought)
+    except nowpayments.NowPaymentsError as exc:
+        raise HTTPException(502, "Unable to start this payment right now. Please try again.") from exc
+
+
+def _stripe_pack(ctx: TenantContext, pack: str) -> str:
+    stripe, spec, row = _stripe(), LEAD_PACKS[pack], _billing_tenant(ctx.tenant_id) or {}
+    metadata = {"tenant_id": str(ctx.tenant_id), "pack": pack, "kind": spec["kind"], "leads": str(spec["leads"])}
+    params: dict[str, Any] = {
+        "mode": "payment", "metadata": metadata,
+        "line_items": [{"price_data": {"currency": "usd", "unit_amount": spec["USD"] * 100, "product_data": {"name": f"Acelune: {spec['name']}"}}, "quantity": 1}],
+        "success_url": f"{_origin()}/settings/billing?pack=1", "cancel_url": f"{_origin()}/settings/billing"}
+    if row.get("stripe_customer_id"):
+        params["customer"] = row["stripe_customer_id"]
+    elif ctx.email:
+        params["customer_email"] = ctx.email
+    try:
+        return stripe.checkout.Session.create(**params).url
+    except Exception as exc:
+        _log.warning("pack checkout failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Unable to start this payment right now. Please try again.") from exc
+
+
+def _grant_stripe_pack(session: dict[str, Any]) -> bool:
+    """Add a pack once its money has arrived. A bank payment completes the session first and pays later, with its own event."""
+    data = session.get("metadata") or {}
+    if session.get("payment_status") != "paid" or not data.get("tenant_id") or data.get("kind") not in {"list", "verified"}:
+        return False
+    return bool(_sb().rpc("leadx_add_lead_pack", {
+        "p_tenant_id": data["tenant_id"], "p_payment_ref": session["id"], "p_kind": data["kind"], "p_leads": int(data["leads"]),
+        "p_amount": int(session.get("amount_total") or 0), "p_currency": str(session.get("currency") or "").upper()}).execute().data)
+
+
+def _refused_before(subscription_id: str) -> bool:
+    return bool(_sb().table("billing_checkouts").select("payment_ref").eq("payment_ref", subscription_id).eq("state", "refund").limit(1).execute().data)
+
+
+def _refuse_stripe_subscription(tenant_id: str, subscription_id: str) -> None:
+    """Paid from an old tab while time paid with crypto is left. Keep that, end the new one, ask an operator once to refund."""
+    stripe = _stripe()
+    first = _sb().table("billing_checkouts").upsert({"payment_ref": subscription_id, "tenant_id": tenant_id, "state": "refund"}, ignore_duplicates=True).execute().data
+    if first:
+        notify_sync(scope="admin", kind="billing.refund_needed", severity="critical", tenant_id=tenant_id, title="Refund a double payment",
+                    body=f"A customer paid by card but already paid for a plan with crypto. The card subscription was cancelled; refund its payment in the Stripe dashboard: {subscription_id}")
+    try:
+        stripe.Subscription.cancel(subscription_id)
+    except Exception:
+        if stripe.Subscription.retrieve(subscription_id).status != "canceled":
+            raise
+
+
 def _origin() -> str:
     return str(os.getenv("APP_PUBLIC_URL") or "http://localhost:3000").rstrip("/")
+
+
+def _crypto_checkout(row: dict[str, Any], plan: str, interval: str) -> dict[str, Any]:
+    if _live_provider(row) == "crypto" and plan_rank(plan) < plan_rank(row.get("plan")):
+        raise HTTPException(402, "You already paid for a bigger plan. Choose the smaller one after it ends.")
+    return {"ok": True, "provider": "crypto", "redirect_url": _crypto_page(row["id"], plan=plan, interval=interval), "plan": plan, "interval": interval}
 
 
 def _razorpay_checkout(row: dict[str, Any], plan: str, interval: str) -> dict[str, Any]:
@@ -287,20 +387,29 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
     if plan not in PLANS or interval not in {"monthly", "annual"}:
         raise HTTPException(400, "Invalid plan selection")
 
-    if _provider() == "stripe" and not razorpay.configured():
+    if body.method and body.method not in _methods():
+        raise HTTPException(503, "This way to pay is not available yet.")
+    if not body.method and _provider() == "stripe" and not razorpay.configured():
         _stripe()  # neither provider has keys: say so before anything else
     row = _billing_tenant(ctx.tenant_id)
     if not row:
         raise HTTPException(404, "Workspace not found")
     live = _live_provider(row)
-    if (live or _provider()) == "razorpay":
+    method = body.method or live or _provider()
+    if live in {"stripe", "razorpay"} and method != live:
+        raise HTTPException(402, "This workspace already has a card subscription. Cancel it in Settings, Billing and wait until it ends before you pay another way.")
+    if live == "crypto" and method != "crypto" and crypto_time_left(row):
+        raise HTTPException(402, f"This workspace already paid for its plan with crypto. You can move to a card in the last {RENEW_DAYS} days of the paid time.")
+    if method == "crypto":
+        return _crypto_checkout(row, plan, interval)
+    if method == "razorpay":
         return _razorpay_checkout(row, plan, interval)
 
     stripe = _stripe()
     price_id = _price_id(plan, interval)
     origin = _origin()
     customer = row.get("stripe_customer_id")
-    if live and customer:
+    if live == "stripe" and customer:
         # A second checkout would start a second subscription and charge twice. Stripe's portal changes the one that exists.
         try:
             portal = stripe.billing_portal.Session.create(customer=customer, return_url=f"{origin}/settings/billing")
@@ -350,6 +459,22 @@ async def razorpay_webhook(request: Request):
     except Exception as exc:
         _log.error("razorpay webhook failed: %s", type(exc).__name__)
         raise HTTPException(500, "Razorpay billing update failed") from exc
+    return {"received": True, "result": result}
+
+
+@router.post("/webhook/crypto")
+async def crypto_webhook(request: Request):
+    """NOWPayments messages. A failure answers 5xx, so the message is sent again."""
+    if not nowpayments.configured():
+        raise HTTPException(503, "Crypto webhook is not configured")
+    message = nowpayments.read_ipn(await request.body(), request.headers.get("x-nowpayments-sig", ""))
+    if message is None:
+        raise HTTPException(400, "Invalid crypto webhook signature")
+    try:
+        result = await offload(nowpayments.apply_payment, str(message.get("payment_id") or ""))
+    except Exception as exc:
+        _log.error("crypto webhook failed: %s", type(exc).__name__)
+        raise HTTPException(500, "Crypto billing update failed") from exc
     return {"received": True, "result": result}
 
 
@@ -417,7 +542,14 @@ async def stripe_webhook(request: Request):
                 import logging
                 logging.getLogger("lead_engine.billing").critical("failed to release Stripe event claim=%s", event_id, exc_info=True)
 
-    if event_type == "checkout.session.completed":
+    if event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"} and obj.get("mode") == "payment":
+        try:
+            await offload(_grant_stripe_pack, obj)
+        except Exception as exc:
+            await release_event_on_failure()
+            raise HTTPException(500, "Stripe lead pack update failed") from exc
+
+    elif event_type == "checkout.session.completed":
         tenant_id = tenant_id or str(obj.get("client_reference_id") or "")
         subscription_id = obj.get("subscription")
         customer_id = obj.get("customer")
@@ -437,6 +569,12 @@ async def stripe_webhook(request: Request):
             if metadata.get("interval"):
                 updates["billing_interval"] = metadata["interval"]
             try:
+                paid = (await aexec(_sb().table("tenants").select("crypto_paid_until").eq("id", tenant_id).limit(1))).data or []
+                if paid and paid[0].get("crypto_paid_until"):  # the subscription event decides whether the card replaces the crypto plan
+                    if crypto_time_left(paid[0]):
+                        await finish_event()
+                        return {"received": True, "type": event_type}
+                    updates = {"stripe_customer_id": customer_id}
                 updated = await aexec(_sb().table("tenants").update(updates).eq("id", tenant_id))
                 if not updated.data:
                     raise RuntimeError("tenant billing update matched no workspace")
@@ -451,12 +589,26 @@ async def stripe_webhook(request: Request):
             tenant_id = rows[0]["id"] if rows else None
         if tenant_id:
             event_created = int(event.get("created") or 0)
-            current_rows = (await aexec(_sb().table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_event_created,stripe_current_period_start,pending_plan,pending_leads_per_month_limit").eq("id", tenant_id).limit(1))).data or []
+            current_rows = (await aexec(_sb().table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_event_created,stripe_current_period_start,pending_plan,pending_leads_per_month_limit,crypto_paid_until").eq("id", tenant_id).limit(1))).data or []
             current = current_rows[0] if current_rows else {}
             if int(current.get("stripe_event_created") or 0) > event_created:
                 await release_event_on_failure()
                 return {"received": True, "type": event_type, "stale": True}
             status = str(obj.get("status") or ("canceled" if event_type.endswith("deleted") else "")).lower()
+            if current.get("crypto_paid_until") and status not in {"active", "trialing"}:
+                await finish_event()  # an old card subscription that ends must not touch time that was paid with crypto
+                return {"received": True, "type": event_type, "stale": True}
+            if current.get("crypto_paid_until"):
+                try:
+                    refuse = crypto_time_left(current) or await offload(_refused_before, str(obj.get("id")))
+                    if refuse:
+                        await offload(_refuse_stripe_subscription, tenant_id, str(obj.get("id")))
+                except Exception as exc:
+                    await release_event_on_failure()
+                    raise HTTPException(500, "Stripe subscription could not be refused") from exc
+                if refuse:
+                    await finish_event()
+                    return {"received": True, "type": event_type, "result": "refund_needed"}
             updates: dict[str, Any] = {"billing_status": status, "stripe_subscription_id": obj.get("id"), "stripe_event_created": event_created}
             items = ((obj.get("items") or {}).get("data") or [])
             price_plan = None; price_interval = None
@@ -484,6 +636,7 @@ async def stripe_webhook(request: Request):
             updates["billing_catalog_version"] = PLAN_CATALOG_VERSION
             updates["billing_plan_snapshot"] = catalog_snapshot(updates.get("plan") or current.get("plan"), price_interval or updates.get("billing_interval"), updates.get("stripe_price_id"))
             if status in {"active", "trialing"}:
+                updates["crypto_paid_until"] = None
                 updates["razorpay_subscription_id"] = None  # the workspace pays through Stripe now; an old Razorpay id must not end this plan
             if "cancel_at_period_end" in obj:
                 updates["billing_cancel_at_period_end"] = bool(obj["cancel_at_period_end"])
@@ -497,7 +650,7 @@ async def stripe_webhook(request: Request):
                 # Older schemas can still reconcile provider state through the
                 # legacy columns. Never fail a valid webhook only on projections.
                 compatible_updates = dict(updates)
-                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "billing_cancel_at_period_end", "razorpay_subscription_id", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
+                for optional in ("billing_catalog_version", "billing_plan_snapshot", "payment_method_state", "billing_cancel_at_period_end", "razorpay_subscription_id", "crypto_paid_until", "list_leads_per_month_limit", "pending_list_leads_per_month_limit"):
                     compatible_updates.pop(optional, None)
                 try:
                     updated = await aexec(_sb().table("tenants").update(compatible_updates).eq("id", tenant_id))
@@ -514,8 +667,8 @@ async def stripe_webhook(request: Request):
             tenant_id = rows[0]["id"] if rows else None
         if tenant_id:
             event_created = int(event.get("created") or 0)
-            current = (await aexec(_sb().table("tenants").select("stripe_event_created").eq("id", tenant_id).limit(1))).data or []
-            if current and int(current[0].get("stripe_event_created") or 0) > event_created:
+            current = (await aexec(_sb().table("tenants").select("stripe_event_created,crypto_paid_until").eq("id", tenant_id).limit(1))).data or []
+            if current and (current[0].get("crypto_paid_until") or int(current[0].get("stripe_event_created") or 0) > event_created):
                 await release_event_on_failure()
                 return {"received": True, "type": event_type, "stale": True}
             updates = {"billing_status": "past_due", "stripe_event_created": event_created}
@@ -533,12 +686,14 @@ async def stripe_webhook(request: Request):
         tenant_id = tenant_id or (rows[0]["id"] if rows else None)
         if tenant_id:
             event_created = int(event.get("created") or 0)
-            current = (await aexec(_sb().table("tenants").select("stripe_event_created").eq("id", tenant_id).limit(1))).data or []
+            current = (await aexec(_sb().table("tenants").select("stripe_event_created,crypto_paid_until").eq("id", tenant_id).limit(1))).data or []
             if current and int(current[0].get("stripe_event_created") or 0) > event_created:
                 await release_event_on_failure()
                 return {"received": True, "type": event_type, "stale": True}
             updates = {"billing_outbound_suspended": True, "stripe_event_created": event_created}
             if event_type == "charge.refunded":
+                if current and current[0].get("crypto_paid_until"):
+                    del updates["billing_outbound_suspended"]  # the refund is for a card payment; the crypto plan is still paid
                 updates["stripe_refund_at"] = datetime.now(timezone.utc).isoformat()
                 updates["stripe_refund_amount_cents"] = int(obj.get("amount_refunded") or obj.get("amount") or 0)
             else:
