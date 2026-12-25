@@ -235,10 +235,34 @@ export async function signInWithPassword(email: string, password: string) {
   return result.data.session;
 }
 
-export async function signUpWithPassword(email: string, password: string) {
-  const { data, error } = await getSupabase().auth.signUp({ email, password });
-  if (error) throw new Error(error.message);
-  return data;
+type Signup = { email: string; password: string; fullName?: string };
+/** Kept in memory only, between the sign-up form and the code page. */
+let pendingSignup: Signup | null = null;
+export const getPendingSignup = () => pendingSignup;
+
+async function signupCall(path: string, body: Record<string, string>) {
+  // No cookies: an old session in this browser has nothing to do with the new account.
+  const response = await fetch(`${getApiBase()}/auth/email/${path}`, {
+    method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 429) throw new Error("Too many tries. Wait an hour and try again.");
+  if (!response.ok) throw new Error(data.detail || data.error || "Something went wrong. Please retry.");
+  return data as { ok: boolean; retry_after?: number };
+}
+
+/** Emails a 6-digit code. The account is created when the code is entered. */
+export async function startSignup(signup: Signup) {
+  await sendSignupCode(signup.email);
+  pendingSignup = signup;
+}
+
+export const sendSignupCode = (email: string) => signupCall("send-code", { email });
+
+/** Creates the account with this password, then signs in. */
+export async function finishSignup(email: string, code: string, password: string) {
+  await signupCall("verify-code", { email, code, password });
+  pendingSignup = null;
 }
 
 /** Emails a password-reset link that opens /reset-password signed in for the recovery. */

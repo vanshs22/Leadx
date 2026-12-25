@@ -2,9 +2,8 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { signUpWithPassword, signInWithPassword } from "@/lib/auth";
+import { startSignup, signInWithPassword } from "@/lib/auth";
 import { acceptInvite } from "@/lib/api";
-import { getApiBase } from "@/lib/config";
 import { Logo } from "@/components/ui/Logo";
 
 export default function AcceptInvitePage() {
@@ -28,14 +27,7 @@ export default function AcceptInvitePage() {
     setError("");
     try {
       if (mode === "new") {
-        const signup: any = await signUpWithPassword(email.trim(), password);
-        const authUserId = signup?.user?.id;
-        const verifyRes = await fetch(`${getApiBase()}/auth/email/send-code`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: email.trim(), auth_user_id: authUserId }),
-        });
-        const verifyData = await verifyRes.json().catch(() => ({}));
-        if (!verifyRes.ok) throw new Error(verifyData.detail || "Could not send verification code");
+        await startSignup({ email: email.trim(), password, fullName: fullName.trim() || undefined });
         router.replace(`/verify-email?email=${encodeURIComponent(email.trim())}&invite=${encodeURIComponent(token)}`);
         return;
       } else {
@@ -129,10 +121,11 @@ export default function AcceptInvitePage() {
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Password"
               autoComplete={mode === "new" ? "new-password" : "current-password"}
+              minLength={mode === "new" ? 8 : undefined}
               className="input w-full"
               required
             />
-            {mode === "new" ? <p className="field-hint">We&apos;ll email a verification code before you join.</p> : null}
+            {mode === "new" ? <p className="field-hint">At least 8 characters. We&apos;ll email a verification code before you join.</p> : null}
           </div>
           {error && <p role="alert" className="notice notice-danger">{error}</p>}
           <button

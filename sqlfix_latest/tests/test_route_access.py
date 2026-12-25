@@ -53,7 +53,7 @@ def signed_in(monkeypatch, role):
 
 
 # Open by design: sign-in, health, public pages, and links or webhooks that carry their own token or signature.
-PUBLIC = ("/auth/session", "/health", "/public/", "/crm/public/", "/unsubscribe", "/crm/unsubscribe", "/crm/sample-pack/public",
+PUBLIC = ("/auth/session", "/auth/email/send-code", "/auth/email/verify-code", "/health", "/public/", "/crm/public/", "/unsubscribe", "/crm/unsubscribe", "/crm/sample-pack/public",
           "/crm/webhooks/", "/billing/webhook", "/crm/integrations/oauth/{provider}/callback")
 
 

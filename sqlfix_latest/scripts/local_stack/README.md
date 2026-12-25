@@ -35,4 +35,4 @@ Browser suites (need Chromium: `PLAYWRIGHT_BROWSERS_PATH=... npx playwright inst
 ```bash
 WITH_PORTAL=1 scripts/local_stack/stack.sh bash -c 'python scripts/local_stack/seed_browser.py && node scripts/local_stack/browser_walk.mjs && node scripts/local_stack/browser_journeys.mjs'
 ```
-`WITH_PORTAL=1` builds and serves the portal (`REBUILD_PORTAL=0` reuses the last build); `authshim.py` provides password login.
+`WITH_PORTAL=1` builds and serves the portal (`REBUILD_PORTAL=0` reuses the last build); `authshim.py` provides sign-up, password login and password reset; `fake_resend.py` keeps the emails.

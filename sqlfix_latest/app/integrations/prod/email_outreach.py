@@ -235,10 +235,14 @@ async def send_via_resend(
         payload["headers"] = {**payload.get("headers", {}), **extra_headers}
     if extra_headers:
         payload["headers"] = {**payload.get("headers", {}), **extra_headers}
+    base = "https://api.resend.com"
+    # Test hook, like RAZORPAY_API_BASE: ignored in production and staging.
+    if os.getenv("ENVIRONMENT", "development").strip().lower() not in ("production", "prod", "staging"):
+        base = os.getenv("RESEND_API_BASE", "").strip().rstrip("/") or base
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             r = await client.post(
-                "https://api.resend.com/emails",
+                f"{base}/emails",
                 headers={
                     "Authorization": f"Bearer {key}",
                     "Content-Type": "application/json",

@@ -35,7 +35,9 @@ class H(BaseHTTPRequestHandler):
             u = urlparse(self.path)
             code, obj = authshim.handle(self.command, u.path, parse_qs(u.query), self.headers, body)
             data = json.dumps(obj).encode() if obj is not None else b""
-            self.send_response(code); self._cors(); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data); return
+            self.send_response(code); self._cors()
+            if code == 303: self.send_header("Location", obj["location"])
+            self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data); return
         if not self.path.startswith("/rest/v1"):
             self.send_error(404); return
         _t0 = __import__("time").monotonic()

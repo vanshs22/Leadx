@@ -20,6 +20,8 @@ In Resend add `acelune.com`, copy its DNS records, wait until it says verified, 
 ## 4. Supabase
 - Database: apply the files in `supabase/migrations/` in order (`SETUP.md`). Files only add things, so apply them before the new version goes live.
 - Authentication > URL Configuration: Site URL `https://acelune.com`, redirect URL `https://acelune.com/reset-password`.
+- Authentication > Sign In / Providers > Email: turn **Confirm email ON**. Sign-up needs no other setting: the server creates the account after the customer enters the code that it sends through Resend (`RESEND_API_KEY`, `RESEND_FROM`). With Confirm email OFF anyone can register an address they do not own through Supabase directly and then claim an invite sent to it. Check it: `curl -s -H "apikey: <anon key>" https://<project>.supabase.co/auth/v1/settings` must show `"mailer_autoconfirm":false`.
+- If Confirm email was ever OFF, review Authentication > Users and delete accounts you do not recognise: Supabase marked them confirmed without proof.
 - Authentication > SMTP Settings: host `smtp.resend.com`, port `465`, user `resend`, password your Resend key, sender `no-reply@acelune.com`. Without this, password reset emails do not arrive reliably.
 - First admin: Authentication > Users > Add user (your own address, a long password, "auto confirm"), then in the SQL editor:
 ```

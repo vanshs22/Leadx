@@ -41,6 +41,52 @@ await step(V, "industry, help, sample and status pages open without an account",
 });
 await V.b.close();
 
+// ------------------------------------------------------------------ NEW CUSTOMER
+const inbox = async (email) => (await fetch(`${process.env.RESEND_API_BASE}/__inbox/${encodeURIComponent(email)}`)).json();
+const codeFor = async (email) => { const m = (await inbox(email)).find(x => /verification code/.test(x.subject)); if (!m) throw new Error("no code was emailed to " + email); return m.text.match(/\b\d{6}\b/)[0]; };
+const auth = (path, body, key = process.env.SERVICE_JWT) => fetch(process.env.SUPABASE_URL + "/auth/v1/" + path, { method: "POST", headers: { apikey: key, "Content-Type": "application/json", Authorization: "Bearer " + key }, body: JSON.stringify(body) });
+const N = await open("new customer"); const NEW = "owner@fresh-agency.test", PW1 = "Fresh-Passw0rd!1", PW2 = "Fresh-Passw0rd!2";
+await step(N, "sign up from nothing: a wrong code is refused, the emailed code opens a new workspace", async p => {
+  // Someone else started an account with this address first: their password must not survive.
+  await auth("signup", { email: NEW, password: "Attacker-Passw0rd!" });
+  await p.goto(BASE + "/signup"); await p.fill("#signup-email", NEW); await p.fill("#signup-password", PW1); await p.getByRole("button", { name: "Create account" }).click();
+  await p.waitForURL(/verify-email/, { timeout: 15000 }); const code = await codeFor(NEW);
+  await p.fill("#verify-email-code", code === "000000" ? "000001" : "000000"); await p.getByRole("button", { name: "Verify email" }).click(); await expectText(p, "wrong or has expired");
+  if ((await auth("token?grant_type=password", { email: NEW, password: PW1 })).ok) throw new Error("signed in without the code");
+  await p.screenshot({ path: `${SHOTS}/signup-verify.png` });
+  await p.fill("#verify-email-code", code); await p.getByRole("button", { name: "Verify email" }).click();
+  await p.waitForURL(/onboarding/, { timeout: 30000 }); await expectText(p, "Who do you want to reach?");
+  if ((await auth("token?grant_type=password", { email: NEW, password: "Attacker-Passw0rd!" })).ok) throw new Error("the first password still works");
+  const rows = await rest(`tenant_members?email=eq.${NEW}&select=role,status,tenants(name,plan)`); if (rows.length !== 1 || rows[0].role !== "owner" || rows[0].tenants.plan !== "free") throw new Error(JSON.stringify(rows));
+});
+await step(N, "onboarding delivers the first leads", async p => {
+  await p.locator("#start-offer").fill("Website design"); await p.locator("#start-industry").fill("plumber"); await p.locator("#start-state").selectOption("TX"); await p.locator("#start-city").fill("Houston");
+  await p.getByRole("button", { name: "Continue" }).click(); await expectText(p, "8 businesses exist", 60000);
+  await p.getByRole("button", { name: "Get my first 8 leads" }).click(); await expectText(p, "8 leads delivered", 90000);
+  await p.goto(BASE + "/leads"); await settle(p); await expectText(p, "Houston plumber No"); await p.screenshot({ path: `${SHOTS}/signup-first-leads.png` });
+});
+await step(N, "signing up with an address that has an account looks the same and changes nothing", async p => {
+  const x = await N.b.newContext(); const q = await x.newPage();
+  await q.goto(BASE + "/signup"); await q.fill("#signup-email", seed.client_email); await q.fill("#signup-password", PW1); await q.getByRole("button", { name: "Create account" }).click(); await q.waitForURL(/verify-email/, { timeout: 15000 });
+  await q.fill("#verify-email-code", await codeFor(seed.client_email)); await q.getByRole("button", { name: "Verify email" }).click(); await expectText(q, "already have an account. Sign in"); await x.close();
+  if (!(await auth("token?grant_type=password", { email: seed.client_email, password: seed.password })).ok) throw new Error("the owner's password changed");
+});
+await step(N, "password reset by the emailed link, then sign in with the new password", async p => {
+  const x = await N.b.newContext(); const q = await x.newPage();
+  await q.goto(BASE + "/forgot-password"); await q.fill("#forgot-email", NEW); await q.getByRole("button", { name: "Send reset link" }).click(); await expectText(q, "a reset link is on its way");
+  await q.goto((await inbox(NEW)).find(m => /Reset/.test(m.subject)).text); await q.fill("#reset-password", PW2); await q.fill("#reset-confirm", PW2); await q.getByRole("button", { name: "Save new password" }).click();
+  await q.waitForURL(/login\?reset=1/, { timeout: 15000 }); await login(q, "/login", NEW, PW2); await q.waitForURL(/dashboard/, { timeout: 20000 }); await x.close();
+});
+await step(N, "a brand-new teammate accepts an invite and joins that workspace", async p => {
+  const mate = "mate@fresh-agency.test", token = "journey-" + Date.now(); const [m] = await rest(`tenant_members?email=eq.${NEW}&select=tenant_id`);
+  const made = await fetch(process.env.SUPABASE_URL + "/rest/v1/tenant_invites", { method: "POST", headers: { ...SVC, "Content-Type": "application/json" }, body: JSON.stringify({ tenant_id: m.tenant_id, email: mate, role: "member", token, status: "pending", expires_at: new Date(Date.now() + 864e5).toISOString() }) }); if (!made.ok) throw new Error(await made.text());
+  const x = await N.b.newContext(); const q = await x.newPage();
+  await q.goto(`${BASE}/accept-invite?token=${token}`); await q.fill("#invite-full-name", "New Mate"); await q.fill("#invite-email", mate); await q.fill("#invite-password", PW1); await q.getByRole("button", { name: "Join workspace" }).click(); await q.waitForURL(/verify-email/, { timeout: 15000 });
+  await q.fill("#verify-email-code", await codeFor(mate)); await q.getByRole("button", { name: "Verify email" }).click(); await q.waitForURL(/dashboard/, { timeout: 30000 }); await settle(q); await x.close();
+  const rows = await rest(`tenant_members?email=eq.${mate}&select=tenant_id,role,status`); if (rows.length !== 1 || rows[0].tenant_id !== m.tenant_id || rows[0].status !== "active" || rows[0].role !== "member") throw new Error(JSON.stringify(rows));
+});
+await N.b.close();
+
 // ------------------------------------------------------------------ CLIENT
 const C = await open("client");
 await step(C, "login rejects a wrong password and stays on the login page", async p => {
