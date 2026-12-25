@@ -640,7 +640,7 @@ async def research_lead(tenant_id: UUID, assignment_id: UUID, ctx: TenantContext
     from app.integrations.prod.suppression import drop_removed
     await offload(drop_removed, [(str(lead_id), enriched)])
     now = _now()
-    global_updates = {k: enriched[k] for k in ("website", "website_domain", "phone_normalized", "phone_e164", "google_rating", "review_count", "owner_name") if enriched.get(k) is not None}
+    global_updates = {k: enriched[k] for k in ("website", "website_domain", "phone_normalized", "phone_e164", "google_rating", "review_count") if enriched.get(k) is not None}  # the owner lives in enrichment; leads_global has no such column
     if global_updates: (await aexec(sb.table("leads_global").update(global_updates).eq("id", str(lead_id))))
     enrich_payload = {"lead_id": str(lead_id), "email": enriched.get("email"), "email_valid": enriched.get("email_valid"), "emails": enriched.get("emails") or [], "phone_from_web": enriched.get("phone_from_web"), "has_booking": bool(enriched.get("has_booking")), "booking_platform": enriched.get("booking_platform"), "services": enriched.get("services") or [], "social_links": enriched.get("social_links") or {}, "owner_name": enriched.get("owner_name"), "decision_makers": enriched.get("decision_makers") or [], "raw_extraction": enriched.get("raw_extraction") or {}, "enrichment_method": enriched.get("enrichment_method") or "deep_research", "enrichment_ok": bool(enriched.get("enrichment_ok") or enriched.get("email") or enriched.get("phone_from_web") or enriched.get("social_links")), "error": None, "extracted_at": now}
     (await aexec(sb.table("enrichment").upsert(enrich_payload, on_conflict="lead_id")))
