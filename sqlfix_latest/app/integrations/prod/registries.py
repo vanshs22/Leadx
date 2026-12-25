@@ -6,12 +6,15 @@ COMPANIES_HOUSE_API_KEY): active companies matching a search term and place.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
 from typing import Optional
 
 import httpx
+
+from app.integrations.prod.city_records import person
 
 logger = logging.getLogger("lead_engine.registries")
 
@@ -91,4 +94,30 @@ async def companies_house(industry: str, location: str, *, max_rows: int = 500) 
                             "website": None, "email": None})
             if len(items) < 100:
                 break
+        await _directors(c, out[:int(os.getenv("LEADX_COMPANIES_HOUSE_OFFICERS", "200"))])
     return out
+
+
+async def _directors(c: httpx.AsyncClient, rows: list[dict]) -> None:
+    """Each company's first serving director: name and role only. The register also holds birth month and addresses,
+    which are not read. One request a company, and the register allows 600 in five minutes."""
+    gate = asyncio.Semaphore(4)
+
+    async def one(row: dict) -> None:
+        async with gate:
+            try:
+                r = await c.get(f"https://api.company-information.service.gov.uk/company/{row['id'][3:]}/officers",
+                                params={"items_per_page": 20})
+                if r.status_code == 429:
+                    return
+                r.raise_for_status()
+                for officer in (r.json() or {}).get("items") or []:
+                    if officer.get("officer_role") == "director" and not officer.get("resigned_on"):
+                        name = person(officer.get("name"), row["name"])
+                        if name:
+                            row.update(owner_name=name, owner_title="Director")
+                            return
+            except Exception as exc:
+                logger.info("companies house officers failed: %s", type(exc).__name__)
+
+    await asyncio.gather(*(one(row) for row in rows))

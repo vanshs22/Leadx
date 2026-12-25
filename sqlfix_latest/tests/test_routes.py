@@ -214,3 +214,35 @@ def test_no_paid_search_when_the_operator_switched_paid_calls_off(monkeypatch):
     monkeypatch.setenv("LEADX_PAID_FALLBACK", "never")
     assert not asyncio.run(routes.search_ready())
     assert asyncio.run(routes.search_location("dentist", "Austin, TX", allow_paid_fallback=False)) == []
+
+
+def test_companies_house_gives_the_serving_director_and_nothing_private(monkeypatch):
+    from app.integrations.prod import registries
+    replies = {
+        "/search/companies": {"items": [{"title": "OAK DENTAL LTD", "company_number": "01", "company_status": "active",
+                                         "address": {"locality": "Leeds"}}]},
+        "/company/01/officers": {"items": [
+            {"officer_role": "director", "name": "OLD, Ann", "resigned_on": "2020-01-01"},
+            {"officer_role": "secretary", "name": "PEN, Sam"},
+            {"officer_role": "director", "name": "SHAH, Priya", "date_of_birth": {"month": 3}, "address": {"premises": "9"}}]},
+    }
+
+    class Client:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params):
+            body = replies[url.split("gov.uk", 1)[1]]
+            return type("R", (), {"status_code": 200, "raise_for_status": lambda s: None, "json": lambda s: body})()
+
+    monkeypatch.setattr(registries.httpx, "AsyncClient", Client)
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test")
+    (row,) = asyncio.run(registries.companies_house("dentist", "Leeds, United Kingdom"))
+    assert (row["owner_name"], row["owner_title"]) == ("Priya Shah", "Director")
+    assert not {"date_of_birth", "month"} & set(row) and "9" not in row["address"]
