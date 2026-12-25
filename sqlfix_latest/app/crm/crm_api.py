@@ -637,6 +637,8 @@ async def research_lead(tenant_id: UUID, assignment_id: UUID, ctx: TenantContext
     if e: lead.update(e[0])
     from app.integrations.prod.lead_research import deep_research_lead
     enriched = await deep_research_lead(lead)
+    from app.integrations.prod.suppression import drop_removed
+    await offload(drop_removed, [(str(lead_id), enriched)])
     now = _now()
     global_updates = {k: enriched[k] for k in ("website", "website_domain", "phone_normalized", "phone_e164", "google_rating", "review_count", "owner_name") if enriched.get(k) is not None}
     if global_updates: (await aexec(sb.table("leads_global").update(global_updates).eq("id", str(lead_id))))
@@ -879,7 +881,9 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
                 on_site = owner in [str(p.get("name") or "").lower() for p in read.get("people") or []] or owner == str(read.get("owner_name") or "").lower()
                 found = None if on_site else (sb.table("leads_global").select("source").eq("id", str(lead_id)).limit(1).execute().data or [{}])[0].get("source")
                 card = {**card, "owner_source": "their website" if on_site else f"public record ({found})" if found else None}
-            card = {**card, "email_guess_unverified": None if card.get("email") else read.get("email_guess"),
+            from app.integrations.prod.suppression import opted_out_emails
+            guess = None if card.get("email") else read.get("email_guess")
+            card = {**card, "email_guess_unverified": None if guess and opted_out_emails([guess]) else guess,
                     "team": [{"name": p["name"], "title": p["title"]} for p in read.get("people") or [] if p.get("name") and p.get("title")][:5]}
         except Exception as exc:
             logger.warning("lead facts unavailable assignment=%s: %s", aid, type(exc).__name__)

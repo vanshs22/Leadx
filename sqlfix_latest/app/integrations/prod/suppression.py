@@ -5,6 +5,7 @@ Filter BEFORE enrichment so suppressed businesses never cost a crawl.
 from __future__ import annotations
 
 from app.services.aio import to_async
+import hashlib
 import logging
 from typing import Optional
 
@@ -268,6 +269,68 @@ def filter_blocked_leads(
         kept.append(lead)
 
     return kept, sup_hits, opt_hits
+
+
+def name_key(name) -> str:
+    """A person's first and last name as a hash, so a removed person can be recognised without keeping the name."""
+    from app.integrations.prod.waterfall_providers import _first_last
+    text = " ".join(_first_last(name) or str(name or "").lower().split())
+    return hashlib.sha256(text.encode()).hexdigest() if text else ""
+
+
+def opted_out_emails(emails, sb=None) -> dict[str, str]:
+    """The addresses among these that are on the global opt-out list, with the reason. Raises when the list cannot be read."""
+    vals, found = sorted({str(e).strip().lower() for e in emails if e}), {}
+    for i in range(0, len(vals), 100):
+        for r in (sb or _sb()).table("global_opt_out").select("email,reason").in_("email", vals[i:i + 100]).execute().data or []:
+            address = str(r["email"]).lower()
+            if found.get(address) != "gdpr_erasure":
+                found[address] = r.get("reason") or "requested"
+    return found
+
+
+def without_person(record: dict, names: set, emails: set) -> dict:
+    """The changes that take these people (``name_key`` values and addresses) out of a business record, and nobody else."""
+    def theirs(x) -> bool:
+        if isinstance(x, dict):
+            return name_key(x.get("name")) in names or str(x.get("email") or "").lower() in emails
+        return str(x).lower() in emails
+
+    out: dict = {k: None for k in ("owner_name", "decision_maker_name") if name_key(record.get(k)) in names}
+    out |= {k: None for k in ("email", "email_guess") if str(record.get(k) or "").lower() in emails}
+    for k in ("people", "emails", "decision_makers"):
+        if isinstance(record.get(k), list) and any(map(theirs, record[k])):
+            out[k] = [x for x in record[k] if not theirs(x)]
+    raw = record.get("raw_extraction")
+    if isinstance(raw, dict):
+        change = without_person(raw, names, emails)
+        if "owner_name" in out and raw.get("email_guess"):  # the guess was made from this owner's name
+            change["email_guess"] = None
+        if change:
+            out["raw_extraction"] = {k: v for k, v in {**raw, **change}.items() if v or k not in change}
+    return out
+
+
+def drop_removed(items: list[tuple[str, dict]], sb=None) -> None:
+    """Before (lead id, record) pairs are saved: take out people who asked to be removed, and guesses that are opted out.
+    Raises when that cannot be checked, so the caller does not save."""
+    ids, removed = sorted({str(i) for i, _ in items}), {}
+    for i in range(0, len(ids), 100):
+        for r in (sb or _sb()).table("leads_global").select("id,raw_data").in_("id", ids[i:i + 100]).execute().data or []:
+            removed[str(r["id"])] = set((r.get("raw_data") or {}).get("removed_people") or [])
+
+    def addresses(record: dict) -> list:
+        people = [p.get("email") for k in ("people", "decision_makers") for p in record.get(k) or [] if isinstance(p, dict)]
+        return [record.get("email"), record.get("email_guess"), *(record.get("emails") or []), *people]
+
+    raws = [x["raw_extraction"] for _, x in items if isinstance(x.get("raw_extraction"), dict)]
+    opted = opted_out_emails((e for x in [*(x for _, x in items), *raws] for e in addresses(x)), sb)
+    erased = {e for e, reason in opted.items() if reason == "gdpr_erasure"}
+    for lead_id, record in items:
+        record.update(without_person(record, removed.get(str(lead_id), set()), erased))
+        raw = record.get("raw_extraction")
+        if isinstance(raw, dict) and str(raw.get("email_guess") or "").lower() in opted:
+            record["raw_extraction"] = {k: v for k, v in raw.items() if k != "email_guess"}
 
 
 @to_async

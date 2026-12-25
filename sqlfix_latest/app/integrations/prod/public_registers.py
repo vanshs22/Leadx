@@ -164,7 +164,8 @@ def _trucking(region: str):
             where += " and crgo_household='X'"
         rows = await _socrata(c, "data.transportation.gov", "az4n-8mr2", where, "dot_number DESC", limit)
         return [{**_row("fmcsa", r.get("dot_number"), "https://data.transportation.gov/d/az4n-8mr2", r.get("dba_name") or r.get("legal_name"),
-                     street=r.get("phy_street"), city=r.get("phy_city"), region=r.get("phy_state") or region, postcode=r.get("phy_zip"),
+                     city=r.get("phy_city"),  # no street: many carriers are one person working from home
+                     region=r.get("phy_state") or region, postcode=r.get("phy_zip"),
                      phone=r.get("phone"), email=r.get("email_address"), category="motor carrier"),
                  **_officer(r.get("company_officer_1"))} for r in rows]
     return motor_carriers

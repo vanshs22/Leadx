@@ -69,7 +69,11 @@ def _merged(old: dict, new: dict) -> dict:
     out["business_status"] = "CLOSED" if old.get("business_status") == "CLOSED" else new.get("business_status") or old.get("business_status")
     for k in ("google_rating", "review_count", "last_discovered_at", "updated_at"):
         out[k] = new.get(k) or old.get(k)
-    out["raw_data"] = {**(new.get("raw_data") or {}), **(old.get("raw_data") or {})}
+    raw = out["raw_data"] = {**(new.get("raw_data") or {}), **(old.get("raw_data") or {})}
+    if raw.get("removed_people") and raw.get("owner_title_of"):
+        from app.integrations.prod.suppression import name_key
+        if name_key(raw["owner_title_of"]) in raw["removed_people"]:  # asked to be removed: a new read must not bring them back
+            out["raw_data"] = {k: v for k, v in raw.items() if k not in ("owner_title", "owner_title_of")}
     out["source_provenance"] = {**(new.get("source_provenance") or {}), **(old.get("source_provenance") or {})}
     return out
 
@@ -223,7 +227,13 @@ def save_email_verdict(lead_id: str, email: str | None, valid: bool) -> None:
 @to_async
 def upsert_enrichment(lead_id:str,lead:dict)->None:
     sb=get_supabase()
+    from app.integrations.prod.suppression import drop_removed
     from app.integrations.prod.utils import normalize_email
+    try:
+        drop_removed([(lead_id, lead)], sb)
+    except Exception as e:  # not saved: it could bring back someone who asked to be removed
+        logger.warning("upsert_enrichment skipped, removal list unreadable: %s", type(e).__name__)
+        return
     email = normalize_email(lead.get("email"))
     emails = [e for e in (normalize_email(value) for value in (lead.get("emails") or [])) if e]
     payload={"lead_id":lead_id,"email":email,"email_valid":bool(email) and lead.get("email_valid") is not False,"emails":emails,"phone_from_web":lead.get("phone_from_web"),"has_booking":bool(lead.get("has_booking") or lead.get("booking_platform")),"booking_platform":lead.get("booking_platform"),"services":lead.get("services") or [],"social_links":lead.get("social_links") or {},"owner_name":lead.get("owner_name") or lead.get("decision_maker_name"),"pitch_line":lead.get("pitch_line"),"intent_score":int(lead.get("intent_score") or 0),"why_now":[str(x) for x in lead.get("why_now") or []],"markdown_summary":(lead.get("markdown_summary") or "")[:4000] or None,"raw_extraction":lead.get("raw_extraction") or {},"enrichment_method":lead.get("enrichment_method"),"enrichment_ok":bool(lead.get("enrichment_ok")),"error":lead.get("enrichment_error"),"extracted_at":datetime.now(timezone.utc).isoformat()}
@@ -270,7 +280,13 @@ async def upsert_enrichment_batch(items: list[tuple[str, dict]]) -> list[dict]:
     """
     if not items:
         return []
+    from app.integrations.prod.suppression import drop_removed
     from app.integrations.prod.utils import normalize_email
+    try:
+        await to_async(drop_removed)(items, get_supabase())
+    except Exception as exc:  # not saved: it could bring back someone who asked to be removed
+        logger.warning("enrichment batch skipped, removal list unreadable: %s", type(exc).__name__)
+        return [{"lead_id": str(lead_id), "ok": False} for lead_id, _ in items]
 
     payloads: list[dict] = []
     for lead_id, lead in items:

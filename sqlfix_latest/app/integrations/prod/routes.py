@@ -127,6 +127,13 @@ def _done_searches(industry: str, location: str, source: str) -> set[str]:
     ).eq("exhausted", True).gte("last_run_at", since))}
 
 
+CLAIMED = "claimed"  # last_error of a search that is running now
+
+
+def _key(query: str) -> str:
+    return query.strip().lower()[:1000]
+
+
 def _used_this_month() -> int:
     from app.memory.supabase_client import get_supabase
     start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
@@ -134,41 +141,88 @@ def _used_this_month() -> int:
                                                       .eq("source", "lane_search").gte("last_run_at", start)))
 
 
+def _claim_searches(industry: str, location: str, todo: list[str], size: int, limit: int) -> list[str]:
+    """Reserve up to ``size`` searches before they run, so two orders never pay for the same one or pass the monthly limit together.
+    A claim is a memory row that is not done yet. One left by a crashed job can be taken again after an hour."""
+    from app.memory.supabase_client import get_supabase
+    sb, now = get_supabase(), datetime.now(timezone.utc)
+    month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    place_key = {"vertical_key": industry.strip().lower(), "source": "lane_search", "location_key": location.strip().lower()}
+    rows = {r["query_key"]: r for r in _all(lambda: sb.table("global_discovery_coverage").select("id,query_key,last_run_at,last_error,exhausted,calls").match(place_key))}
+
+    def ran(row: dict) -> datetime:
+        return datetime.fromisoformat(row["last_run_at"].replace("Z", "+00:00"))
+
+    free = [q for q in todo if not ((row := rows.get(_key(q))) and row.get("last_error") == CLAIMED and ran(row) > now - timedelta(hours=1))][:size]
+    claim = {"exhausted": False, "last_error": CLAIMED, "last_run_at": now.isoformat()}
+    new = [{**place_key, "query_key": _key(q), **claim, "calls": 1} for q in free if _key(q) not in rows]
+    won = {r["query_key"] for r in sb.table("global_discovery_coverage").upsert(
+        new, on_conflict="vertical_key,source,location_key,query_key", ignore_duplicates=True).execute().data or []} if new else set()
+    for row in (rows[_key(q)] for q in free if _key(q) in rows):
+        calls = (int(row.get("calls") or 0) if ran(row) >= month else 0) + 1
+        # Only if nobody took it since it was read.
+        if sb.table("global_discovery_coverage").update({**claim, "calls": calls}).eq("id", row["id"]).eq("last_run_at", row["last_run_at"]).execute().data:
+            won.add(row["query_key"])
+    batch = [q for q in free if _key(q) in won]
+    if limit and batch:  # counted after claiming, so every other order's claims are in the count
+        over = min(len(batch), max(0, _used_this_month() - limit))
+        if over:
+            logger.warning("search limit of %s a month reached", limit)
+            _release_searches(industry, location, batch[len(batch) - over:], None)
+            batch = batch[:len(batch) - over]
+    return batch
+
+
+def _release_searches(industry: str, location: str, queries: list[str], error: Optional[str]) -> None:
+    """Give back claims whose search did not run or failed: not counted, not done."""
+    from app.memory.supabase_client import get_supabase
+    table = "global_discovery_coverage"
+    for q in queries:
+        key = {"vertical_key": industry.strip().lower(), "source": "lane_search", "location_key": location.strip().lower(), "query_key": _key(q)}
+        for row in get_supabase().table(table).select("id,calls").match(key).execute().data or []:
+            get_supabase().table(table).update({"calls": max(0, int(row.get("calls") or 0) - 1), "last_error": error}).eq("id", row["id"]).execute()
+
+
 async def search_ready() -> bool:
     """A search service: SearXNG, or a Serper key from the environment or the admin key pool.
-    LEADX_PAID_FALLBACK=never leaves only SearXNG."""
+    LEADX_PAID_FALLBACK=never and LEADX_SEARCH_PAID_FALLBACK=0 leave only SearXNG."""
     if os.getenv("LEADX_SEARCH_LANES", "1") == "0":
         return False
-    return bool(searxng_url()) or (paid_fallback_mode() != "never" and await has_key("serper"))
+    return bool(searxng_url()) or (_paid_search_on() and await has_key("serper"))
 
 
-async def _search(query: str) -> list[dict]:
+def _paid_search_on() -> bool:
+    return paid_fallback_mode() != "never" and os.getenv("LEADX_SEARCH_PAID_FALLBACK", "1") != "0"
+
+
+async def _search(query: str, paid: bool = True) -> list[dict]:
     """Raises when the search service fails, so a failed search is never remembered as an empty one."""
     if searxng_url():
         rows = await searxng_search(query, 1)
-        if rows or paid_fallback_mode() == "never" or not await has_key("serper"):
+        if rows or not paid or not _paid_search_on() or not await has_key("serper"):
             return rows
     return await serper_search(query, 1, strict=True)
 
 
-async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str]) -> tuple[list[dict], bool]:
+async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str], *, paid: bool = True) -> tuple[list[dict], bool]:
     """The next batch of searches not run lately for this industry and place. Returns (businesses, more searches left)."""
-    if not await search_ready():
+    if not await search_ready() or not (paid or searxng_url()):
         return [], False
     location = place(country, region, city)
     done = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
     todo = [q for q in (template.format(domain=domain, industry=industry, location=location) for domain, template in lanes_by_search())
-            if q.strip().lower() not in done]
-    batch = todo[:int(os.getenv("LEADX_SEARCH_BATCH", "40"))]
+            if _key(q) not in done]
+    size = int(os.getenv("LEADX_SEARCH_BATCH", "40"))
     limit = int(os.getenv("LEADX_SEARCH_MONTHLY_LIMIT", "0"))
-    if limit:
-        room = max(0, limit - await asyncio.to_thread(_used_this_month))
-        if room < len(batch):
-            logger.warning("search limit of %s a month reached", limit)
-            batch, todo = batch[:room], batch[:room]
+    claimed = True
+    try:
+        batch = await asyncio.to_thread(_claim_searches, industry, location, todo, size, limit)
+    except Exception as exc:  # without a limit the search still runs; with one, an uncounted search could pass it
+        logger.warning("searches could not be claimed: %s", type(exc).__name__)
+        batch, claimed = [] if limit else todo[:size], False
     if not batch:
         return [], False
-    results = await asyncio.gather(*(_search(q) for q in batch), return_exceptions=True)
+    results = await asyncio.gather(*(_search(q) if paid else _search(q, False) for q in batch), return_exceptions=True)
     failed = [r for r in results if isinstance(r, BaseException)]
     found, lists = [], []
     for query, rows in zip(batch, results):
@@ -177,8 +231,10 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         got = [b for b in (business(r, industry, country, region, city) for r in rows) if b]
         lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry)]
         found += got
-        await _record_global_coverage(industry, "lane_search", location, query, page_reached=1, raw_found=len(got), unique_new=0, exhausted=True, calls=1)
+        await _record_global_coverage(industry, "lane_search", location, query, page_reached=1, raw_found=len(got), unique_new=0, exhausted=True, calls=0 if claimed else 1)
     if failed:
+        if claimed:
+            await asyncio.to_thread(_release_searches, industry, location, [q for q, r in zip(batch, results) if isinstance(r, BaseException)], "search failed")
         logger.warning("%s of %s searches failed: %s", len(failed), len(batch), type(failed[0]).__name__)
     found += await _read_lists(list(dict.fromkeys(lists)), country, region, city)
     found = drop_shared_phones(found)
@@ -186,7 +242,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     # Stop unless this batch is now remembered. A service that is down or out of credit, or a memory that cannot be
     # written, would otherwise ask for the same searches forever, and pay for them each time.
     remembered = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
-    return found, len(todo) > len(batch) and any(q.strip().lower() in remembered for q in batch)
+    return found, len(todo) > len(batch) and any(_key(q) in remembered for q in batch)
 
 
 async def search_location(industry: str, location: str, *, allow_paid_fallback: bool = True) -> list[dict]:
@@ -207,7 +263,7 @@ async def search_location(industry: str, location: str, *, allow_paid_fallback: 
         if region:
             city = parts[-2] if len(parts) > 1 else None
     try:
-        raws, _ = await search_lanes(industry, country, region, city)
+        raws, _ = await search_lanes(industry, country, region, city, **({} if allow_paid_fallback else {"paid": False}))
     except Exception as exc:
         logger.warning("search lanes failed: %s", type(exc).__name__)
         return []
@@ -238,6 +294,11 @@ async def _read_lists(urls: list[str], country: str, region: Optional[str], city
 
 def _save_owners(sb, owners: list[dict]) -> None:
     """A register's owner reaches a lead already delivered without one. A name read earlier is never replaced."""
+    from app.integrations.prod.suppression import drop_removed
+    drop_removed([(o["lead_id"], o) for o in owners], sb)
+    owners = [o for o in owners if o["owner_name"]]
+    if not owners:
+        return
     sb.table("enrichment").upsert(owners, on_conflict="lead_id", ignore_duplicates=True).execute()
     for o in owners:
         sb.table("enrichment").update({"owner_name": o["owner_name"]}).eq("lead_id", o["lead_id"]).is_("owner_name", "null").execute()
@@ -298,6 +359,8 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
 async def paid_connectors(industry: str, country: str, region: Optional[str], city: Optional[str]) -> list[dict]:
     """Only the providers the operator has given both a key and an address for."""
     from app.integrations.prod.discovery_catalog import discover_connector_catalog
+    if paid_fallback_mode() == "never":
+        return []
     location = place(country, region, city)
     if await asyncio.to_thread(_done_searches, industry, location, "route:connectors"):
         return []

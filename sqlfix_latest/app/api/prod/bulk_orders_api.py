@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from app.api.prod.engine_api import require_writer
 from app.integrations.prod import bulk_orders
 from app.integrations.prod.quota import quota
+from app.integrations.prod.suppression import opted_out_emails
 from app.middleware.auth import TenantContext, assert_tenant_match, require_admin, require_tenant
 from app.services import shared_cache
 
@@ -146,6 +147,10 @@ async def _csv(tenant_id: str, **filters: Any) -> AsyncIterator[str]:
     while True:
         args = {"p_tenant_id": tenant_id, "p_after": after, "p_limit": 2000, **filters}
         rows = (await asyncio.to_thread(lambda: bulk_orders._sb().rpc("leadx_export_leads", args).execute())).data or []
+        opted = await asyncio.to_thread(opted_out_emails, [r.get("email_guess_unverified") for r in rows])
+        for r in rows:
+            if str(r.get("email_guess_unverified") or "").lower() in opted:
+                r["email_guess_unverified"] = None
         out = io.StringIO()
         csv.writer(out).writerows([_cell(r.get(c)) for c in _COLUMNS] for r in rows)
         yield out.getvalue()

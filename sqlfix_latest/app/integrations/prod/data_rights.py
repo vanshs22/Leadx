@@ -90,23 +90,49 @@ def export_tenant(tenant_id: str, *, max_rows_per_table: int = 50_000) -> dict[s
     return out
 
 
-async def _scrub_shared(sb, tid: str, em: str) -> None:
+async def _scrub_shared(sb, tid: str, em: str, contact_names: list) -> None:
     """The shared business records hold names read from websites and registers, and guessed addresses.
-    Only records this workspace was given are changed, so one workspace cannot wipe the shared bank."""
-    rows = []
-    for column in ("email", "raw_extraction->>email_guess"):
-        rows += (await aexec(sb.table("enrichment").select("lead_id,emails,raw_extraction").eq(column, em))).data or []
-    if not rows:
+    Only records this workspace was given are changed, and only what belongs to this person, so one workspace cannot wipe the shared bank.
+    The name stays behind as a hash: a register or website read later would otherwise bring the person back."""
+    from app.integrations.prod.field_extract import _ROLE
+    from app.integrations.prod.suppression import name_key, without_person
+    from app.integrations.prod.waterfall_providers import _PATTERNS, _first_last
+    ids = set()
+    for table, key, column in (("enrichment", "lead_id", "email"), ("enrichment", "lead_id", "raw_extraction->>email_guess"), ("leads_global", "id", "email")):
+        ids |= {r[key] for r in (await aexec(sb.table(table).select(key).eq(column, em))).data or []}
+    if not ids:
         return
-    held = {r["lead_id"] for r in (await aexec(sb.table("lead_assignments").select("lead_id").eq("tenant_id", tid)
-                                               .in_("lead_id", [r["lead_id"] for r in rows]))).data or []}
-    for r in rows:
-        if r["lead_id"] not in held:
-            continue
-        read = {k: v for k, v in (r.get("raw_extraction") or {}).items() if k not in ("people", "email_guess")}
-        await aexec(sb.table("enrichment").update({"email": None, "emails": [x for x in r.get("emails") or [] if str(x).lower() != em],
-                                                   "owner_name": None, "decision_makers": [], "raw_extraction": read}).eq("lead_id", r["lead_id"]))
-        await aexec(sb.table("leads_global").update({"email": None}).eq("id", r["lead_id"]).eq("email", em))
+    held = sorted({r["lead_id"] for r in (await aexec(sb.table("lead_assignments").select("lead_id").eq("tenant_id", tid)
+                                                      .in_("lead_id", sorted(ids)))).data or []})
+    if not held:
+        return
+    read = {r["lead_id"]: r for r in (await aexec(sb.table("enrichment").select("lead_id,email,emails,owner_name,decision_makers,raw_extraction")
+                                                  .in_("lead_id", held))).data or []}
+    local = em.partition("@")[0]
+    shared = {g["id"]: g for g in (await aexec(sb.table("leads_global").select("id,email,raw_data").in_("id", held))).data or []}
+    for lead_id in held:
+        g = shared.get(lead_id) or {}
+        row, raw = read.get(lead_id) or {}, dict(g.get("raw_data") or {})
+        site = row.get("raw_extraction") or {}
+        people = [p for p in [*(site.get("people") or []), *(row.get("decision_makers") or [])] if isinstance(p, dict)]
+        known = [p.get("name") for p in people] + [row.get("owner_name"), site.get("owner_name"), raw.get("owner_title_of")]
+        names = {name_key(p.get("name")) for p in people if str(p.get("email") or "").lower() == em}
+        names |= {name_key(n) for n in known if (parts := _first_last(n)) and any(rule(*parts) == local for rule in _PATTERNS)}
+        if not names and not _ROLE.match(local):  # a shared address such as info@ says nothing about who the contact is
+            names = {name_key(n) for n in contact_names}
+        names.discard("")
+        change = without_person(row, names, {em})
+        if change:
+            await aexec(sb.table("enrichment").update(change).eq("lead_id", lead_id))
+        elif names and not row:  # delivery adds a register's owner only where no row exists
+            await aexec(sb.table("enrichment").upsert({"lead_id": lead_id}, on_conflict="lead_id", ignore_duplicates=True))
+        change = {"email": None} if str(g.get("email") or "").lower() == em else {}
+        if names:
+            if name_key(raw.get("owner_title_of")) in names:
+                raw = {k: v for k, v in raw.items() if k not in ("owner_title", "owner_title_of")}
+            change["raw_data"] = {**raw, "removed_people": sorted({*(raw.get("removed_people") or []), *names})}
+        if change:
+            await aexec(sb.table("leads_global").update(change).eq("id", lead_id))
 
 
 async def delete_contact_pii(tenant_id: str, email: str) -> dict[str, Any]:
@@ -157,7 +183,7 @@ async def delete_contact_pii(tenant_id: str, email: str) -> dict[str, Any]:
             return {"ok": False, "error": f"contact scrub failed: {e}"[:300]}
 
     try:
-        await _scrub_shared(sb, tid, em)
+        await _scrub_shared(sb, tid, em, [c.get("full_name") for c in contacts])
     except Exception as e:  # noqa: BLE001
         logger.error("erasure: shared record scrub failed tenant=%s: %s", tid, e)
         return {"ok": False, "error": f"shared record scrub failed: {e}"[:300]}
