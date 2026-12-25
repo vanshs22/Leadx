@@ -30,6 +30,7 @@ def _read_query_with_retry(factory, *, attempts: int = 3):
                 time.sleep(0.2 * (attempt + 1))
     raise last
 
+from app.core.plans import PLAN_LIMITS
 from app.core.runtime_config import MAX_LEADS_PER_RUN
 from app.middleware.platform_auth import require_control_plane
 from app.middleware.rate_limit import rate_limit_pipeline, rate_limit_keys, client_ip
@@ -94,7 +95,7 @@ class DiscoveryRejectRequest(BaseModel):
 class CreateTenantRequest(BaseModel):
     name: str
     plan: str = "starter"
-    leads_per_month_limit: int = Field(100, ge=0)
+    leads_per_month_limit: int = Field(PLAN_LIMITS["starter"], ge=0)
     list_leads_per_month_limit: Optional[int] = Field(None, ge=0)  # None: what the plan gives
     allow_tier_b: bool = False
     delivery_channel: str = "telegram"

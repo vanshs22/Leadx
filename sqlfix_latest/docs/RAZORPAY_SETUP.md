@@ -8,6 +8,9 @@ Ask in writing whether they accept a business that sells business contact data, 
 ## 2. Create the plans (dashboard, test mode first)
 Subscriptions, Plans: one plan for each price you want to sell, for example Starter monthly and Starter yearly. The amount and currency you enter there is what the customer pays; the prices on our pricing page are only shown. Copy each `plan_...` id.
 
+The list prices are in `docs/STRIPE_SETUP.md`, step 1. Growth and Agency became cheaper on 25 December 2026. The amount of a Razorpay plan cannot be edited: create new plans for both and put the new ids in the settings, or customers still pay the old amount.
+**Before you replace an id, check that no active subscription uses it.** The server refuses a subscription whose plan id is not in the settings, so its renewals would not be recorded. Move those subscriptions to the new plan in Razorpay at the same time.
+
 ## 3. Settings on the server (API and worker, never the browser)
 ```
 RAZORPAY_KEY_ID=...            RAZORPAY_KEY_SECRET=...

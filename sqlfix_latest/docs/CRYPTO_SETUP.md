@@ -11,6 +11,8 @@ Customers can pay for one month or one year of a plan, or for a lead pack, with 
 
 The button appears only when both settings have a value. Test with one small lead pack first. Networks have a minimum payment, so the smallest pack may not work on an expensive network.
 
+Prices come from `app/core/plans.py`, so a price change needs no work in NOWPayments. A payment page that was opened before the change keeps its old amount.
+
 ## What happens
 
 - A payment counts when the message is signed, NOWPayments itself says `finished`, and the price and currency match the payment page.

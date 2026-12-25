@@ -55,7 +55,7 @@ assert a.post("/billing/create-checkout-session", json={"plan": "growth", "metho
 
 # 1. Nothing is given without a real, full payment of the right price.
 inv = invoice(plan(a, "growth"))
-sent = ok(httpx.get(f"{NP}/__invoice/{inv}")); assert sent["price_amount"] == "149" and sent["ipn_callback_url"].endswith("/billing/webhook/crypto"), sent
+sent = ok(httpx.get(f"{NP}/__invoice/{inv}")); assert sent["price_amount"] == "99" and sent["ipn_callback_url"].endswith("/billing/webhook/crypto"), sent
 pid = payment(inv, "waiting")
 ipn(pid, code=400, secret="wrong")
 assert httpx.post(API + "/billing/webhook/crypto", content="{}").status_code == 400
@@ -79,7 +79,7 @@ print("a paid month is applied once: ok")
 # 3. Renewal adds time; a bigger plan starts now; a smaller one and a card are refused while time is left.
 plan(a, "starter", code=402); plan(a, "growth", method="stripe", code=402); plan(a, "agency", method="razorpay", code=402)
 assert ipn(payment(invoice(plan(a, "growth")))) == "applied" and 57 <= days() <= 62
-year = invoice(plan(a, "agency", "annual")); assert ok(httpx.get(f"{NP}/__invoice/{year}"))["price_amount"] == str(319 * 12)
+year = invoice(plan(a, "agency", "annual")); assert ok(httpx.get(f"{NP}/__invoice/{year}"))["price_amount"] == str(239 * 12)
 old = invoice(plan(a, "growth"))  # opened before the upgrade, paid after it
 assert ipn(payment(year)) == "applied" and tenant()["plan"] == "agency" and 364 <= days() <= 366
 assert ipn(payment(old)) == "refund" and tenant()["plan"] == "agency"

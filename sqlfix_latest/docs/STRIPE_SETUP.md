@@ -5,6 +5,17 @@ from the Stripe **price id**, replay safety, portal session). It has **not** bee
 
 ## 1. Create products and prices (Stripe dashboard, test mode first)
 Create four products (Starter, Growth, Agency, Managed), each with a monthly and an annual recurring price. Copy the eight `price_...` ids.
+The amounts must equal `app/core/plans.py`. A yearly price is charged once for the whole year:
+
+| Plan | Monthly | Yearly |
+|---|---|---|
+| Starter | $29 | $276 |
+| Growth | $99 | $948 |
+| Agency | $299 | $2,868 |
+| Managed | $699 | $6,708 |
+
+Growth and Agency changed on 25 December 2026 (before: $149 and $399 a month). The amount of a Stripe price cannot be edited: create new prices for both, put the new ids in the settings, restart the API and the worker, then archive the old prices.
+Customers who already subscribe keep paying the old amount until you move their subscription to the new price in the dashboard. Do that before you replace the ids: a later event for an id that is no longer in the settings falls back to the plan name saved with the subscription.
 
 ## 2. Set environment variables (API and worker, never the browser)
 ```

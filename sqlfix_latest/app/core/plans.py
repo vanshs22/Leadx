@@ -7,7 +7,7 @@ one of the current commercial plans.
 from __future__ import annotations
 from typing import Any
 
-# Prices are USD a month (annual: a month, billed yearly) and are only shown; the payment provider's price is what is charged.
+# Prices are USD a month (annual: a month, billed yearly) and crypto charges them; for a card, the price id at Stripe or Razorpay is what is charged.
 # leads_per_month: verified leads (website read, contacts checked, scored). list_leads_per_month: list leads from open data (bulk orders).
 PLANS: dict[str, dict[str, Any]] = {
     "free": {
@@ -16,17 +16,17 @@ PLANS: dict[str, dict[str, Any]] = {
         "stripe_env_keys": {},
     },
     "starter": {
-        "name": "Starter", "price_monthly": 29, "price_annual": 23, "leads_per_month": 100, "list_leads_per_month": 5000, "max_children": 0,
+        "name": "Starter", "price_monthly": 29, "price_annual": 23, "leads_per_month": 300, "list_leads_per_month": 5000, "max_children": 0,
         "allow_tier_b": False, "exclusive_leads": False, "research_runs": 50,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_STARTER_MONTHLY", "annual": "STRIPE_PRICE_STARTER_ANNUAL"},
     },
     "growth": {
-        "name": "Growth", "price_monthly": 149, "price_annual": 119, "leads_per_month": 1500, "list_leads_per_month": 25000, "max_children": 5,
+        "name": "Growth", "price_monthly": 99, "price_annual": 79, "leads_per_month": 1500, "list_leads_per_month": 25000, "max_children": 5,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 300,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_GROWTH_MONTHLY", "annual": "STRIPE_PRICE_GROWTH_ANNUAL"},
     },
     "agency": {
-        "name": "Agency", "price_monthly": 399, "price_annual": 319, "leads_per_month": 6000, "list_leads_per_month": 100000, "max_children": 25,
+        "name": "Agency", "price_monthly": 299, "price_annual": 239, "leads_per_month": 6000, "list_leads_per_month": 100000, "max_children": 25,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 1500,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_AGENCY_MONTHLY", "annual": "STRIPE_PRICE_AGENCY_ANNUAL"},
     },
@@ -50,7 +50,7 @@ PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "agency": 3, "managed": 4}
 # This version identifies the catalog used to display and enforce entitlements.
 # Price IDs remain environment values; the catalog never invents customer-facing
 # prices when a Stripe mapping is pending.
-PLAN_CATALOG_VERSION = "2026-12-25.v1"
+PLAN_CATALOG_VERSION = "2026-12-25.v2"
 PLAN_CATALOG_STATUS = "active"
 PLAN_LIMITS = {k: int(v["leads_per_month"]) for k, v in PLANS.items()}
 PLAN_ENV_KEYS = {(plan, interval): env for plan, spec in PLANS.items() for interval, env in spec["stripe_env_keys"].items()}

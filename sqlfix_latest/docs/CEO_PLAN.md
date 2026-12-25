@@ -144,7 +144,7 @@ Chrome extension, Clay-style enrichment table, white-label for agencies, SSO and
 ## 6. Decisions needed from the owner
 
 1. **Positioning:** local and small-business leads first (recommended), or also person-level B2B like Apollo?
-2. **Prices:** keep $49 / $149 / $399, or change after the Day 1 cost measurement? Should a "lead" mean a verified-contactable lead (recommended)?
+2. **Prices:** decided on 25 December 2026: Starter $29, Growth $99, Agency $299 a month ($23, $79, $239 a month when billed yearly), with 300, 1,500 and 6,000 verified leads. Should a "lead" mean a verified-contactable lead (recommended)?
 3. **Paid providers to fund:** a paid email verifier (recommended), Google Places key, more Serper credits.
 4. **Host and domain:** which VPS provider and which domain for the app and for sending.
 5. **Stripe:** live account ready?

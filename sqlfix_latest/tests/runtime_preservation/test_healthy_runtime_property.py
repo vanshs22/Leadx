@@ -304,7 +304,7 @@ def test_plan_and_quota_contract_preserves_supported_free_and_paid_plans():
     plans = public_plans()
     keys = [plan["key"] for plan in plans]
     assert keys == ["free", "starter", "growth", "agency", "managed"]
-    assert [plan_limit(key) for key in keys] == [10, 100, 1500, 6000, 1000]
+    assert [plan_limit(key) for key in keys] == [10, 300, 1500, 6000, 1000]
     assert [list_limit(key) for key in keys] == [100, 5000, 25000, 100000, 25000]
     assert PLAN_RANK["free"] == 0
     assert PLAN_RANK["agency"] == 3

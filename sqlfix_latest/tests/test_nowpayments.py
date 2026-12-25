@@ -28,7 +28,7 @@ def test_signature_covers_the_sorted_message_as_it_was_written(monkeypatch):
 
 
 def test_prices_and_methods(monkeypatch):
-    assert (np.plan_price("growth", "monthly"), np.plan_price("growth", "annual")) == (149, 119 * 12)
+    assert (np.plan_price("growth", "monthly"), np.plan_price("growth", "annual")) == (99, 79 * 12)
     for key in ("BILLING_PROVIDER", "STRIPE_SECRET_KEY", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "NOWPAYMENTS_IPN_SECRET"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("NOWPAYMENTS_API_KEY", "k")

@@ -16,7 +16,7 @@ export default function AdminTenantsPage() {
   const [form, setForm] = useState({
     name: "",
     plan: "starter",
-    leads_per_month_limit: 100,
+    leads_per_month_limit: 300,
     allow_tier_b: false,
     delivery_channel: "telegram",
     bot_token: "",

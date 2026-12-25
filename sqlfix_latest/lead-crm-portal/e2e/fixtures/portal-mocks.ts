@@ -27,7 +27,7 @@ const session = {
 };
 
 const dashboard = {
-  tenant: { name: "Synthetic Workspace", plan: "starter", leads_per_month_limit: 100 },
+  tenant: { name: "Synthetic Workspace", plan: "starter", leads_per_month_limit: 300 },
   kpis: { total_leads: 0, tier_a: 0, tier_b: 0, new: 0, in_pipeline: 0, won: 0, lost: 0, win_rate_pct: 0 },
   funnel: [],
   usage: { leads_used: 0 },

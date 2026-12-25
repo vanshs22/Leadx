@@ -35,7 +35,7 @@ This is not a certified penetration test.
 - AI email writing does not mark scraped text as untrusted everywhere. Keep campaign auto-send off.
 
 ## Needs you
-1. Before launch: switch off the test admin accounts in the live database and apply `20261228000100_leadx_crypto_payments.sql`.
+1. Before launch: switch off the test admin accounts in the live database and apply `20261228000100_leadx_crypto_payments.sql`. Right after the new version starts, apply `20261229000100_leadx_starter_verified_300.sql` (the old version would write 100 again), and create new Stripe and Razorpay prices for Growth and Agency (`docs/STRIPE_SETUP.md`, step 1).
 2. Turn on **leaked password protection** in Supabase (needs the Pro plan).
 3. Deploy: `docs/DEPLOY.md`.
 4. Before adding crypto keys, ask a chartered accountant whether your business may take crypto.

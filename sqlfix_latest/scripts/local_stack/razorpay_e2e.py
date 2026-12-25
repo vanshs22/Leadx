@@ -60,7 +60,7 @@ at_razorpay(starter, status="active", current_start=now - DAY, current_end=now +
 hook("subscription.activated", "subscription", starter)
 hook("subscription.charged", "subscription", starter)
 t = tenant()
-assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("starter", 100, 5000, "active"), t
+assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("starter", 300, 5000, "active"), t
 s = ok(a.get("/billing/status")); assert s["provider"] == "razorpay" and s["subscribed"] and s["plan"] == "starter", s
 assert a.post("/billing/create-checkout-session", json={"plan": "starter", "interval": "monthly"}).status_code == 402
 assert ok(a.get("/billing/invoices"))["invoices"][0]["amount"] == 12499
