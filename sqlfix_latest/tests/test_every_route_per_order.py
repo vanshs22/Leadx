@@ -31,7 +31,7 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
     async def free(*a):
         return [{"id": "r1", "source": "wa_contractors", "name": "Register one", "phone": "206-555-0101", "owner_name": "Jane Roe"},
                 {"id": "r2", "source": "wa_contractors", "name": "Map 500 LLC", "address": "1 Main St, Seattle, WA 98101", "owner_name": "Sam Poe"},
-                {"id": "o1", "source": "osm", "name": "Open map one"}]
+                {"id": "o1", "source": "osm", "found_in": ["osm", "nppes"], "name": "Open map one"}]
 
     monkeypatch.setattr(bulk_orders, "_sb", lambda: SimpleNamespace(rpc=lambda *a: Query(), table=lambda *a: Query()))
     monkeypatch.setattr(bulk_orders, "_refresh_saved", nothing)
@@ -46,6 +46,7 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
     assert saved[0]["id"] == "0" and saved[0]["owner_name"] == "Jane Roe" and saved[0]["found_in"] == ["overture", "wa_contractors"]
     assert by_id["500"]["owner_name"] == "Sam Poe" and not {"r1", "r2"} & set(by_id)  # joined, also beyond the first page
     assert saved[-1]["id"] == "o1"  # nothing to reach them by: last
+    assert bulk_orders.to_lead(saved[-1], "plumber", "US")["source"] == "osm+nppes"  # every source that knew it is named
     assert changes[-1]["scanned"] == 313 and changes[-1]["source_done"] is False
 
 

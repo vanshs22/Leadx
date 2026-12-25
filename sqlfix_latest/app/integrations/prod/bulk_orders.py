@@ -169,21 +169,21 @@ def _join(page: list[dict], extra: list[dict], rest: list[dict] = []) -> list[di
     found: dict = {}  # id(row) -> sources that know it
 
     def add(row: dict) -> None:
-        found.setdefault(id(row), [row.get("source") or "overture"])
+        found.setdefault(id(row), list(row.get("found_in") or [row.get("source") or "overture"]))
         for key in _match_keys(row):
             index.setdefault(key, row)
 
     for row in [*page, *rest]:
         add(row)
     for row in extra:
-        source = row.get("source") or "overture"
-        match = next((index[k] for k in _match_keys(row) if k in index and source not in found[id(index[k])]), None)
+        sources = row.get("found_in") or [row.get("source") or "overture"]
+        match = next((index[k] for k in _match_keys(row) if k in index and not set(sources) & set(found[id(index[k])])), None)
         if match is None:
             out.append(row)
             listed.add(id(row))
             add(row)
             continue
-        found[id(match)].append(source)
+        found[id(match)].extend(sources)
         for key in ("phone", "website", "email", "socials"):
             if not match.get(key) and row.get(key):
                 match[key] = row[key]

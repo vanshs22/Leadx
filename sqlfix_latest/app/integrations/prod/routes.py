@@ -346,7 +346,7 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
             for name in wanted:
                 if name in stats:
                     await remember(name, int(stats[name].get("rows") or 0), stats[name].get("error"))
-            rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": (r.get("sources_hit") or ["free"])[0], "name": r.get("name"),
+            rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": (r.get("sources_hit") or ["free"])[0], "found_in": list(r.get("sources_hit") or []), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
                       "city": r.get("city"), "region": r.get("state") or region, "owner_name": r.get("owner_name"), "owner_title": r.get("owner_title"),
                       "source_url": r.get("source_url"), "socials": list((r.get("social_links") or {}).values())} for r in got]
