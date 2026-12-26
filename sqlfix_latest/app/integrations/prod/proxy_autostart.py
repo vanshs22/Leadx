@@ -1,8 +1,12 @@
-"""Auto-start the proxy finder so the pool is always available when needed.
+"""Always-on proxy pool for discovery and enrichment.
 
-No manual `proxyfinder.py update` or `serve` required. The system starts a
-background refresh and an in-process HTTP server on first import (or on first
-proxy request). Direct requests remain the fallback if the pool is empty.
+On deploy / process start the system:
+  1. Starts proxyfinder serve on localhost.
+  2. Runs an immediate update so only scored, clean proxies are available.
+  3. Refreshes in the background.
+
+Only proxies with score >= PROXY_POOL_MIN_SCORE (default 70) are served.
+If the pool is empty or unreachable, callers fall back to direct (no breakage).
 """
 from __future__ import annotations
 
@@ -19,7 +23,8 @@ logger = logging.getLogger("lead_engine.proxy_autostart")
 _started = False
 _lock = threading.Lock()
 _PORT = int(os.getenv("PROXY_POOL_PORT", "8099"))
-_INTERVAL = int(os.getenv("PROXY_REFRESH_SECONDS", "3600"))
+_INTERVAL = int(os.getenv("PROXY_REFRESH_SECONDS", "1800"))
+_MIN_SCORE = int(os.getenv("PROXY_POOL_MIN_SCORE", "70"))
 
 
 def _tool_path() -> Path:
@@ -35,19 +40,25 @@ def _tool_path() -> Path:
     return Path("tools/proxyfinder.py")
 
 
+def _run_update(tool: Path) -> None:
+    try:
+        subprocess.run(
+            [sys.executable, str(tool), "update"],
+            timeout=900,
+            capture_output=True,
+            check=False,
+        )
+        logger.info("proxy update finished (min_score=%s)", _MIN_SCORE)
+    except Exception as exc:
+        logger.warning("proxy update failed: %s", exc)
+
+
 def _refresh_loop(tool: Path) -> None:
+    # First update immediately so the pool has good proxies before discovery runs
+    _run_update(tool)
     while True:
-        try:
-            subprocess.run(
-                [sys.executable, str(tool), "update"],
-                timeout=600,
-                capture_output=True,
-                check=False,
-            )
-            logger.info("proxy pool refreshed")
-        except Exception as exc:
-            logger.debug("proxy refresh failed: %s", exc)
         time.sleep(max(300, _INTERVAL))
+        _run_update(tool)
 
 
 def _serve_loop(tool: Path) -> None:
@@ -57,11 +68,11 @@ def _serve_loop(tool: Path) -> None:
             check=False,
         )
     except Exception as exc:
-        logger.debug("proxy serve exited: %s", exc)
+        logger.warning("proxy serve exited: %s", exc)
 
 
 def ensure_started() -> None:
-    """Idempotent. Starts background refresh + local serve if not already running."""
+    """Start serve + background refresh. Idempotent. Called on import and before discovery/enrichment."""
     global _started
     if os.getenv("LEADX_PROXY_AUTOSTART", "1") == "0":
         return
@@ -70,18 +81,42 @@ def ensure_started() -> None:
             return
         tool = _tool_path()
         if not tool.exists():
-            logger.info("proxyfinder.py not found; auto-start skipped")
+            logger.warning("proxyfinder.py not found; proxy autostart skipped")
             return
-        # Set the pool URL so proxy_pool picks it up automatically
         if not os.getenv("PROXY_POOL_URL"):
             os.environ["PROXY_POOL_URL"] = f"http://127.0.0.1:{_PORT}/proxies"
+        if not os.getenv("PROXY_POOL_MIN_SCORE"):
+            os.environ["PROXY_POOL_MIN_SCORE"] = str(_MIN_SCORE)
         threading.Thread(target=_serve_loop, args=(tool,), daemon=True, name="proxy-serve").start()
         threading.Thread(target=_refresh_loop, args=(tool,), daemon=True, name="proxy-refresh").start()
         _started = True
-        logger.info("proxy autostart launched (port %s)", _PORT)
+        logger.info("proxy always-on started (port %s, min_score %s)", _PORT, _MIN_SCORE)
 
 
-# Auto-start on import unless disabled
+def ensure_ready(timeout: float = 30.0) -> bool:
+    """Block briefly so discovery/enrichment has good proxies before the first fetch.
+
+    Returns True if at least one clean proxy is available, else False (caller falls back to direct).
+    """
+    ensure_started()
+    url = os.getenv("PROXY_POOL_URL") or f"http://127.0.0.1:{_PORT}/proxies"
+    deadline = time.time() + max(1.0, timeout)
+    while time.time() < deadline:
+        try:
+            import httpx
+            r = httpx.get(f"{url}?min_score={_MIN_SCORE}&limit=1", timeout=3.0)
+            if r.status_code == 200:
+                data = r.json()
+                if data.get("count", 0) > 0 or data.get("proxies"):
+                    return True
+        except Exception:
+            pass
+        time.sleep(2)
+    logger.info("proxy pool not ready yet; discovery/enrichment will fall back to direct")
+    return False
+
+
+# Start as soon as the module is imported (deploy / worker boot)
 try:
     ensure_started()
 except Exception:
