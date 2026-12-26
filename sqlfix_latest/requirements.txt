@@ -42,7 +42,7 @@ duckdb==2.0.0
 scrapling==0.2.9
 browserforge==1.2.4
 # Chrome TLS/HTTP2 impersonation for directory and enrichment fetches; browser_fetch falls back to Scrapling/httpx if absent
-curl_cffi==0.13.0
+curl_cffi==0.15.0
 
 # Price lists and brochures: businesses often put staff and contact details only in a PDF
 pypdf==7.4.2
