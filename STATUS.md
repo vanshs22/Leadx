@@ -11,6 +11,9 @@ Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other z
 - **Discovery without a search key:** directory town pages (Superpages, Dexknows, Yellow Pages, Hotfrog) for US orders
   that name a city; whole-state orders read the 5 biggest towns. Only pages the sites' `robots.txt` allows.
 - **SearXNG** is part of the production setup, with the Google-backed engines removed.
+- **Proxy system:** `sqlfix_latest/tools/proxyfinder.py` (scrape + validate + score + optional HTTP serve) and
+  `sqlfix_latest/app/services/proxy_client.py` for discovery scrapers to rotate through clean proxies and reduce
+  rate-limit / CAPTCHA blocks on directory and site lanes.
 - **Payments:** Stripe, Razorpay and NOWPayments crypto. Prices: Starter $29, Growth $99, Agency $299, Managed $699 a month.
 - **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
 - **Database:** the latest two migrations are applied to the live project (Starter verified limit 300; owner title and team in exports).
@@ -39,7 +42,7 @@ and 77 of 85 now (91%). The mismatches in the new sample all came from the older
 Directory pages added or confirmed only 4 to 9 of each 200 US leads here, because map data and registries already
 filled these large state orders. They made US orders slower to deliver.
 
-## Left to do
+## Left to do (user / operational)
 
 1. Create the Stripe prices (8 `STRIPE_PRICE_*` settings), following `sqlfix_latest/docs/STRIPE_SETUP.md`.
 2. Decide whether state-wide orders should read directory pages only when map data runs short (faster delivery).
@@ -50,6 +53,7 @@ filled these large state orders. They made US orders slower to deliver.
 7. After deploying: one real sign-up, one password reset, one real $29 payment (then refund).
 8. Legal review of the terms and pages before selling.
 9. Confirm which lead limit existing Growth workspaces should have.
+10. Run `python sqlfix_latest/tools/proxyfinder.py update` then `serve` (or schedule it) so the proxy client has a live pool.
 
 ## Known limits
 
@@ -59,5 +63,6 @@ filled these large state orders. They made US orders slower to deliver.
 - Of 241 lane sites tried with common city page addresses, only Hotfrog and an Australian Yellow Pages gave
   businesses (Superpages, Dexknows and Yellow Pages US were set up separately). The admin route page does not yet
   say why each of the others gives nothing.
-- Yellow Pages refused requests after about two dozen quick ones, so it is now read slowly.
+- Yellow Pages refused requests after about two dozen quick ones, so it is now read slowly. Proxy rotation should help.
 - Restaurant orders rarely carry a named person.
+- Proxy pool must be refreshed periodically; free public proxies have high churn.
