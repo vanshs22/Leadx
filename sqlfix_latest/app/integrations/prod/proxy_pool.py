@@ -1,12 +1,11 @@
 """Optional rotating pool of clean proxies for outbound scrape and enrichment fetches.
 
-When neither ``PROXY_POOL_URL`` nor ``PROXY_POOL_FILE`` is set, every helper returns
-immediately and callers keep the existing direct request path.
+The pool auto-starts via proxy_autostart (background refresh + local serve).
+When neither ``PROXY_POOL_URL`` nor ``PROXY_POOL_FILE`` is set and autostart is
+off, every helper returns immediately and callers keep the existing direct path.
 
-The pool is filled from proxyfinder.py (``GET /proxies`` or an exported clean file).
-Refresh runs in the background after the TTL so a scrape is not blocked waiting on
-the pool. A proxy that times out, errors, or answers 403/429 is cooled down and
-skipped. An empty or unreachable pool falls back to a direct request.
+A proxy that times out, errors, or answers 403/429 is cooled down and skipped.
+An empty or unreachable pool falls back to a direct request.
 
 Internal hosts, private addresses, and paid/API endpoints are never proxied.
 Pytest and ``LOCAL_VALIDATION_MODE`` keep the direct path unless a test opts in
@@ -89,6 +88,13 @@ def _offline_run() -> bool:
 
 
 def active() -> bool:
+    # Trigger autostart on first check so the pool is available without manual setup
+    if not _offline_run() and os.getenv("LEADX_PROXY_AUTOSTART", "1") != "0":
+        try:
+            from app.integrations.prod.proxy_autostart import ensure_started
+            ensure_started()
+        except Exception:
+            pass
     return configured() and not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
 
 
