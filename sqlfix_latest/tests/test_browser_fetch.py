@@ -28,6 +28,47 @@ def test_browser_fetch_falls_back_to_httpx(monkeypatch):
     assert calls == [("https://www.yellowpages.com/x", "http://user:s3cret@gate.example:7000", False)]
 
 
+def test_stealth_fallback_on_just_a_moment(monkeypatch):
+    async def challenge(*_a, **_k):
+        return {
+            "ok": False, "html": "<html><title>Just a moment...</title></html>", "status": 403,
+            "headers": {"cf-mitigated": "challenge"}, "error": None, "method": "curl_cffi",
+        }
+
+    async def stealth(url, proxy, timeout):
+        return {"ok": True, "html": "<html>listing</html>", "status": 200, "headers": {}, "error": None, "method": "stealthy"}
+
+    async def public(_url):
+        return None
+
+    monkeypatch.setattr(bf, "_offline_run", lambda: False)
+    monkeypatch.setenv("LEADX_STEALTH_BROWSER_FALLBACK", "1")
+    monkeypatch.setattr(bf, "_curl_cffi_fetch", challenge)
+    monkeypatch.setattr(bf, "_stealth_fetch_sync", lambda url, proxy, timeout: {
+        "ok": True, "html": "<html>listing</html>", "status": 200, "headers": {}, "error": None, "method": "stealthy",
+    })
+    monkeypatch.setattr("app.integrations.prod.net_safety.assert_public_url", public)
+    got = asyncio.run(bf.fetch("https://www.yellowpages.com/x", proxy="http://user:s3cret@gate.example:7000"))
+    assert got["ok"] is True and got["method"] == "stealthy"
+
+
+def test_stealth_fallback_skips_when_unavailable(monkeypatch):
+    async def challenge(*_a, **_k):
+        return {
+            "ok": False, "html": "<html><title>Just a moment...</title></html>", "status": 403,
+            "headers": {"cf-mitigated": "challenge"}, "error": None, "method": "curl_cffi",
+        }
+
+    async def public(_url):
+        return None
+
+    monkeypatch.setattr(bf, "_curl_cffi_fetch", challenge)
+    monkeypatch.setattr("app.integrations.prod.net_safety.assert_public_url", public)
+    got = asyncio.run(bf.fetch("https://www.yellowpages.com/x"))
+    assert got["method"] == "curl_cffi"
+    assert got["status"] == 403
+
+
 def test_browser_fetch_redacts_proxy_errors(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("proxy http://user:s3cret@gate.example:7000 failed")

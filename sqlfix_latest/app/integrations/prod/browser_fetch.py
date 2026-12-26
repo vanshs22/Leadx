@@ -7,7 +7,10 @@ Credentials in proxy URLs are never written to logs or error text.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import sys
 from typing import Optional
 
 logger = logging.getLogger("lead_engine.browser_fetch")
@@ -95,6 +98,57 @@ async def _httpx_fetch(url: str, proxy: Optional[str], timeout: float, follow_re
     )
 
 
+def _offline_run() -> bool:
+    if os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes"):
+        return True
+    if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        return True
+    return os.getenv("CI", "").lower() in ("1", "true", "yes")
+
+
+def _stealth_enabled() -> bool:
+    flag = os.getenv("LEADX_STEALTH_BROWSER_FALLBACK", "1").lower()
+    if flag in ("0", "false", "no"):
+        return False
+    return not _offline_run()
+
+
+def _is_js_challenge(result: dict) -> bool:
+    headers = {str(k).lower(): str(v).lower() for k, v in (result.get("headers") or {}).items()}
+    html = result.get("html") or ""
+    if headers.get("cf-mitigated") == "challenge":
+        return True
+    if len(html) >= 20000:
+        return False
+    low = html.lower()
+    return "just a moment" in low or "cf-mitigated" in low or "/cdn-cgi/challenge-platform/" in low
+
+
+def _stealth_fetch_sync(url: str, proxy: Optional[str], timeout: float) -> dict:
+    from scrapling.fetchers import StealthyFetcher
+    fetcher = StealthyFetcher(auto_match=False)
+    page = fetcher.fetch(url, headless=True, timeout=max(timeout, 5) * 1000, proxy=proxy, extra_headers=CHROME_HEADERS)
+    status = getattr(page, "status", None)
+    html = getattr(page, "html", "") or getattr(page, "body", "") or ""
+    html = html.decode("utf-8", "ignore") if isinstance(html, (bytes, bytearray)) else str(html)
+    headers = dict(getattr(page, "headers", None) or {})
+    code = int(status) if status is not None else None
+    return _result(ok=bool(code is not None and code < 400 and not _is_js_challenge({"html": html, "headers": headers})),
+                   html=html, status=code, headers=headers, method="stealthy")
+
+
+async def _maybe_stealth(url: str, proxy: Optional[str], timeout: float, current: dict) -> dict:
+    if not _stealth_enabled() or not _is_js_challenge(current):
+        return current
+    try:
+        stealth = await asyncio.to_thread(_stealth_fetch_sync, url, proxy, timeout)
+        if stealth.get("ok") and stealth.get("html"):
+            return stealth
+    except Exception as exc:
+        logger.info("stealth browser fallback skipped: %s", type(exc).__name__)
+    return current
+
+
 async def fetch(url: str, proxy: Optional[str] = None, timeout: float = 25.0, follow_redirects: bool = False) -> dict:
     """Fetch ``url`` with Chrome impersonation when available, else httpx."""
     from app.integrations.prod.net_safety import assert_public_url
@@ -104,7 +158,8 @@ async def fetch(url: str, proxy: Optional[str] = None, timeout: float = 25.0, fo
     errors: list[str] = []
     for name, fn in (("curl_cffi", _curl_cffi_fetch), ("scrapling", _scrapling_fetch), ("httpx", _httpx_fetch)):
         try:
-            return await fn(url, proxy, timeout, follow_redirects)
+            result = await fn(url, proxy, timeout, follow_redirects)
+            return await _maybe_stealth(url, proxy, timeout, result)
         except ImportError:
             continue
         except Exception as exc:

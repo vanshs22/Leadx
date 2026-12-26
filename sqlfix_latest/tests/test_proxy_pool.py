@@ -282,6 +282,35 @@ def test_residential_gateway_beats_free_pool(monkeypatch, tmp_path):
     assert pp.next_proxy("https://www.yellowpages.com/x") == "http://1.1.1.1:8080"
 
 
+def test_isp_proxy_list_parsing_and_tier_priority(monkeypatch, tmp_path):
+    assert pp.parse_proxy_line("10.0.0.8:8000") == "http://10.0.0.8:8000"
+    parsed = pp.parse_proxy_line("10.0.0.9:8000:user:p@ss")
+    assert parsed.startswith("http://user:") and parsed.endswith("@10.0.0.9:8000")
+    assert "p@ss" not in pp.redact_proxy(parsed) and "user" not in pp.redact_proxy(parsed)
+    assert pp.parse_proxy_line("socks5://alice:pw@4.4.4.4:1080") in (None, "socks5://alice:pw@4.4.4.4:1080")
+    webshare = pp.parse_isp_payload({
+        "results": [{"proxy_address": "10.0.0.10", "port": 9000, "username": "wu", "password": "secretpw"}]
+    })
+    assert webshare and webshare[0].endswith("@10.0.0.10:9000")
+    assert "secretpw" not in pp.redact_proxy(webshare[0])
+    text = pp.parse_isp_payload("10.0.0.11:8000:u1:pw1\nhttp://u2:pw2@10.0.0.12:8000\n")
+    assert len(text) == 2
+
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("ISP_PROXY_LIST_URL", "http://isp.test/list")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.setattr(pp, "_fetch_isp_list", lambda url, timeout=5.0: ["http://isp:secret@isp.example:8000"])
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://user:s3cret@resi.example:8000"
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    pp.reset_state()
+    got = pp.next_proxy("https://www.yellowpages.com/x")
+    assert got == "http://isp:secret@isp.example:8000"
+    assert "secret" not in pp.redact_proxy(got)
+
+
 def test_cloudflare_block_detection_and_domain_cooldown(monkeypatch):
     assert pp.is_waf_block(403, {"cf-mitigated": "challenge"}, "", "") is True
     assert pp.is_waf_block(503, {"server": "cloudflare"}, "Just a moment...", "") is True

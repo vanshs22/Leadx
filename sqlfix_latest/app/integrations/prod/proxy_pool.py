@@ -100,6 +100,14 @@ def pool_file() -> str:
     return (os.getenv("PROXY_POOL_FILE") or "").strip()
 
 
+def isp_list_url() -> str:
+    return (os.getenv("ISP_PROXY_LIST_URL") or "").strip()
+
+
+def isp_list_auth_header() -> str:
+    return (os.getenv("ISP_PROXY_LIST_AUTH_HEADER") or "").strip()
+
+
 def residential_gateway() -> str:
     return (os.getenv("RESIDENTIAL_PROXY_URL") or os.getenv("LEADX_RESIDENTIAL_PROXY_URL") or "").strip()
 
@@ -114,7 +122,7 @@ def explicit_egress() -> str:
 
 
 def residential_configured() -> bool:
-    return bool(explicit_egress() or pool_file())
+    return bool(explicit_egress() or pool_file() or isp_list_url())
 
 
 def configured() -> bool:
@@ -269,9 +277,94 @@ def materialize_proxy(template: str, session: Optional[str] = None) -> Optional[
     return normalize_proxy_url(raw)
 
 
+def parse_proxy_line(line: str) -> Optional[str]:
+    """Parse host:port, host:port:user:pass, or a full proxy URL."""
+    raw = (line or "").strip()
+    if not raw or raw.startswith("#"):
+        return None
+    if "://" in raw:
+        return normalize_proxy_url(raw)
+    parts = raw.split(":")
+    if len(parts) == 2 and parts[1].isdigit():
+        return normalize_proxy_url(f"http://{parts[0]}:{parts[1]}")
+    if len(parts) >= 4 and parts[1].isdigit():
+        host, port, user = parts[0], parts[1], parts[2]
+        password = ":".join(parts[3:])
+        return normalize_proxy_url(f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}")
+    return normalize_proxy_url(raw)
+
+
+def parse_isp_payload(payload) -> list[str]:
+    """Parse plain text, JSON lines, or Webshare-style {results:[...]} payloads."""
+    rows: list = []
+    if isinstance(payload, dict):
+        rows = payload.get("results") or payload.get("proxies") or payload.get("data") or []
+    elif isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, str):
+        text = payload.strip()
+        if not text:
+            return []
+        if text[0] in "[{":
+            try:
+                return parse_isp_payload(json.loads(text))
+            except json.JSONDecodeError:
+                rows = text.splitlines()
+        else:
+            rows = text.splitlines()
+    out: list[str] = []
+    seen: set[str] = set()
+    for row in rows:
+        accepted = None
+        if isinstance(row, str):
+            accepted = parse_proxy_line(row)
+        elif isinstance(row, dict):
+            addr = str(row.get("addr") or row.get("proxy") or "")
+            if not addr:
+                host = str(row.get("proxy_address") or row.get("host") or row.get("ip") or "")
+                port = row.get("port")
+                user = row.get("username") or row.get("user")
+                password = row.get("password") or row.get("pass")
+                scheme = str(row.get("scheme") or row.get("protocol") or "http")
+                if host and port:
+                    if user:
+                        addr = f"{scheme}://{quote(str(user), safe='')}:{quote(str(password or ''), safe='')}@{host}:{port}"
+                    else:
+                        addr = f"{scheme}://{host}:{port}"
+            accepted = parse_proxy_line(addr) if addr else None
+        if accepted and accepted not in seen:
+            seen.add(accepted)
+            out.append(accepted)
+    return out
+
+
+def _auth_headers() -> dict[str, str]:
+    raw = isp_list_auth_header()
+    if not raw:
+        return {}
+    if ":" in raw:
+        name, value = raw.split(":", 1)
+        return {name.strip(): value.strip()}
+    return {"Authorization": raw}
+
+
+def _fetch_isp_list(url: str, timeout: float = 5.0) -> list[str]:
+    import httpx
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        response = client.get(url, headers=_auth_headers())
+        response.raise_for_status()
+        ctype = (response.headers.get("content-type") or "").lower()
+        if "json" in ctype or (response.text or "").lstrip()[:1] in "[{":
+            try:
+                return parse_isp_payload(response.json())
+            except Exception:
+                return parse_isp_payload(response.text)
+        return parse_isp_payload(response.text)
+
+
 def explicit_proxy_for_url(url: str = "") -> Optional[str]:
-    """Return a fresh residential/directory proxy even during pytest, matching LEADX_DIRECTORY_PROXY."""
-    raw = explicit_egress()
+    """Return a fresh residential gateway proxy, else a single directory proxy."""
+    raw = residential_gateway() or directory_proxy()
     if not raw:
         return None
     if url:
@@ -340,6 +433,8 @@ def _fetch_url(url: str, timeout: float = 5.0) -> list[str]:
     import httpx
     sep = "&" if "?" in url else "?"
     target = url if "min_score=" in url else f"{url}{sep}min_score={_min_score()}&limit=200"
+    if "ip_type=" not in target:
+        target += "&ip_type=residential,isp,mobile"
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         r = client.get(target)
         r.raise_for_status()
@@ -351,7 +446,9 @@ def load_now(timeout: Optional[float] = None) -> list[str]:
     try:
         if pool_file():
             loaded = _load_file(pool_file())
-        elif explicit_egress():
+        elif isp_list_url():
+            loaded = _fetch_isp_list(isp_list_url(), timeout=5.0 if timeout is None else timeout)
+        elif residential_gateway() or directory_proxy():
             loaded = []
         elif pool_url():
             loaded = _fetch_url(pool_url(), timeout=5.0 if timeout is None else timeout)
@@ -386,7 +483,7 @@ def _schedule_refresh() -> None:
     global _refresh_task
     if time.time() - _loaded_at < _ttl() and (_pool or _loaded_at):
         return
-    if pool_file():
+    if pool_file() or isp_list_url():
         load_now()
         return
     try:
@@ -429,9 +526,9 @@ def next_proxy(url: str = "") -> Optional[str]:
         return materialize_proxy(explicit_egress())
     elif not active():
         return None
-    if residential_configured() and not pool_file() and not explicit_egress():
+    if residential_configured() and not pool_file() and not isp_list_url() and not explicit_egress():
         return None
-    if not pool_file() and not pool_url():
+    if not pool_file() and not isp_list_url() and not pool_url():
         return None
     if url and not should_proxy_url(url):
         return None
