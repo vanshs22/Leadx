@@ -31,7 +31,7 @@ _API_HOST_SUFFIXES = (
     "supabase.co", "supabase.in", "stripe.com", "razorpay.com", "nowpayments.io",
     "serper.dev", "googleapis.com", "openai.com", "anthropic.com", "groq.com",
     "openrouter.ai", "hunter.io", "apollo.io", "peopledatalabs.com",
-    "abuseipdb.com", "ipqualityscore.com",
+    "abuseipdb.com", "ipqualityscore.com", "geonix.com",
 )
 _USERINFO_RE = re.compile(r"((?:https?|socks4|socks5)://)([^/\s]+)@", re.I)
 _SESSION_RE = re.compile(r"\{session\}", re.I)
@@ -62,6 +62,11 @@ def reset_state() -> None:
     global _pool, _cooldown, _domain_cooldown, _index, _loaded_at, _refresh_task
     _pool, _cooldown, _domain_cooldown, _index, _loaded_at = [], {}, {}, 0, 0.0
     _refresh_task = None
+    try:
+        from app.integrations.prod.geonix_client import reset_state as reset_geonix
+        reset_geonix()
+    except Exception as exc:
+        logger.debug("geonix cache reset skipped: %s", type(exc).__name__)
 
 
 def _ttl() -> float:
@@ -109,7 +114,16 @@ def isp_list_auth_header() -> str:
 
 
 def residential_gateway() -> str:
-    return (os.getenv("RESIDENTIAL_PROXY_URL") or os.getenv("LEADX_RESIDENTIAL_PROXY_URL") or "").strip()
+    manual = (os.getenv("RESIDENTIAL_PROXY_URL") or os.getenv("LEADX_RESIDENTIAL_PROXY_URL") or "").strip()
+    if manual:
+        return manual
+    try:
+        from app.integrations.prod.geonix_client import configured as geonix_configured, gateway_template
+        if geonix_configured():
+            return gateway_template()
+    except Exception as exc:
+        logger.info("geonix gateway unavailable: %s", type(exc).__name__)
+    return ""
 
 
 def directory_proxy() -> str:
@@ -123,6 +137,51 @@ def explicit_egress() -> str:
 
 def residential_configured() -> bool:
     return bool(explicit_egress() or pool_file() or isp_list_url())
+
+
+_DEFAULT_FORCE_DOMAINS = ("yellowpages.com", "superpages.com", "dexknows.com")
+_ESCALATE_STATUS = {403, 429, 503}
+
+
+def bandwidth_saver_enabled() -> bool:
+    """Direct-first fetches that spend residential bandwidth only when needed. Default on."""
+    return os.getenv("LEADX_PROXY_BANDWIDTH_SAVER", "1").lower() not in ("0", "false", "no")
+
+
+def force_proxy_domains() -> set[str]:
+    raw = os.getenv("LEADX_PROXY_FORCE_DOMAINS")
+    if raw is None or not str(raw).strip():
+        return set(_DEFAULT_FORCE_DOMAINS)
+    return {part.strip().lower().removeprefix("www.") for part in raw.split(",") if part.strip()}
+
+
+def force_proxy_domain(url: str) -> bool:
+    try:
+        host = (urlparse((url or "").strip()).hostname or "").lower().removeprefix("www.")
+    except Exception:
+        return False
+    return bool(host) and any(host == d or host.endswith("." + d) for d in force_proxy_domains())
+
+
+def use_proxy_first(url: str) -> bool:
+    """Proxy immediately for force domains, or for every URL when bandwidth saver is off."""
+    if not bandwidth_saver_enabled():
+        return True
+    return force_proxy_domain(url)
+
+
+def should_escalate_to_proxy(status: Optional[int] = None, headers: Optional[dict] = None,
+                             html: str = "", error: str = "") -> bool:
+    if isinstance(status, int) and status in _ESCALATE_STATUS:
+        return True
+    return is_waf_block(status, headers, html, error)
+
+
+def proxy_max_bytes() -> int:
+    try:
+        return max(64_000, int(os.getenv("LEADX_PROXY_MAX_BYTES", "2000000")))
+    except ValueError:
+        return 2_000_000
 
 
 def configured() -> bool:
@@ -217,10 +276,15 @@ def redact_proxy(addr: Optional[str]) -> str:
 
 
 def redact_text(text: str) -> str:
-    """Mask user:pass@ (or user@) credentials in arbitrary log/error text."""
+    """Mask user:pass@ credentials and Geonix API keys in log/error text."""
     if not text:
         return ""
-    return _USERINFO_RE.sub(r"\1***:***@", text)
+    masked = _USERINFO_RE.sub(r"\1***:***@", text)
+    try:
+        from app.integrations.prod.geonix_client import redact_text as redact_geonix
+        return redact_geonix(masked)
+    except Exception:
+        return masked
 
 
 def _format_proxy(parsed) -> str:

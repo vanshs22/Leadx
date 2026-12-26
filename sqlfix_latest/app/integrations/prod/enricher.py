@@ -42,6 +42,7 @@ _FETCH_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate, br",
 }
 
 try:  # scrapling regenerates browserforge headers on every get() (~2 ms CPU each); one set is enough for the process
@@ -167,16 +168,34 @@ async def fetch_scrapling(url: str, timeout: int = 20, light: bool = False) -> d
         if out["ok"] or light or err.startswith("blocked") or out.get("status") in (404, 410, 451):
             return out
         offline = os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes") or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        try:
+            from app.integrations.prod.proxy_pool import _offline_run, should_escalate_to_proxy
+            proxy_offline = _offline_run()
+        except Exception:
+            proxy_offline = offline
+            should_escalate_to_proxy = None
         if not offline:
             try:
-                from app.integrations.prod.browser_fetch import fetch as browser_fetch
-                impersonated = await browser_fetch(url, timeout=timeout, follow_redirects=False)
+                from app.integrations.prod.browser_fetch import fetch_for_url
+                impersonated = await fetch_for_url(url, timeout=timeout, follow_redirects=False)
                 if impersonated.get("ok") and impersonated.get("html"):
                     out.update(html=impersonated["html"], text=impersonated["html"], ok=True,
                                method=impersonated.get("method") or "curl_cffi", status=impersonated.get("status"), error=None)
                     return out
             except Exception as exc:
                 logger.debug("impersonated fetch skipped: %s", type(exc).__name__)
+        elif not proxy_offline and should_escalate_to_proxy and should_escalate_to_proxy(
+            out.get("status"), None, out.get("html") or "", str(out.get("error") or ""),
+        ):
+            try:
+                from app.integrations.prod.browser_fetch import fetch_for_url
+                proxied = await fetch_for_url(url, timeout=timeout, follow_redirects=False)
+                if proxied.get("ok") and proxied.get("html"):
+                    out.update(html=proxied["html"], text=proxied["html"], ok=True,
+                               method=proxied.get("method") or "curl_cffi", status=proxied.get("status"), error=None)
+                    return out
+            except Exception as exc:
+                logger.debug("proxied enrichment fetch skipped: %s", type(exc).__name__)
         out.update(ok=False, html="", text="")
     try:
         try:
