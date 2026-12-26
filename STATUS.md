@@ -23,22 +23,26 @@ On the latest code: all automated tests, lint and the 7 release checks pass.
 On the code before the directory and SearXNG change (not rerun since): a 5,000 lead order, the crypto and Razorpay
 payment flows, and 38 of 38 browser journeys.
 
-Lead quality on real sources, 200 leads each, also before that change:
+Lead quality on real sources, 200 leads each. "Before" is the code without the directory and SearXNG change.
+The test machine had no search service, so this measures the directory pages only.
 
-| Order | Phone | Email | Named person |
-|---|---|---|---|
-| Dentists, Texas | 100% | 67.5% | 100% |
-| Plumbers, Washington | 100% | 51% | 62.5% |
-| Restaurants, New York | 100% | 72% | 4.5% |
-| Dentists, London | 100% | 81% | 51.5% |
+| Order | Phone | Email before / now | Named person before / now | Seconds to deliver before / now |
+|---|---|---|---|---|
+| Dentists, Texas | 100% | 67.5% / 67.5% | 100% / 100% | 54 / 151 |
+| Plumbers, Washington | 100% | 51% / 50.5% | 62.5% / 63.5% | 106 / 157 |
+| Restaurants, New York | 100% | 72% / 72% | 4.5% / 5% | 48 / 196 |
+| Dentists, London | 100% | 81% / 81% | 51.5% / 53% | 82 / 81 |
 
-Duplicates were 0.5% or less. In a checked sample, 77 of 82 readable websites matched the business (94%).
-A new run on the latest code was still going when this was written.
+Duplicates stayed at 0.5% or less. In checked samples of readable websites, 77 of 82 matched the business before (94%)
+and 77 of 85 now (91%). The mismatches in the new sample all came from the older sources, not from directory pages.
+
+Directory pages added or confirmed only 4 to 9 of each 200 US leads here, because map data and registries already
+filled these large state orders. They made US orders slower to deliver.
 
 ## Left to do
 
 1. Create the Stripe prices (8 `STRIPE_PRICE_*` settings), following `sqlfix_latest/docs/STRIPE_SETUP.md`.
-2. Finish the quality run on the latest code and compare it with the table above.
+2. Decide whether state-wide orders should read directory pages only when map data runs short (faster delivery).
 3. Put a search key with credit (`SERPER_API_KEY`) on the server.
 4. Create a data.transportation.gov app token (`SOCRATA_APP_TOKEN`). Without it trucking data was refused in testing.
 5. Optional: a Companies House API key for more UK data.
