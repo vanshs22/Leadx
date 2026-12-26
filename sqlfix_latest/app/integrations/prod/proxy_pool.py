@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -33,8 +34,15 @@ _API_HOST_SUFFIXES = (
     "abuseipdb.com", "ipqualityscore.com",
 )
 _USERINFO_RE = re.compile(r"((?:https?|socks4|socks5)://)([^/\s]+)@", re.I)
+_SESSION_RE = re.compile(r"\{session\}", re.I)
+_CF_HTML = re.compile(
+    r"attention required|just a moment|challenges\.cloudflare\.com|cf-browser-verification|cf-chl-|challenge-platform",
+    re.I,
+)
+_TLS_ERR = re.compile(r"certificate|ssl|tls", re.I)
 _pool: list[str] = []
 _cooldown: dict[str, float] = {}
+_domain_cooldown: dict[str, float] = {}
 _index = 0
 _loaded_at = 0.0
 _refresh_task: Optional[asyncio.Task] = None
@@ -42,8 +50,8 @@ _load_lock = threading.Lock()
 
 
 def reset_state() -> None:
-    global _pool, _cooldown, _index, _loaded_at, _refresh_task
-    _pool, _cooldown, _index, _loaded_at = [], {}, 0, 0.0
+    global _pool, _cooldown, _domain_cooldown, _index, _loaded_at, _refresh_task
+    _pool, _cooldown, _domain_cooldown, _index, _loaded_at = [], {}, {}, 0, 0.0
     _refresh_task = None
 
 
@@ -83,8 +91,25 @@ def pool_file() -> str:
     return (os.getenv("PROXY_POOL_FILE") or "").strip()
 
 
+def residential_gateway() -> str:
+    return (os.getenv("RESIDENTIAL_PROXY_URL") or os.getenv("LEADX_RESIDENTIAL_PROXY_URL") or "").strip()
+
+
+def directory_proxy() -> str:
+    return (os.getenv("LEADX_DIRECTORY_PROXY") or "").strip()
+
+
+def explicit_egress() -> str:
+    """Residential gateway or single directory proxy. Preferred over the free pool."""
+    return residential_gateway() or directory_proxy()
+
+
+def residential_configured() -> bool:
+    return bool(explicit_egress() or pool_file())
+
+
 def configured() -> bool:
-    return bool(pool_url() or pool_file())
+    return bool(residential_configured() or pool_url())
 
 
 def _offline_run() -> bool:
@@ -96,6 +121,8 @@ def _offline_run() -> bool:
 
 
 def active() -> bool:
+    if residential_configured():
+        return not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
     if not _offline_run() and os.getenv("LEADX_PROXY_AUTOSTART", "1") != "0":
         try:
             from app.integrations.prod.proxy_autostart import ensure_started
@@ -135,6 +162,12 @@ def should_proxy_url(url: str) -> bool:
         return False
     pool_host = urlparse(pool_url()).hostname if pool_url() else None
     if pool_host and host == pool_host.lower():
+        return False
+    egress = explicit_egress()
+    egress_host = urlparse(egress if "://" in egress else "http://" + egress).hostname if egress else None
+    if egress_host and host == egress_host.lower():
+        return False
+    if domain_cooling(host):
         return False
     return True
 
@@ -208,6 +241,38 @@ def normalize_proxy_url(addr: str) -> Optional[str]:
     return _accept(addr, score=None)
 
 
+def new_session_id() -> str:
+    return secrets.token_hex(8)
+
+
+def materialize_proxy(template: str, session: Optional[str] = None) -> Optional[str]:
+    """Expand ``{session}`` in a gateway URL and return a usable proxy URL."""
+    raw = (template or "").strip()
+    if not raw:
+        return None
+    if _SESSION_RE.search(raw):
+        raw = _SESSION_RE.sub(session or new_session_id(), raw)
+    return normalize_proxy_url(raw)
+
+
+def explicit_proxy_for_url(url: str = "") -> Optional[str]:
+    """Return a fresh residential/directory proxy even during pytest, matching LEADX_DIRECTORY_PROXY."""
+    raw = explicit_egress()
+    if not raw:
+        return None
+    if url:
+        try:
+            parsed = urlparse((url or "").strip())
+        except Exception:
+            return None
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("http", "https") or not host or _host_is_internal(host):
+            return None
+        if any(host == s or host.endswith("." + s) for s in _API_HOST_SUFFIXES):
+            return None
+    return materialize_proxy(raw)
+
+
 def _rows_from_payload(payload) -> list[str]:
     rows = payload.get("proxies") if isinstance(payload, dict) else payload
     out: list[str] = []
@@ -272,6 +337,8 @@ def load_now(timeout: Optional[float] = None) -> list[str]:
     try:
         if pool_file():
             loaded = _load_file(pool_file())
+        elif explicit_egress():
+            loaded = []
         elif pool_url():
             loaded = _fetch_url(pool_url(), timeout=5.0 if timeout is None else timeout)
         else:
@@ -331,9 +398,28 @@ def _healthy() -> list[str]:
 
 def next_proxy(url: str = "") -> Optional[str]:
     global _index
-    if url and not should_proxy_url(url):
+    host = ""
+    if url:
+        try:
+            host = urlparse(url).hostname or ""
+        except Exception:
+            return None
+        if host and domain_cooling(host):
+            return None
+        explicit = explicit_proxy_for_url(url)
+        if explicit:
+            return explicit
+        if not should_proxy_url(url):
+            return None
+    elif explicit_egress():
+        return materialize_proxy(explicit_egress())
+    elif not active():
         return None
-    if not url and not active():
+    if residential_configured() and not pool_file() and not explicit_egress():
+        return None
+    if not pool_file() and not pool_url():
+        return None
+    if url and not should_proxy_url(url):
         return None
     _ensure_pool()
     healthy = _healthy()
@@ -356,5 +442,39 @@ def mark_unhealthy(proxy: Optional[str], reason: str = "") -> None:
         logger.info("proxy cooled down (%s)", redact_text(reason)[:80])
 
 
+def domain_cooling(host_or_url: str) -> bool:
+    host = (host_or_url or "").lower()
+    if "://" in host:
+        host = (urlparse(host).hostname or "").lower()
+    host = host.removeprefix("www.")
+    return bool(host) and _domain_cooldown.get(host, 0) > time.time()
+
+
+def mark_domain_cooldown(host_or_url: str, reason: str = "") -> None:
+    host = (host_or_url or "").lower()
+    if "://" in host:
+        host = (urlparse(host).hostname or "").lower()
+    host = host.removeprefix("www.")
+    if not host:
+        return
+    _domain_cooldown[host] = time.time() + _cooldown_s()
+    if reason:
+        logger.info("domain cooled down (%s)", redact_text(reason)[:80])
+
+
 def is_block_status(status: Optional[int]) -> bool:
     return isinstance(status, int) and status in _BLOCK_STATUS
+
+
+def is_waf_block(status: Optional[int] = None, headers: Optional[dict] = None, html: str = "", error: str = "") -> bool:
+    hdrs = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}
+    if hdrs.get("cf-mitigated"):
+        return True
+    body = html or ""
+    if _CF_HTML.search(body):
+        return True
+    if isinstance(status, int) and status in (403, 503) and "cloudflare" in hdrs.get("server", ""):
+        return True
+    if error and _TLS_ERR.search(error):
+        return True
+    return False

@@ -166,6 +166,17 @@ async def fetch_scrapling(url: str, timeout: int = 20, light: bool = False) -> d
         err = str(out.get("error") or "")
         if out["ok"] or light or err.startswith("blocked") or out.get("status") in (404, 410, 451):
             return out
+        offline = os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes") or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        if not offline:
+            try:
+                from app.integrations.prod.browser_fetch import fetch as browser_fetch
+                impersonated = await browser_fetch(url, timeout=timeout, follow_redirects=False)
+                if impersonated.get("ok") and impersonated.get("html"):
+                    out.update(html=impersonated["html"], text=impersonated["html"], ok=True,
+                               method=impersonated.get("method") or "curl_cffi", status=impersonated.get("status"), error=None)
+                    return out
+            except Exception as exc:
+                logger.debug("impersonated fetch skipped: %s", type(exc).__name__)
         out.update(ok=False, html="", text="")
     try:
         try:

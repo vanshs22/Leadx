@@ -178,6 +178,18 @@ class Engine:
     # ---- providers ---------------------------------------------------------------------------------------------------
     async def _direct(self, url: str, timeout: float) -> dict:
         r, err = await safe_get(url, timeout=timeout, headers=HEADERS)
+        if r is not None and r.status_code < 400 and r.text:
+            return {"status": r.status_code, "html": r.text or "", "error": None, "headers": dict(r.headers), "final_url": str(r.url)}
+        offline = os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes") or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        if not offline:
+            try:
+                from app.integrations.prod.browser_fetch import fetch as browser_fetch
+                impersonated = await browser_fetch(url, timeout=timeout, follow_redirects=False)
+                if impersonated.get("ok") and impersonated.get("html"):
+                    return {"status": impersonated.get("status"), "html": impersonated.get("html") or "", "error": None,
+                            "headers": impersonated.get("headers") or {}, "final_url": url}
+            except Exception as exc:
+                logger.debug("impersonated direct fetch skipped: %s", type(exc).__name__)
         if r is None:
             return {"status": None, "html": "", "error": err, "headers": {}}
         return {"status": r.status_code, "html": r.text or "", "error": None, "headers": dict(r.headers), "final_url": str(r.url)}

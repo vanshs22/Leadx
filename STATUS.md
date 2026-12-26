@@ -12,6 +12,8 @@ Code: folder `sqlfix_latest/`.
 - The first discovery fetch waits for a short bounded pool load, so ready proxies are used instead of falling back to direct on an empty in-memory list.
 - `proxyfinder` marks a proxy clean only after a verified HTTPS/TLS check. HTTP-only or TLS-broken proxies stay dirty. Datacenter ISPs (when geo lookup returns them) score lower than residential ones.
 - `PROXY_POOL_FILE` and `LEADX_DIRECTORY_PROXY` accept authenticated residential URLs (`http://user:pass@host:port`, `socks5://user:pass@host:port`). Credentials are masked in logs.
+- `RESIDENTIAL_PROXY_URL` / `LEADX_RESIDENTIAL_PROXY_URL` accept a rotating gateway with `{session}` templating. Residential/authenticated exits are preferred over the free public pool.
+- Directory and enrichment fallback fetches use Chrome TLS/HTTP2 impersonation when `curl_cffi` is installed, then Scrapling, then httpx. `robots.txt` uses the same proxy and impersonated client.
 - Discovery (`discover_directories`) waits up to 20 seconds for good proxies before the first fetch.
 - Tries up to 3 proxies per page. Bad ones are cooled down.
 - If the pool is empty or down, the request goes **direct**. No breakage.

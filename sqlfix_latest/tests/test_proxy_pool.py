@@ -16,6 +16,9 @@ def teardown_function():
 def test_unconfigured_returns_no_proxy(monkeypatch):
     monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.delenv("LEADX_RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
     monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
     assert pp.next_proxy("https://www.yellowpages.com/x") is None
@@ -218,6 +221,12 @@ def test_directory_proxy_fetch_redacts_credentials_in_errors(monkeypatch):
             raise RuntimeError("connect failed via http://user:s3cret@proxy.example:8000")
 
     monkeypatch.setattr("app.integrations.prod.net_safety.assert_public_url", boom)
+
+    async def boom_fetch(*_a, **_k):
+        raise ImportError("skip impersonation")
+
+    monkeypatch.setattr("app.integrations.prod.browser_fetch._curl_cffi_fetch", boom_fetch)
+    monkeypatch.setattr("app.integrations.prod.browser_fetch._scrapling_fetch", boom_fetch)
     monkeypatch.setattr("httpx.AsyncClient", BoomClient)
     result = asyncio.run(dd._proxy_fetch("https://www.yellowpages.com/x", "http://user:s3cret@proxy.example:8000"))
     assert result["ok"] is False
@@ -242,6 +251,48 @@ def test_ci_and_local_validation_skip_proxy_autostart(monkeypatch):
     monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.setenv("LOCAL_VALIDATION_MODE", "true")
     assert pa._autostart_disabled() is True
+
+
+def test_session_template_rotates_each_request(monkeypatch):
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user-session-{session}:s3cret@gate.example:7000")
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
+    first = pp.next_proxy("https://www.yellowpages.com/a")
+    second = pp.next_proxy("https://www.yellowpages.com/b")
+    assert first and second and first != second
+    assert first.startswith("http://user-session-") and ":s3cret@gate.example:7000" in first
+    assert "s3cret" not in pp.redact_proxy(first)
+    assert "{session}" not in first
+
+
+def test_residential_gateway_beats_free_pool(monkeypatch, tmp_path):
+    path = tmp_path / "clean.txt"
+    path.write_text("http://1.1.1.1:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
+    got = pp.next_proxy("https://www.yellowpages.com/x")
+    assert got == "http://user:s3cret@resi.example:8000"
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.setenv("LEADX_DIRECTORY_PROXY", "http://dir:pw@dir.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://dir:pw@dir.example:8000"
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://1.1.1.1:8080"
+
+
+def test_cloudflare_block_detection_and_domain_cooldown(monkeypatch):
+    assert pp.is_waf_block(403, {"cf-mitigated": "challenge"}, "", "") is True
+    assert pp.is_waf_block(503, {"server": "cloudflare"}, "Just a moment...", "") is True
+    assert pp.is_waf_block(200, {}, "Attention Required! | Cloudflare", "") is True
+    assert pp.is_waf_block(None, {}, "", "SSL certificate verify failed") is True
+    assert pp.is_waf_block(200, {}, "<html>dentists</html>", "") is False
+    monkeypatch.setenv("PROXY_POOL_COOLDOWN", "60")
+    pp.mark_domain_cooldown("https://www.yellowpages.com/x", "cf-mitigated")
+    assert pp.domain_cooling("yellowpages.com") is True
+    monkeypatch.setenv("LEADX_DIRECTORY_PROXY", "http://user:s3cret@dir.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") is None
 
 
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):

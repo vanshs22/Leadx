@@ -73,6 +73,15 @@ def domain_enabled(domain: str) -> bool:
         and _blocked.get(domain, 0) < int(os.getenv("LEADX_DIRECTORY_BREAKER", "3"))
 
 
+def _egress_proxy(url: str) -> Optional[str]:
+    try:
+        from app.integrations.prod.proxy_pool import explicit_proxy_for_url, proxy_for_url
+        return explicit_proxy_for_url(url) or proxy_for_url(url)
+    except Exception:
+        proxy = (os.getenv("LEADX_DIRECTORY_PROXY") or "").strip()
+        return proxy or None
+
+
 async def _robots_ok(url: str, domain: str) -> bool:
     mode = _policy(domain).get("robots") or os.getenv("LEADX_DIRECTORY_ROBOTS", "respect")
     if mode == "ignore":
@@ -81,16 +90,33 @@ async def _robots_ok(url: str, domain: str) -> bool:
     host = sp.netloc.lower()
     if host not in _robots:
         rp = robotparser.RobotFileParser()
+        robots_url = f"{sp.scheme}://{host}/robots.txt"
         try:
-            import httpx
-            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": _UA}, follow_redirects=True) as c:
-                r = await c.get(f"{sp.scheme}://{host}/robots.txt")
-            if r.status_code in (401, 403):
+            from app.integrations.prod.browser_fetch import fetch as browser_fetch
+            from app.integrations.prod.proxy_pool import is_waf_block
+            res = None
+            for _ in range(3):
+                proxy = _egress_proxy(robots_url)
+                candidate = await browser_fetch(robots_url, proxy=proxy, timeout=10, follow_redirects=True)
+                status = candidate.get("status")
+                html = candidate.get("html") or ""
+                if status == 200:
+                    res = candidate
+                    break
+                if is_waf_block(status, candidate.get("headers"), html, candidate.get("error") or ""):
+                    continue
+                res = candidate
+                break
+            status = (res or {}).get("status")
+            html = (res or {}).get("html") or ""
+            if status in (401, 403) and not is_waf_block(status, (res or {}).get("headers"), html, (res or {}).get("error") or ""):
                 rp.disallow_all = True
-            elif r.status_code >= 400:
+            elif status == 200:
+                rp.parse(html.splitlines())
+            elif status is None or (isinstance(status, int) and status >= 400):
                 rp.allow_all = True
             else:
-                rp.parse(r.text.splitlines())
+                rp.parse(html.splitlines())
         except Exception:
             rp.allow_all = True
         _robots[host] = rp
@@ -98,14 +124,19 @@ async def _robots_ok(url: str, domain: str) -> bool:
 
 
 async def _proxy_fetch(url: str, proxy: str) -> dict:
-    import httpx
+    from app.integrations.prod.browser_fetch import fetch as browser_fetch
     from app.integrations.prod.net_safety import assert_public_url
     if await assert_public_url(url):
         return {"ok": False}
     try:
-        async with httpx.AsyncClient(timeout=25, headers={"User-Agent": _UA}, proxy=proxy, follow_redirects=False) as c:
-            r = await c.get(url)
-        return {"ok": r.status_code < 400, "html": r.text if r.status_code < 400 else "", "status": r.status_code}
+        res = await browser_fetch(url, proxy=proxy, timeout=25, follow_redirects=False)
+        return {
+            "ok": bool(res.get("ok")),
+            "html": res.get("html") or "",
+            "status": res.get("status"),
+            "headers": res.get("headers") or {},
+            "error": res.get("error"),
+        }
     except Exception as e:
         err = str(e)
         try:
@@ -132,37 +163,56 @@ async def fetch_page(url: str) -> Optional[str]:
         delay = _last_hit.get(domain, 0) + wait - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        proxy = (os.getenv("LEADX_DIRECTORY_PROXY") or "").strip()
-        if proxy:
-            try:
-                from app.integrations.prod.proxy_pool import normalize_proxy_url
-                proxy = normalize_proxy_url(proxy) or proxy
-            except Exception:
-                logger.info("directory proxy URL left unchanged")
-            res = await _proxy_fetch(url, proxy)
-        else:
-            res = None
-            try:
-                from app.integrations.prod.proxy_pool import is_block_status, mark_unhealthy, proxy_for_url
-                tried: set[str] = set()
-                for _ in range(3):
-                    pool_proxy = proxy_for_url(url)
-                    if not pool_proxy or pool_proxy in tried:
-                        break
-                    tried.add(pool_proxy)
-                    candidate = await _proxy_fetch(url, pool_proxy)
-                    status = candidate.get("status")
-                    if candidate.get("ok") and not is_block_status(status):
-                        res = candidate
-                        break
-                    if candidate.get("error") or status is None or is_block_status(status):
-                        mark_unhealthy(pool_proxy, candidate.get("error") or f"http_{status}")
-                        continue
+        res = None
+        waf_seen = False
+        try:
+            from app.integrations.prod.proxy_pool import (
+                explicit_proxy_for_url, is_block_status, is_waf_block, mark_domain_cooldown,
+                mark_unhealthy, proxy_for_url,
+            )
+            tried: set[str] = set()
+            session_rotating = "{session}" in (
+                (os.getenv("RESIDENTIAL_PROXY_URL") or "")
+                + (os.getenv("LEADX_RESIDENTIAL_PROXY_URL") or "")
+                + (os.getenv("LEADX_DIRECTORY_PROXY") or "")
+            ).lower()
+            for _ in range(3):
+                pool_proxy = explicit_proxy_for_url(url) or proxy_for_url(url)
+                if not pool_proxy:
+                    break
+                if pool_proxy in tried and not session_rotating:
+                    break
+                tried.add(pool_proxy)
+                candidate = await _proxy_fetch(url, pool_proxy)
+                status = candidate.get("status")
+                html = candidate.get("html") or ""
+                waf = is_waf_block(status, candidate.get("headers"), html, candidate.get("error") or "")
+                if candidate.get("ok") and not is_block_status(status) and not waf:
                     res = candidate
                     break
-            except Exception as exc:
-                logger.info("directory proxy pool skipped: %s", type(exc).__name__)
-                res = None
+                if candidate.get("error") or status is None or is_block_status(status) or waf:
+                    mark_unhealthy(pool_proxy, candidate.get("error") or f"http_{status}")
+                    waf_seen = waf_seen or waf
+                    continue
+                res = candidate
+                break
+            if res is None and waf_seen:
+                mark_domain_cooldown(url, "waf")
+        except Exception as exc:
+            logger.info("directory proxy pool skipped: %s", type(exc).__name__)
+            res = None
+        if res is None:
+            offline = False
+            try:
+                from app.integrations.prod.proxy_pool import _offline_run
+                offline = _offline_run()
+            except Exception:
+                offline = bool(os.getenv("PYTEST_CURRENT_TEST"))
+            if not offline:
+                from app.integrations.prod.browser_fetch import fetch as browser_fetch
+                direct = await browser_fetch(url, timeout=25, follow_redirects=False)
+                if direct.get("ok"):
+                    res = direct
             if res is None:
                 from app.integrations.prod.enricher import fetch_scrapling
                 res = await fetch_scrapling(url)
