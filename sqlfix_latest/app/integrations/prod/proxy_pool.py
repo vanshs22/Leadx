@@ -1,15 +1,8 @@
-"""Optional rotating pool of clean proxies for outbound scrape and enrichment fetches.
+"""Rotating pool of high-score proxies for discovery and enrichment.
 
-The pool auto-starts via proxy_autostart (background refresh + local serve).
-When neither ``PROXY_POOL_URL`` nor ``PROXY_POOL_FILE`` is set and autostart is
-off, every helper returns immediately and callers keep the existing direct path.
-
-A proxy that times out, errors, or answers 403/429 is cooled down and skipped.
-An empty or unreachable pool falls back to a direct request.
-
-Internal hosts, private addresses, and paid/API endpoints are never proxied.
-Pytest and ``LOCAL_VALIDATION_MODE`` keep the direct path unless a test opts in
-with ``LEADX_PROXY_ROTATION_IN_TESTS=1``.
+Auto-starts via proxy_autostart. Only proxies with score >= PROXY_POOL_MIN_SCORE
+(default 70) are accepted. Empty or unreachable pool falls back to direct.
+Internal hosts and paid/API endpoints are never proxied.
 """
 from __future__ import annotations
 
@@ -40,7 +33,6 @@ _refresh_task: Optional[asyncio.Task] = None
 
 
 def reset_state() -> None:
-    """Clear cache, rotation cursor, and cooldowns. Used by tests."""
     global _pool, _cooldown, _index, _loaded_at, _refresh_task
     _pool, _cooldown, _index, _loaded_at = [], {}, 0, 0.0
     _refresh_task = None
@@ -62,9 +54,9 @@ def _cooldown_s() -> float:
 
 def _min_score() -> int:
     try:
-        return int(os.getenv("PROXY_POOL_MIN_SCORE", "60"))
+        return int(os.getenv("PROXY_POOL_MIN_SCORE", "70"))
     except ValueError:
-        return 60
+        return 70
 
 
 def pool_url() -> str:
@@ -88,7 +80,6 @@ def _offline_run() -> bool:
 
 
 def active() -> bool:
-    # Trigger autostart on first check so the pool is available without manual setup
     if not _offline_run() and os.getenv("LEADX_PROXY_AUTOSTART", "1") != "0":
         try:
             from app.integrations.prod.proxy_autostart import ensure_started
@@ -103,7 +94,7 @@ def _host_is_internal(host: str) -> bool:
     if not h or h == "localhost" or h.endswith((".local", ".internal", ".localhost", ".lan")):
         return True
     if "." not in h and ":" not in h:
-        return True  # docker service names such as searxng, redis, api
+        return True
     try:
         import ipaddress
         addr = ipaddress.ip_address(h.split("%", 1)[0])
@@ -113,7 +104,6 @@ def _host_is_internal(host: str) -> bool:
 
 
 def should_proxy_url(url: str) -> bool:
-    """True when this URL is a public scrape/enrichment fetch that may use the pool."""
     if not active():
         return False
     try:
@@ -210,14 +200,13 @@ def _fetch_url(url: str) -> list[str]:
     import httpx
     sep = "&" if "?" in url else "?"
     target = url if "min_score=" in url else f"{url}{sep}min_score={_min_score()}&limit=200"
-    with httpx.Client(timeout=2.0, follow_redirects=False) as client:
+    with httpx.Client(timeout=5.0, follow_redirects=False) as client:
         r = client.get(target)
         r.raise_for_status()
         return _rows_from_payload(r.json())
 
 
 def load_now() -> list[str]:
-    """Load the pool from the file or URL. Failures leave the previous cache in place."""
     global _pool, _loaded_at
     try:
         if pool_file():
@@ -261,7 +250,6 @@ def _healthy() -> list[str]:
 
 
 def next_proxy(url: str = "") -> Optional[str]:
-    """Next clean proxy for this URL, or None to keep the direct path."""
     global _index
     if url and not should_proxy_url(url):
         return None

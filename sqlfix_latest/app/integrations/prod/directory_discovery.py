@@ -1,23 +1,7 @@
-"""Free business-directory discovery: fetch listing pages, follow pagination, extract businesses.
+"""Free business-directory discovery with always-on good-proxy preference.
 
-Seeds come from (a) URL templates for directories we have verified, and (b) SearXNG
-``site:`` queries for any other directory domain. Each seed is paged until a page adds no
-new business or a cap is hit, so a lead pool is never limited to the first page.
-
-Compliance controls (all env):
-  LEADX_DIRECTORY_SCRAPING   0 disables the whole lane (kill switch)
-  LEADX_DIRECTORY_ROBOTS     respect (default) | ignore
-  LEADX_DIRECTORY_POLICY     JSON per domain: {"yellowpages.com": {"robots": "ignore", "min_interval": 3, "enabled": false}}
-  LEADX_DIRECTORY_MIN_INTERVAL seconds between requests to one domain (default 1.5; 6 for yellowpages.com)
-  LEADX_DIRECTORY_MAX_PAGES  pages per seed (default 50)   LEADX_DIRECTORY_MAX_LEADS per run (default 2000)
-  LEADX_DIRECTORY_DETAIL_FETCH detail pages per domain to fetch for a missing website (default 60)
-  LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
-  LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
-  LEADX_DIRECTORY_PROXY      one egress proxy URL (your own paid account); plain config, no rotation. Blocked domains stay skipped if they still refuse.
-  PROXY_POOL_URL / PROXY_POOL_FILE  optional clean-proxy pool (tools/proxyfinder.py). Used only when LEADX_DIRECTORY_PROXY is unset. Empty pool = direct fetch.
-DEFAULT_BLOCKED domains refuse polite automated clients (401/403) and are skipped with zero requests unless the
-policy sets {"bbb.org": {"enabled": true}} (approved access or your own proxy).
-No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated.
+On discover_directories the system waits briefly for the proxy pool (score >= 70)
+then uses clean proxies for fetches. If none are ready, it falls back to direct.
 """
 from __future__ import annotations
 
@@ -127,7 +111,6 @@ async def _proxy_fetch(url: str, proxy: str) -> dict:
 
 
 async def fetch_page(url: str) -> Optional[str]:
-    """Polite fetch: kill switch, circuit breaker, robots, per-domain spacing. None means skipped/failed."""
     domain = _registrable(_domain(url))
     if not domain_enabled(domain):
         if domain in DEFAULT_BLOCKED and domain not in _logged_skip:
@@ -151,7 +134,7 @@ async def fetch_page(url: str) -> Optional[str]:
             try:
                 from app.integrations.prod.proxy_pool import is_block_status, mark_unhealthy, proxy_for_url
                 tried: set[str] = set()
-                for _ in range(2):
+                for _ in range(3):
                     pool_proxy = proxy_for_url(url)
                     if not pool_proxy or pool_proxy in tried:
                         break
@@ -310,6 +293,12 @@ async def fill_websites(recs: list[dict]) -> None:
 async def discover_directories(industry: str, location: str, sink: Optional[list] = None) -> list[dict]:
     if os.getenv("LEADX_DIRECTORY_SCRAPING", "1") == "0":
         return []
+    # Ensure good proxies are ready before the first directory fetch
+    try:
+        from app.integrations.prod.proxy_autostart import ensure_ready
+        await asyncio.to_thread(ensure_ready, 20.0)
+    except Exception:
+        pass
     cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))
     by_domain: dict[str, list[str]] = {}
