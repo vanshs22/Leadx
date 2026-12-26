@@ -3,6 +3,11 @@
 Auto-starts via proxy_autostart. Only proxies with score >= PROXY_POOL_MIN_SCORE
 (default 70) are accepted. Empty or unreachable pool falls back to direct.
 Internal hosts and paid/API endpoints are never proxied.
+
+The first request that needs a proxy waits for a short, bounded load so a pool
+that is already populated is used immediately. Later refreshes stay non-blocking.
+Authenticated proxy URLs (user:pass@host) are accepted; credentials are masked
+in logs and error text.
 """
 from __future__ import annotations
 
@@ -10,11 +15,13 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse
 
 logger = logging.getLogger("lead_engine.proxy_pool")
 
@@ -25,11 +32,13 @@ _API_HOST_SUFFIXES = (
     "openrouter.ai", "hunter.io", "apollo.io", "peopledatalabs.com",
     "abuseipdb.com", "ipqualityscore.com",
 )
+_USERINFO_RE = re.compile(r"((?:https?|socks4|socks5)://)([^/\s]+)@", re.I)
 _pool: list[str] = []
 _cooldown: dict[str, float] = {}
 _index = 0
 _loaded_at = 0.0
 _refresh_task: Optional[asyncio.Task] = None
+_load_lock = threading.Lock()
 
 
 def reset_state() -> None:
@@ -59,6 +68,13 @@ def _min_score() -> int:
         return 70
 
 
+def _initial_timeout() -> float:
+    try:
+        return min(10.0, max(0.5, float(os.getenv("PROXY_POOL_LOAD_TIMEOUT", "3"))))
+    except ValueError:
+        return 3.0
+
+
 def pool_url() -> str:
     return (os.getenv("PROXY_POOL_URL") or "").strip()
 
@@ -84,8 +100,8 @@ def active() -> bool:
         try:
             from app.integrations.prod.proxy_autostart import ensure_started
             ensure_started()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.info("proxy autostart skipped: %s", type(exc).__name__)
     return configured() and not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
 
 
@@ -131,6 +147,46 @@ def _socks_ok() -> bool:
         return False
 
 
+def redact_proxy(addr: Optional[str]) -> str:
+    """Return a proxy URL with userinfo replaced by ***:***."""
+    raw = (addr or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw if "://" in raw else "http://" + raw)
+        if parsed.username is None and parsed.password is None:
+            return raw
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port else ""
+        scheme = parsed.scheme or "http"
+        return f"{scheme}://***:***@{host}{port}"
+    except Exception:
+        return redact_text(raw)
+
+
+def redact_text(text: str) -> str:
+    """Mask user:pass@ (or user@) credentials in arbitrary log/error text."""
+    if not text:
+        return ""
+    return _USERINFO_RE.sub(r"\1***:***@", text)
+
+
+def _format_proxy(parsed) -> str:
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    auth = ""
+    if parsed.username is not None:
+        user = quote(unquote(parsed.username), safe="")
+        if parsed.password is not None:
+            auth = f"{user}:{quote(unquote(parsed.password), safe='')}@"
+        else:
+            auth = f"{user}@"
+    return f"{parsed.scheme}://{auth}{host}:{parsed.port}"
+
+
 def _accept(addr: str, score: Optional[int] = None) -> Optional[str]:
     raw = (addr or "").strip()
     if not raw or raw.startswith("#"):
@@ -144,7 +200,12 @@ def _accept(addr: str, score: Optional[int] = None) -> Optional[str]:
         return None
     if score is not None and score < _min_score():
         return None
-    return f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
+    return _format_proxy(parsed)
+
+
+def normalize_proxy_url(addr: str) -> Optional[str]:
+    """Accept a paid/residential proxy URL, including user:pass@host forms."""
+    return _accept(addr, score=None)
 
 
 def _rows_from_payload(payload) -> list[str]:
@@ -196,23 +257,23 @@ def _load_file(path: str) -> list[str]:
     return _rows_from_payload(stripped.splitlines())
 
 
-def _fetch_url(url: str) -> list[str]:
+def _fetch_url(url: str, timeout: float = 5.0) -> list[str]:
     import httpx
     sep = "&" if "?" in url else "?"
     target = url if "min_score=" in url else f"{url}{sep}min_score={_min_score()}&limit=200"
-    with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         r = client.get(target)
         r.raise_for_status()
         return _rows_from_payload(r.json())
 
 
-def load_now() -> list[str]:
+def load_now(timeout: Optional[float] = None) -> list[str]:
     global _pool, _loaded_at
     try:
         if pool_file():
             loaded = _load_file(pool_file())
         elif pool_url():
-            loaded = _fetch_url(pool_url())
+            loaded = _fetch_url(pool_url(), timeout=5.0 if timeout is None else timeout)
         else:
             loaded = []
         _pool = loaded
@@ -226,6 +287,18 @@ def load_now() -> list[str]:
 
 async def refresh() -> list[str]:
     return await asyncio.to_thread(load_now)
+
+
+def _needs_initial_load() -> bool:
+    return _loaded_at == 0.0 and not _pool
+
+
+def _load_initial() -> None:
+    """Bounded synchronous load used only when the in-memory cache is still empty."""
+    with _load_lock:
+        if not _needs_initial_load():
+            return
+        load_now(timeout=_initial_timeout())
 
 
 def _schedule_refresh() -> None:
@@ -244,6 +317,13 @@ def _schedule_refresh() -> None:
     _refresh_task = loop.create_task(refresh())
 
 
+def _ensure_pool() -> None:
+    if _needs_initial_load():
+        _load_initial()
+        return
+    _schedule_refresh()
+
+
 def _healthy() -> list[str]:
     now = time.time()
     return [p for p in _pool if _cooldown.get(p, 0) <= now]
@@ -255,7 +335,7 @@ def next_proxy(url: str = "") -> Optional[str]:
         return None
     if not url and not active():
         return None
-    _schedule_refresh()
+    _ensure_pool()
     healthy = _healthy()
     if not healthy:
         return None
@@ -273,7 +353,7 @@ def mark_unhealthy(proxy: Optional[str], reason: str = "") -> None:
         return
     _cooldown[proxy] = time.time() + _cooldown_s()
     if reason:
-        logger.info("proxy cooled down (%s)", reason[:80])
+        logger.info("proxy cooled down (%s)", redact_text(reason)[:80])
 
 
 def is_block_status(status: Optional[int]) -> bool:

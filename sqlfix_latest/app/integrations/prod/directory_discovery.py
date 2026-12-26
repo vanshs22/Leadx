@@ -107,7 +107,13 @@ async def _proxy_fetch(url: str, proxy: str) -> dict:
             r = await c.get(url)
         return {"ok": r.status_code < 400, "html": r.text if r.status_code < 400 else "", "status": r.status_code}
     except Exception as e:
-        return {"ok": False, "error": str(e)[:100]}
+        err = str(e)
+        try:
+            from app.integrations.prod.proxy_pool import redact_text
+            err = redact_text(err)
+        except Exception:
+            err = "proxy fetch failed"
+        return {"ok": False, "error": err[:100]}
 
 
 async def fetch_page(url: str) -> Optional[str]:
@@ -126,8 +132,13 @@ async def fetch_page(url: str) -> Optional[str]:
         delay = _last_hit.get(domain, 0) + wait - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        proxy = os.getenv("LEADX_DIRECTORY_PROXY")
+        proxy = (os.getenv("LEADX_DIRECTORY_PROXY") or "").strip()
         if proxy:
+            try:
+                from app.integrations.prod.proxy_pool import normalize_proxy_url
+                proxy = normalize_proxy_url(proxy) or proxy
+            except Exception:
+                logger.info("directory proxy URL left unchanged")
             res = await _proxy_fetch(url, proxy)
         else:
             res = None
@@ -297,8 +308,8 @@ async def discover_directories(industry: str, location: str, sink: Optional[list
     try:
         from app.integrations.prod.proxy_autostart import ensure_ready
         await asyncio.to_thread(ensure_ready, 20.0)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.info("directory proxy wait skipped: %s", type(exc).__name__)
     cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))
     by_domain: dict[str, list[str]] = {}

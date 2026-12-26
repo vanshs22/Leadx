@@ -12,6 +12,7 @@ node_modules/
 coverage.xml
 htmlcov/
 *.log
+proxies.db
 
 # live QA harness state (contains test credentials)
 scripts/live_qa/.state/

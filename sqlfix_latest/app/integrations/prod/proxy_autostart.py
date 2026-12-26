@@ -109,8 +109,8 @@ def ensure_ready(timeout: float = 30.0) -> bool:
                 data = r.json()
                 if data.get("count", 0) > 0 or data.get("proxies"):
                     return True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("proxy pool probe failed: %s", type(exc).__name__)
         time.sleep(2)
     logger.info("proxy pool not ready yet; discovery/enrichment will fall back to direct")
     return False
@@ -119,5 +119,5 @@ def ensure_ready(timeout: float = 30.0) -> bool:
 # Start as soon as the module is imported (deploy / worker boot)
 try:
     ensure_started()
-except Exception:
-    pass
+except Exception as exc:
+    logger.info("proxy autostart on import skipped: %s", type(exc).__name__)

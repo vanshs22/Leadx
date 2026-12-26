@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # language: Python 3.11
 # deps: pip install requests
-# single-file proxy finder + validator + reputation filter + server.
+# single-file proxy finder + HTTPS/TLS validator + reputation filter + server.
 # usage:
 #   python proxyfinder.py update          # scrape + validate + score
 #   python proxyfinder.py serve           # HTTP API on :8099 returning clean proxies
@@ -23,7 +23,17 @@ log = logging.getLogger("pf")
 DB = os.getenv("PF_DB", "proxies.db")
 TIMEOUT = 8
 TEST_URL = "http://httpbin.org/ip"
+HTTPS_TEST_URLS = (
+    os.getenv("PF_HTTPS_TEST_URL", "https://httpbin.org/ip"),
+    "https://api.ipify.org?format=json",
+)
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; ProxyFinder/1.0)"}
+DATACENTER_MARKERS = (
+    "digitalocean", "digital ocean", "amazon", "aws", "google cloud", "google llc",
+    "microsoft", "azure", "linode", "akamai", "ovh", "hetzner", "vultr", "contabo",
+    "choopa", "leaseweb", "oracle cloud", "alibaba", "tencent", "cloudflare",
+    "datacamp", "m247", "psychz", "colocrossing", "quadranet", "hostinger", "ionos",
+)
 
 ABUSE_KEY = os.getenv("ABUSEIPDB_KEY", "")
 IPQS_KEY  = os.getenv("IPQS_KEY", "")
@@ -65,13 +75,18 @@ def init_db():
         dnsbl INTEGER,
         score INTEGER,
         status TEXT DEFAULT 'unknown',
-        last_checked INTEGER
+        last_checked INTEGER,
+        https_ok INTEGER
     )""")
+    cols = {row[1] for row in con.execute("PRAGMA table_info(proxies)")}
+    if "https_ok" not in cols:
+        con.execute("ALTER TABLE proxies ADD COLUMN https_ok INTEGER")
     con.execute("CREATE INDEX IF NOT EXISTS idx_status ON proxies(status)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_score ON proxies(score)")
     con.commit(); con.close()
 
 def db():
+    init_db()
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     return con
@@ -102,6 +117,27 @@ def _proxies_dict(scheme, host, port):
     url = f"{scheme}://{host}:{port}"
     return {"http": url, "https": url}
 
+def _exit_ip_from_payload(data):
+    if not isinstance(data, dict):
+        return ""
+    origin = data.get("origin") or data.get("ip") or ""
+    return str(origin).split(",")[0].strip()
+
+
+def check_https(proxies):
+    """Return 1 if the proxy can complete a verified HTTPS/TLS request."""
+    for url in HTTPS_TEST_URLS:
+        if not url:
+            continue
+        try:
+            r = requests.get(url, proxies=proxies, timeout=TIMEOUT, headers=HEADERS, verify=True)
+            if r.status_code == 200:
+                return 1
+        except Exception:
+            continue
+    return 0
+
+
 def validate(addr):
     p = urlparse(addr)
     scheme, host, port = p.scheme, p.hostname, p.port
@@ -113,9 +149,10 @@ def validate(addr):
             return None
         latency = int((time.time() - t0) * 1000)
         data = r.json()
-        exit_ip = data.get("origin", "").split(",")[0].strip()
+        exit_ip = _exit_ip_from_payload(data)
     except Exception:
         return None
+    https_ok = check_https(proxies)
     anon = "elite"
     leaks = 0
     try:
@@ -136,7 +173,8 @@ def validate(addr):
     except Exception:
         anon = "unknown"
     return {"addr": addr, "scheme": scheme, "host": host, "port": port,
-            "latency": latency, "anon": anon, "leaks": leaks, "exit_ip": exit_ip}
+            "latency": latency, "anon": anon, "leaks": leaks, "exit_ip": exit_ip,
+            "https_ok": https_ok}
 
 DNSBL_ZONES = ["zen.spamhaus.org", "bl.spamcop.net", "b.barracudacentral.org"]
 
@@ -197,7 +235,12 @@ def geolookup(ip):
         pass
     return "", ""
 
-def score(latency, anon, leaks, abuse, ipqs, dnsbl):
+def is_datacenter_isp(isp):
+    text = (isp or "").lower()
+    return bool(text) and any(marker in text for marker in DATACENTER_MARKERS)
+
+
+def score(latency, anon, leaks, abuse, ipqs, dnsbl, https_ok=1, isp=""):
     s = 100
     if latency > 5000: s -= 40
     elif latency > 2000: s -= 25
@@ -210,7 +253,13 @@ def score(latency, anon, leaks, abuse, ipqs, dnsbl):
     if abuse >= 0:  s -= min(abuse, 60)
     if ipqs >= 0:   s -= int(ipqs * 0.4)
     if dnsbl:       s -= 50
+    if not https_ok: s -= 50
+    if is_datacenter_isp(isp): s -= 25
     return max(0, min(100, s))
+
+
+def is_clean(score_value, https_ok):
+    return bool(https_ok) and score_value >= clean_threshold()
 
 def clean_threshold():
     return 60
@@ -243,29 +292,30 @@ def update(max_workers=200):
         abuse = check_abuseipdb(r["exit_ip"])
         ipqs  = check_ipqs(r["exit_ip"])
         country, isp = geolookup(r["exit_ip"])
-        sc = score(r["latency"], r["anon"], r["leaks"], abuse, ipqs, dnsbl)
-        status = "clean" if sc >= clean_threshold() else "dirty"
+        https_ok = int(r.get("https_ok") or 0)
+        sc = score(r["latency"], r["anon"], r["leaks"], abuse, ipqs, dnsbl, https_ok=https_ok, isp=isp)
+        status = "clean" if is_clean(sc, https_ok) else "dirty"
         if status == "clean":
             clean += 1
         con.execute("""INSERT INTO proxies
             (addr, scheme, host, port, latency_ms, anon, leaks_ip, country, isp,
-             abuse_score, ipqs_fraud, dnsbl, score, status, last_checked)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             abuse_score, ipqs_fraud, dnsbl, score, status, last_checked, https_ok)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(addr) DO UPDATE SET
               latency_ms=excluded.latency_ms, anon=excluded.anon,
               leaks_ip=excluded.leaks_ip, country=excluded.country, isp=excluded.isp,
               abuse_score=excluded.abuse_score, ipqs_fraud=excluded.ipqs_fraud,
               dnsbl=excluded.dnsbl, score=excluded.score, status=excluded.status,
-              last_checked=excluded.last_checked
+              last_checked=excluded.last_checked, https_ok=excluded.https_ok
         """, (r["addr"], r["scheme"], r["host"], r["port"], r["latency"],
               r["anon"], r["leaks"], country, isp, abuse, ipqs, dnsbl,
-              sc, status, now))
+              sc, status, now, https_ok))
     con.commit(); con.close()
     log.info(f"stored. clean={clean} dirty={len(results)-clean}")
 
 def get_clean(limit=100, min_score=None, country=None, anon=None):
     con = db()
-    q = "SELECT addr, scheme, country, isp, latency_ms, anon, score FROM proxies WHERE status='clean'"
+    q = "SELECT addr, scheme, country, isp, latency_ms, anon, score, https_ok FROM proxies WHERE status='clean' AND (https_ok IS NULL OR https_ok = 1)"
     params = []
     if min_score:
         q += " AND score >= ?"; params.append(min_score)
@@ -295,9 +345,10 @@ def stats():
     dirty = con.execute("SELECT COUNT(*) FROM proxies WHERE status='dirty'").fetchone()[0]
     by_anon = con.execute("SELECT anon, COUNT(*) FROM proxies WHERE status='clean' GROUP BY anon").fetchall()
     by_scheme = con.execute("SELECT scheme, COUNT(*) FROM proxies WHERE status='clean' GROUP BY scheme").fetchall()
+    https_ok = con.execute("SELECT COUNT(*) FROM proxies WHERE status='clean' AND https_ok = 1").fetchone()[0]
     top = con.execute("SELECT country, COUNT(*) c FROM proxies WHERE status='clean' GROUP BY country ORDER BY c DESC LIMIT 10").fetchall()
     con.close()
-    print(f"total={total}  clean={clean}  dirty={dirty}")
+    print(f"total={total}  clean={clean}  dirty={dirty}  https_ok={https_ok}")
     print("clean by anon:  ", dict(by_anon))
     print("clean by scheme:", dict(by_scheme))
     print("top countries:  ", [(r[0], r[1]) for r in top])

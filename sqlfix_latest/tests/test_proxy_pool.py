@@ -96,6 +96,134 @@ def test_internal_and_api_hosts_are_never_proxied(monkeypatch, tmp_path):
     assert pp.proxy_for_url("https://www.yellowpages.com/search") == "http://1.1.1.1:8080"
 
 
+def test_first_url_request_loads_pool_before_choosing_direct(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
+    calls = {"n": 0}
+
+    def fake_fetch(url, timeout=5.0):
+        calls["n"] += 1
+        assert "pool.test" in url
+        return ["http://8.8.8.8:8080"]
+
+    monkeypatch.setattr(pp, "_fetch_url", fake_fetch)
+    assert pp._pool == []
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://8.8.8.8:8080"
+    assert calls["n"] == 1
+
+
+def test_first_async_url_request_does_not_race_empty_pool(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
+    monkeypatch.setattr(pp, "_fetch_url", lambda url, timeout=5.0: ["http://9.9.9.9:8080"])
+
+    async def go():
+        return pp.next_proxy("https://www.yellowpages.com/x")
+
+    assert asyncio.run(go()) == "http://9.9.9.9:8080"
+
+
+def test_periodic_refresh_stays_non_blocking_after_first_load(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
+    monkeypatch.setattr(pp, "_fetch_url", lambda url, timeout=5.0: ["http://8.8.8.8:8080"])
+    monkeypatch.setattr(pp, "_ttl", lambda: 5.0)
+    assert pp.next_proxy("https://example.com/") == "http://8.8.8.8:8080"
+    pp._loaded_at = 1.0
+
+    async def slow_refresh():
+        await asyncio.sleep(2)
+        return list(pp._pool)
+
+    monkeypatch.setattr(pp, "refresh", slow_refresh)
+
+    async def go():
+        t0 = asyncio.get_running_loop().time()
+        got = pp.next_proxy("https://example.com/")
+        return got, asyncio.get_running_loop().time() - t0
+
+    got, elapsed = asyncio.run(go())
+    assert got == "http://8.8.8.8:8080"
+    assert elapsed < 0.5
+
+
+def test_unreachable_first_url_load_is_bounded_and_falls_back(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:1/proxies")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
+    monkeypatch.setenv("PROXY_POOL_LOAD_TIMEOUT", "0.5")
+    import time
+    t0 = time.time()
+    assert pp.next_proxy("https://example.com/") is None
+    assert time.time() - t0 < 3.0
+
+
+def test_local_validation_mode_keeps_direct_path(monkeypatch, tmp_path):
+    path = tmp_path / "clean.txt"
+    path.write_text("http://1.1.1.1:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.delenv("LEADX_PROXY_ROTATION_IN_TESTS", raising=False)
+    monkeypatch.setenv("LOCAL_VALIDATION_MODE", "1")
+    assert pp.proxy_for_url("https://www.yellowpages.com/x") is None
+
+
+def test_authenticated_proxy_urls_keep_credentials_and_redact_logs(monkeypatch, tmp_path):
+    path = tmp_path / "paid.txt"
+    path.write_text("http://user:s3cret@8.8.8.8:8080\nhttp://acct:p%40ss@9.9.9.9:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
+    first = pp.next_proxy("https://www.yellowpages.com/a")
+    second = pp.next_proxy("https://www.yellowpages.com/b")
+    assert {first, second} == {
+        "http://user:s3cret@8.8.8.8:8080",
+        "http://acct:p%40ss@9.9.9.9:8080",
+    }
+    redacted = pp.redact_proxy(first)
+    assert "s3cret" not in redacted and "user" not in redacted
+    assert redacted == "http://***:***@8.8.8.8:8080"
+    leaked = pp.redact_text("proxy error http://user:s3cret@8.8.8.8:8080 timed out")
+    assert "s3cret" not in leaked and "***:***@8.8.8.8:8080" in leaked
+    socks = pp.normalize_proxy_url("socks5://alice:pw@4.4.4.4:1080")
+    if socks:
+        assert socks == "socks5://alice:pw@4.4.4.4:1080"
+        assert "pw" not in pp.redact_proxy(socks)
+
+
+def test_directory_proxy_fetch_redacts_credentials_in_errors(monkeypatch):
+    from app.integrations.prod import directory_discovery as dd
+
+    async def boom(url):
+        return None
+
+    class BoomClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            raise RuntimeError("connect failed via http://user:s3cret@proxy.example:8000")
+
+    monkeypatch.setattr("app.integrations.prod.net_safety.assert_public_url", boom)
+    monkeypatch.setattr("httpx.AsyncClient", BoomClient)
+    result = asyncio.run(dd._proxy_fetch("https://www.yellowpages.com/x", "http://user:s3cret@proxy.example:8000"))
+    assert result["ok"] is False
+    assert "s3cret" not in (result.get("error") or "")
+    assert "***:***@" in (result.get("error") or "")
+
+
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     from app.integrations.prod import net_safety as ns
 
