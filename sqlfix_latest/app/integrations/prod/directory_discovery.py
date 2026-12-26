@@ -13,11 +13,11 @@ Compliance controls (all env):
   LEADX_DIRECTORY_DETAIL_FETCH detail pages per domain to fetch for a missing website (default 60)
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
   LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
-  LEADX_DIRECTORY_PROXY      one egress proxy URL (optional static override)
+  LEADX_DIRECTORY_PROXY      one egress proxy URL (your own paid account); plain config, no rotation. Blocked domains stay skipped if they still refuse.
   PROXY_POOL_URL / PROXY_POOL_FILE  optional clean-proxy pool (tools/proxyfinder.py). Used only when LEADX_DIRECTORY_PROXY is unset. Empty pool = direct fetch.
 DEFAULT_BLOCKED domains refuse polite automated clients (401/403) and are skipped with zero requests unless the
 policy sets {"bbb.org": {"enabled": true}} (approved access or your own proxy).
-No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated. Proxy rotation reduces blocks.
+No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated.
 """
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ async def _proxy_fetch(url: str, proxy: str) -> dict:
 
 
 async def fetch_page(url: str) -> Optional[str]:
-    """Polite fetch with optional rotating proxy pool. None means skipped/failed."""
+    """Polite fetch: kill switch, circuit breaker, robots, per-domain spacing. None means skipped/failed."""
     domain = _registrable(_domain(url))
     if not domain_enabled(domain):
         if domain in DEFAULT_BLOCKED and domain not in _logged_skip:
@@ -309,12 +309,6 @@ async def fill_websites(recs: list[dict]) -> None:
 
 async def discover_directories(industry: str, location: str, sink: Optional[list] = None) -> list[dict]:
     if os.getenv("LEADX_DIRECTORY_SCRAPING", "1") == "0":
-        return []
-    # State-wide / large geo: only run directories when map coverage is short (faster delivery).
-    # Controlled by LEADX_DIRECTORY_ON_SHORTFALL (default 1). Callers that already have enough leads can skip.
-    if os.getenv("LEADX_DIRECTORY_ON_SHORTFALL", "1") == "1" and "state" in (location or "").lower() and not os.getenv("LEADX_FORCE_DIRECTORIES"):
-        logger.info("skipping full directory crawl for large state order unless shortfall (set LEADX_FORCE_DIRECTORIES=1 to override)")
-        # Still allow explicit town seeds; full state pages are slow and low incremental yield.
         return []
     cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))

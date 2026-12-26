@@ -48,7 +48,7 @@ Duplicates ≤0.5%. Website match ~91–94%. Directory pages added only 4–9 in
 ## Left to do (needs keys or your input)
 
 1. Create the Stripe prices (8 `STRIPE_PRICE_*` settings), following `sqlfix_latest/docs/STRIPE_SETUP.md`.
-2. State-wide orders currently skip the full directory crawl unless `LEADX_FORCE_DIRECTORIES=1` (`LEADX_DIRECTORY_ON_SHORTFALL`, default 1). Confirm that policy.
+2. Decide whether state-wide orders should read directory pages only when map data runs short (faster delivery).
 3. Put a search key with credit (`SERPER_API_KEY`) on the server.
 4. Create a data.transportation.gov app token (`SOCRATA_APP_TOKEN`).
 5. Optional: a Companies House API key for more UK data.
@@ -57,11 +57,6 @@ Duplicates ≤0.5%. Website match ~91–94%. Directory pages added only 4–9 in
 8. Legal review of the terms and pages before selling.
 9. Confirm which lead limit existing Growth workspaces should have.
 10. To turn proxy rotation on: run `python sqlfix_latest/tools/proxyfinder.py update`, then `serve` or `export`, and set `PROXY_POOL_URL` or `PROXY_POOL_FILE` (keep :8099 private).
-
-## Decisions made
-
-- **State-wide / large geo orders:** directories run only when map coverage is short (or `LEADX_FORCE_DIRECTORIES=1`). Controlled by `LEADX_DIRECTORY_ON_SHORTFALL` (default 1).
-- Proxy rotation stays off until `PROXY_POOL_URL` or `PROXY_POOL_FILE` is set.
 
 ## Known limits
 
