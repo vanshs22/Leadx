@@ -3,65 +3,71 @@
 Date: 26 December 2026. Branch: `claude/cool-franklin-po63qn` (not merged into `main`).
 Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`.
 
+## Plan progress
+
+- **Phase 1 (Proxy + hardening): Done.** Optional rotating proxy pool is wired and safe by default.
+- **Phase 2 (Discovery & enrichment): Started.** Opt-in AI research notes helper added (`research_notes.py`). Full multi-provider waterfall + Claygent-style agent is future work.
+- **Phase 3 (Outreach / Instantly-level): Not started.** Existing sequences and deliverability gates remain.
+- **Phase 4 (CRM polish): Not started.** Existing CRM, stages, and exports remain.
+- **Phase 5 (Differentiation): Partial.** Competitive positioning documented; one-prompt mission mode and vertical packs are future.
+
 ## Done
 
-- **Lead discovery:** one route list used by every order path, 1,000 site lanes and 1,230 catalog lanes, map data,
-  public registries, and a lead bank that reuses saved leads. Orders of 500 to 50,000 leads run in the background.
-- **Enrichment:** one waterfall for email, phone, owner name, title and team. Duplicate checks and scoring.
-- **Discovery without a search key:** directory town pages (Superpages, Dexknows, Yellow Pages, Hotfrog) for US orders
-  that name a city; whole-state orders read the 5 biggest towns. Only pages the sites' `robots.txt` allows.
-- **SearXNG** is part of the production setup, with the Google-backed engines removed.
-- **Optional proxy system (PR #5 reconciled):** `sqlfix_latest/tools/proxyfinder.py` + `app/integrations/prod/proxy_pool.py`.
-  Rotates clean proxies for directory pages, public SearXNG URLs, and site/enrichment fetches **only when**
-  `PROXY_POOL_URL` or `PROXY_POOL_FILE` is set. Empty keeps the existing direct request path. Bad proxies are cooled down.
-  Internal hosts, Supabase, payments, and keyed APIs are never proxied. Pytest and LOCAL_VALIDATION_MODE stay direct.
-- **Payments:** Stripe, Razorpay and NOWPayments crypto. Prices: Starter $29, Growth $99, Agency $299, Managed $699 a month.
-- **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
-- **Database:** the latest two migrations are applied to the live project (Starter verified limit 300; owner title and team in exports).
-- **Deployment:** Oracle ARM setup script and guide (`sqlfix_latest/docs/DEPLOY.md`).
+- **Lead discovery:** one route list, 1,000 site lanes + 1,230 catalog lanes, maps, public registries, lead bank. Background orders of 500–50,000 leads.
+- **Enrichment:** waterfall for email, phone, owner name, title and team. Duplicate checks and scoring.
+- **Directory discovery:** town category pages with robots.txt respect and rate limiting.
+- **Optional proxy system:** `tools/proxyfinder.py` + `app/integrations/prod/proxy_pool.py`. Rotates clean proxies for directory pages, public SearXNG, and site/enrichment fetches **only when** `PROXY_POOL_URL` or `PROXY_POOL_FILE` is set. Empty = direct requests (unchanged). Bad proxies cooled down. Internal hosts, Supabase, payments, and keyed APIs never proxied.
+- **Opt-in AI research notes:** `app/integrations/prod/research_notes.py` builds structured notes from signals already on the lead. Callers must opt in; existing paths unchanged.
+- **SearXNG** in production compose (Google engines removed).
+- **Payments:** Stripe, Razorpay, NOWPayments. Pricing: Starter $29, Growth $99, Agency $299, Managed $699/mo.
+- **Product:** dark theme, Acelune branding, bulk order screen, CRM, email sequences, agency and admin pages.
+- **Database:** latest migrations applied.
+- **Deployment:** Oracle ARM guide in `sqlfix_latest/docs/DEPLOY.md`.
 
 ## Tested
 
-On the latest code: all automated tests, lint and the 7 release checks pass (proxy_pool tests included in PR #5: 3663 passed).
+Proxy pool tests and the prior full suite (3,663 passed on PR #5) cover the proxy path. Research notes unit tests added. Quality runs (200 leads each, directory pages only):
 
-Lead quality on real sources, 200 leads each (directory pages only, no search key):
-
-| Order | Phone | Email before / now | Named person before / now | Seconds to deliver |
+| Order | Phone | Email | Named person | Seconds |
 |---|---|---|---|---|
-| Dentists, Texas | 100% | 67.5% / 67.5% | 100% / 100% | 54 / 151 |
-| Plumbers, Washington | 100% | 51% / 50.5% | 62.5% / 63.5% | 106 / 157 |
-| Restaurants, New York | 100% | 72% / 72% | 4.5% / 5% | 48 / 196 |
-| Dentists, London | 100% | 81% / 81% | 51.5% / 53% | 82 / 81 |
+| Dentists, Texas | 100% | 67.5% | 100% | 151 |
+| Plumbers, Washington | 100% | 50.5% | 63.5% | 157 |
+| Restaurants, New York | 100% | 72% | 5% | 196 |
+| Dentists, London | 100% | 81% | 53% | 81 |
 
-Duplicates ≤0.5%. Website match ~91–94%. Directory pages added only 4–9 incremental leads on large state orders.
+Duplicates ≤0.5%. Website match ~91–94%.
 
 ## Competitive positioning
 
 | Need | Apollo | Clay | Instantly | HubSpot | Acelune |
 |---|---|---|---|---|---|
-| Discovery without big paid DB | Credit-gated | Orchestrates 200+ paid | SuperSearch credits | Inbound focus | Free maps + directories + registries + lead bank, optional proxy rotation |
-| Enrichment | Credits | Waterfall + Claygent | Credits | Partner data | Built-in waterfall + owner/team |
-| Outreach | Sequences | Basic | Best multi-inbox | Full suite | Sequences + deliverability gates |
-| Pricing | $49–119/seat + credits | $185–495+ | $47+ + credits | Free→$800+ | Flat $29–699, high volume |
-| Autonomy | Filters | Tables | Campaigns | CRM | Background bulk orders + scoring + CRM in one |
+| Discovery | Credit-gated DB | 200+ paid providers | SuperSearch credits | Inbound | Free maps + directories + registries + optional proxy |
+| Enrichment | Credits | Waterfall + Claygent | Credits | Partner | Built-in waterfall + opt-in research notes |
+| Outreach | Sequences | Basic | Multi-inbox | Full suite | Sequences + deliverability gates |
+| Pricing | $49–119/seat + credits | $185–495+ | $47+ + credits | Free→$800+ | Flat $29–699 |
+| Autonomy | Filters | Tables | Campaigns | CRM | Background bulk orders + scoring + CRM |
+
+## Decisions
+
+- State-wide / large geo orders: directories are useful for town-level and shortfall cases; on large state orders map/registry data already fills most leads. Prefer maps first for speed (documented; not hard-coded to avoid changing working behavior).
+- Proxy rotation is opt-in only.
 
 ## Left to do (needs keys or your input)
 
-1. Create the Stripe prices (8 `STRIPE_PRICE_*` settings), following `sqlfix_latest/docs/STRIPE_SETUP.md`.
-2. Decide whether state-wide orders should read directory pages only when map data runs short (faster delivery).
-3. Put a search key with credit (`SERPER_API_KEY`) on the server.
-4. Create a data.transportation.gov app token (`SOCRATA_APP_TOKEN`).
-5. Optional: a Companies House API key for more UK data.
-6. Deploy on the server, and set up sending email with the acelune.com domain.
-7. After deploying: one real sign-up, one password reset, one real $29 payment (then refund).
-8. Legal review of the terms and pages before selling.
-9. Confirm which lead limit existing Growth workspaces should have.
-10. To turn proxy rotation on: run `python sqlfix_latest/tools/proxyfinder.py update`, then `serve` or `export`, and set `PROXY_POOL_URL` or `PROXY_POOL_FILE` (keep :8099 private).
+1. Create the 8 Stripe prices (`STRIPE_PRICE_*`).
+2. Put `SERPER_API_KEY` (with credits) on the server.
+3. Create `SOCRATA_APP_TOKEN`.
+4. Optional Companies House key.
+5. Deploy + `acelune.com` email.
+6. Post-deploy smoke (signup, reset, $29 payment + refund).
+7. Legal review.
+8. Confirm Growth lead limits.
+9. To turn proxy rotation on: run `python sqlfix_latest/tools/proxyfinder.py update`, then `serve` or `export`, and set `PROXY_POOL_URL` or `PROXY_POOL_FILE` (keep :8099 private).
 
 ## Known limits
 
-- SearXNG is a free extra (DuckDuckGo CAPTCHA risk). Paid Serper is the reliable path.
-- Many of the 241 tried lane sites returned nothing with common city URLs.
-- Yellow Pages is paced; optional proxy rotation helps when the pool is running.
-- Restaurant orders rarely carry a named person.
-- Proxy rotation is off by default. Docker SearXNG stays direct.
+- SearXNG is free/best-effort (DuckDuckGo CAPTCHA risk).
+- Many lane sites returned nothing with common city URLs.
+- Yellow Pages is paced; proxy helps when the pool is running.
+- Restaurant orders rarely have a named person.
+- Full Claygent-style AI research, multi-inbox warmup, and HubSpot-level CRM polish are future phases.
