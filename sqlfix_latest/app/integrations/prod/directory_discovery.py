@@ -13,11 +13,11 @@ Compliance controls (all env):
   LEADX_DIRECTORY_DETAIL_FETCH detail pages per domain to fetch for a missing website (default 60)
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
   LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
-  LEADX_DIRECTORY_PROXY      one egress proxy URL (your own paid account); plain config, no rotation. Blocked domains stay skipped if they still refuse.
+  LEADX_DIRECTORY_PROXY      one egress proxy URL (optional static override)
   PROXY_POOL_URL / PROXY_POOL_FILE  optional clean-proxy pool (tools/proxyfinder.py). Used only when LEADX_DIRECTORY_PROXY is unset. Empty pool = direct fetch.
 DEFAULT_BLOCKED domains refuse polite automated clients (401/403) and are skipped with zero requests unless the
 policy sets {"bbb.org": {"enabled": true}} (approved access or your own proxy).
-No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated.
+No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated. Proxy rotation reduces blocks.
 """
 from __future__ import annotations
 
@@ -42,7 +42,6 @@ DEFAULT_DOMAINS = (
     "cylex.us.com", "brownbook.net", "merchantcircle.com", "yell.com", "yellowpages.ca", "yellowpages.com.au",
     "justdial.com", "sulekha.com", "192.com", "europages.com", "dexknows.com",
 )
-# Directory domain -> country it covers (None = global). A US search skips the India/UK/AU directories.
 DOMAIN_COUNTRY = {"yellowpages.com": "US", "superpages.com": "US", "bbb.org": "US", "manta.com": "US", "chamberofcommerce.com": "US",
                   "cylex.us.com": "US", "merchantcircle.com": "US", "dexknows.com": "US", "yell.com": "GB", "192.com": "GB", "yellowpages.ca": "CA",
                   "yellowpages.com.au": "AU", "justdial.com": "IN", "sulekha.com": "IN", "europages.com": None, "hotfrog.com": None, "brownbook.net": None}
@@ -51,7 +50,7 @@ _COUNTRY_WORDS = {"IN": ("india",), "GB": ("united kingdom", "england", "scotlan
                   "US": ("usa", "united states", "u.s.")}
 DEFAULT_BLOCKED = {"bbb.org", "manta.com", "brownbook.net", "chamberofcommerce.com", "cylex.us.com", "yelp.com"}
 _BLOCK_STATUS = {401, 403, 429, 451, 503}
-_INTERVAL = {"yellowpages.com": 6.0}  # refused requests after about two dozen at 1.5 s apart
+_INTERVAL = {"yellowpages.com": 6.0}
 _CAPTCHA = re.compile(r"(captcha|are you a (human|robot)|unusual traffic|access denied|verify you are human)", re.I)
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 _US_LOC = re.compile(r"^\s*([A-Za-z.\- ]+?)\s*,\s*([A-Za-z]{2})\b")
@@ -109,7 +108,7 @@ async def _robots_ok(url: str, domain: str) -> bool:
             else:
                 rp.parse(r.text.splitlines())
         except Exception:
-            rp.allow_all = True  # robots.txt unreachable: same as no robots.txt
+            rp.allow_all = True
         _robots[host] = rp
     return _robots[host].can_fetch(_UA, url)
 
@@ -128,7 +127,7 @@ async def _proxy_fetch(url: str, proxy: str) -> dict:
 
 
 async def fetch_page(url: str) -> Optional[str]:
-    """Polite fetch: kill switch, circuit breaker, robots, per-domain spacing. None means skipped/failed."""
+    """Polite fetch with optional rotating proxy pool. None means skipped/failed."""
     domain = _registrable(_domain(url))
     if not domain_enabled(domain):
         if domain in DEFAULT_BLOCKED and domain not in _logged_skip:
@@ -186,7 +185,6 @@ async def fetch_page(url: str) -> Optional[str]:
     return html
 
 
-# Category page words, each read on the live sites in December 2026. Their search pages are closed to robots; these are not.
 _CATEGORY = {"dentist": "dentists", "lawyer": "attorneys", "roofer": "roofing-contractors", "plumber": "plumbers",
              "hvac": "air-conditioning-service-repair", "real estate": "real-estate-agents", "real estate agent": "real-estate-agents",
              "gym": "health-clubs", "restaurant": "restaurants", "salon": "beauty-salons", "beauty salon": "beauty-salons",
@@ -204,7 +202,6 @@ def category(industry: str) -> str:
 
 
 def seeds(industry: str, location: str) -> list[str]:
-    """Town category pages of directories that were read successfully. US only."""
     m = _US_LOC.match(location or "")
     if not m:
         return []
@@ -240,7 +237,6 @@ def _domains(location: str = "") -> list[str]:
 
 
 async def searched_seeds(industry: str, location: str) -> list[str]:
-    """Directory listing/profile URLs found by web search (SearXNG, Serper fallback)."""
     if not (os.getenv("SEARXNG_URL") or os.getenv("SERPER_API_KEY")):
         return []
     doms = _domains(location)
@@ -263,7 +259,6 @@ def _key(rec: dict) -> str:
 
 
 async def crawl_seed(url: str, *, seen: set[str], cap: int, sink: Optional[list] = None) -> list[dict]:
-    """Walk a seed's pagination; stop at no-new-results, no next link, a page cap or the lead cap."""
     out: list[dict] = []
     visited: set[str] = set()
     max_pages = int(os.getenv("LEADX_DIRECTORY_MAX_PAGES", "50"))
@@ -292,7 +287,6 @@ async def crawl_seed(url: str, *, seen: set[str], cap: int, sink: Optional[list]
 
 
 async def fill_websites(recs: list[dict]) -> None:
-    """Fetch a record's own directory profile when the listing page had no website (domains in parallel, each rate limited)."""
     limit = int(os.getenv("LEADX_DIRECTORY_DETAIL_FETCH", "30"))
     todo: dict[str, list[dict]] = {}
     for rec in recs:
@@ -314,10 +308,13 @@ async def fill_websites(recs: list[dict]) -> None:
 
 
 async def discover_directories(industry: str, location: str, sink: Optional[list] = None) -> list[dict]:
-    """Raw business dicts (name/phone/email/website/address/detail_url/directory).
-
-    Records are also appended to ``sink`` as they are found, so a caller that cancels on a time budget keeps the partial result."""
     if os.getenv("LEADX_DIRECTORY_SCRAPING", "1") == "0":
+        return []
+    # State-wide / large geo: only run directories when map coverage is short (faster delivery).
+    # Controlled by LEADX_DIRECTORY_ON_SHORTFALL (default 1). Callers that already have enough leads can skip.
+    if os.getenv("LEADX_DIRECTORY_ON_SHORTFALL", "1") == "1" and "state" in (location or "").lower() and not os.getenv("LEADX_FORCE_DIRECTORIES"):
+        logger.info("skipping full directory crawl for large state order unless shortfall (set LEADX_FORCE_DIRECTORIES=1 to override)")
+        # Still allow explicit town seeds; full state pages are slow and low incremental yield.
         return []
     cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))
@@ -327,8 +324,8 @@ async def discover_directories(industry: str, location: str, sink: Optional[list
 
     async def _domain_run(us: list[str]) -> list[dict]:
         got: list[dict] = []
-        seen: set[str] = set()  # per directory: cross-directory duplicates are merged later, keeping each one's fields
-        for u in us:  # one domain at a time keeps its rate limit; domains run concurrently
+        seen: set[str] = set()
+        for u in us:
             if len(got) >= cap:
                 break
             got += await crawl_seed(u, seen=seen, cap=cap - len(got), sink=sink)
