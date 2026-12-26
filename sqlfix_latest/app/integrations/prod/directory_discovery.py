@@ -8,7 +8,7 @@ Compliance controls (all env):
   LEADX_DIRECTORY_SCRAPING   0 disables the whole lane (kill switch)
   LEADX_DIRECTORY_ROBOTS     respect (default) | ignore
   LEADX_DIRECTORY_POLICY     JSON per domain: {"yellowpages.com": {"robots": "ignore", "min_interval": 3, "enabled": false}}
-  LEADX_DIRECTORY_MIN_INTERVAL seconds between requests to one domain (default 1.5)
+  LEADX_DIRECTORY_MIN_INTERVAL seconds between requests to one domain (default 1.5; 6 for yellowpages.com)
   LEADX_DIRECTORY_MAX_PAGES  pages per seed (default 50)   LEADX_DIRECTORY_MAX_LEADS per run (default 2000)
   LEADX_DIRECTORY_DETAIL_FETCH detail pages per domain to fetch for a missing website (default 60)
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
@@ -31,6 +31,7 @@ from urllib import robotparser
 from urllib.parse import quote_plus, urlsplit
 
 from app.integrations.prod.directory_extract import parse_detail_page, parse_directory_page
+from app.integrations.prod.industry_terms import canonical
 from app.integrations.prod.web_search import norm_url, web_search
 
 logger = logging.getLogger("lead_engine.directory_discovery")
@@ -49,6 +50,7 @@ _COUNTRY_WORDS = {"IN": ("india",), "GB": ("united kingdom", "england", "scotlan
                   "US": ("usa", "united states", "u.s.")}
 DEFAULT_BLOCKED = {"bbb.org", "manta.com", "brownbook.net", "chamberofcommerce.com", "cylex.us.com", "yelp.com"}
 _BLOCK_STATUS = {401, 403, 429, 451, 503}
+_INTERVAL = {"yellowpages.com": 6.0}  # refused requests after about two dozen at 1.5 s apart
 _CAPTCHA = re.compile(r"(captcha|are you a (human|robot)|unusual traffic|access denied|verify you are human)", re.I)
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 _US_LOC = re.compile(r"^\s*([A-Za-z.\- ]+?)\s*,\s*([A-Za-z]{2})\b")
@@ -137,7 +139,7 @@ async def fetch_page(url: str) -> Optional[str]:
         return None
     lock = _locks.setdefault(domain, asyncio.Lock())
     async with lock:
-        wait = float(_policy(domain).get("min_interval", os.getenv("LEADX_DIRECTORY_MIN_INTERVAL", "1.5")))
+        wait = float(_policy(domain).get("min_interval", os.getenv("LEADX_DIRECTORY_MIN_INTERVAL") or _INTERVAL.get(domain, 1.5)))
         delay = _last_hit.get(domain, 0) + wait - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
@@ -160,21 +162,38 @@ async def fetch_page(url: str) -> Optional[str]:
     return html
 
 
+# Category page words, each read on the live sites in December 2026. Their search pages are closed to robots; these are not.
+_CATEGORY = {"dentist": "dentists", "lawyer": "attorneys", "roofer": "roofing-contractors", "plumber": "plumbers",
+             "hvac": "air-conditioning-service-repair", "real estate": "real-estate-agents", "real estate agent": "real-estate-agents",
+             "gym": "health-clubs", "restaurant": "restaurants", "salon": "beauty-salons", "beauty salon": "beauty-salons",
+             "accountant": "accountants", "auto repair": "auto-repair", "veterinarian": "veterinarians"}
+
+
+def category(industry: str) -> str:
+    key = canonical(industry)
+    if key in _CATEGORY:
+        return _CATEGORY[key]
+    slug = re.sub(r"[^a-z0-9]+", "-", key).strip("-")
+    if slug.endswith(("s", "ing")):
+        return slug
+    return slug[:-1] + "ies" if re.search(r"[^aeiou]y$", slug) else slug + "s"
+
+
 def seeds(industry: str, location: str) -> list[str]:
-    """Listing URLs for directories whose search URL shape was verified."""
+    """Town category pages of directories that were read successfully. US only."""
     m = _US_LOC.match(location or "")
     if not m:
         return []
     city, st = m.group(1).strip(), m.group(2).upper()
-    q, geo = quote_plus(industry), quote_plus(f"{city}, {st}")
     slug = f"{re.sub(r'[^a-z0-9]+', '-', city.lower()).strip('-')}-{st.lower()}"
     if location_country(location) != "US":
         return []
+    word = category(industry)
     return [
-        f"https://www.yellowpages.com/search?search_terms={q}&geo_location_terms={geo}",
-        f"https://www.superpages.com/search?search_terms={q}&geo_location_terms={geo}",
+        f"https://www.superpages.com/{slug}/{word}",
+        f"https://www.dexknows.com/{slug}/{word}",
+        f"https://www.yellowpages.com/{slug}/{word}",
         f"https://www.hotfrog.com/search/{slug}/{quote_plus(industry.lower())}",
-        f"https://www.dexknows.com/{slug}/{re.sub(r'[^a-z0-9]+', '-', industry.lower()).strip('-')}",
     ]
 
 

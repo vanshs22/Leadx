@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-INTERNAL_SERVICES = {"api", "worker", "portal", "redis", "linkedin-scraper"}
+INTERNAL_SERVICES = {"api", "worker", "portal", "redis", "searxng", "linkedin-scraper"}
 REQUIRED_SETTINGS = {
     "ENVIRONMENT: production",
     'LEAD_ENGINE_DEV_AUTH_BYPASS: "0"',
@@ -28,6 +28,7 @@ REQUIRED_IMAGE_INPUTS = (
     "LEADX_NODE_BASE_IMAGE",
     "LEADX_PROXY_IMAGE",
     "LEADX_REDIS_IMAGE",
+    "LEADX_SEARXNG_IMAGE",
 )
 
 

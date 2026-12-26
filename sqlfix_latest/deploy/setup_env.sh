@@ -17,6 +17,7 @@ python_image="$(pin python:3.12-slim-bookworm)"
 node_image="$(pin node:22-alpine)"
 proxy_image="$(pin caddy:2)"
 redis_image="$(pin redis:7-alpine)"
+search_image="$(pin searxng/searxng:latest)"
 mkdir -p "$(dirname "$file")"
 umask 077
 cat > "$file" <<SETTINGS
@@ -27,6 +28,10 @@ LEADX_SCRAPER_BASE_IMAGE=$python_image
 LEADX_NODE_BASE_IMAGE=$node_image
 LEADX_PROXY_IMAGE=$proxy_image
 LEADX_REDIS_IMAGE=$redis_image
+LEADX_SEARXNG_IMAGE=$search_image
+# The free search service on this server. Leave SEARXNG_URL empty to search with Serper only.
+SEARXNG_URL=http://searxng:8080
+SEARXNG_SECRET=$(secret)
 REDIS_PASSWORD=$(secret)
 LEADX_REDIS_NAMESPACE=acelune
 WORKER_ID=acelune
@@ -54,6 +59,8 @@ RESEND_FROM=Acelune <no-reply@$host>
 EMAIL_FROM=Acelune <no-reply@$host>
 #RESEND_API_KEY=
 #SERPER_API_KEY=
+# Free app token from data.transportation.gov (your profile, developer settings). Without it the trucking data may refuse the server.
+#SOCRATA_APP_TOKEN=
 #ERROR_REPORT_DSN=
 #NEXT_PUBLIC_LEGAL_ENTITY=
 #NEXT_PUBLIC_LEGAL_ADDRESS=

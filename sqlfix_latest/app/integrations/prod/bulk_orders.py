@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -319,10 +320,22 @@ async def _find(order: dict) -> dict:
     async def later() -> list[dict]:
         return []
 
+    mapped_read = asyncio.ensure_future(country_places(*where, order["require_contact"], offset=order["scanned"],
+                                                       limit=size if order["scanned"] else max(size, MATCH_ROWS)))
+
+    async def towns() -> list[dict]:
+        """A whole-state order: the directories of the towns where the map data has most of these businesses."""
+        if order["country"] != "US" or not order.get("region") or order.get("city"):
+            return []
+        named = Counter(str(r.get("city") or "").strip().title() for r in await mapped_read)
+        named.pop("", None)
+        biggest = [town for town, _ in named.most_common(int(os.getenv("LEADX_DIRECTORY_TOWNS", "5")))]
+        return [r for r in await routes.town_directories(order["vertical"], "US", order["region"], biggest) if _inside(order, r)]
+
     # An order's first page asks every free route, not only the map data: what they know is joined onto the same business.
-    pool, extra = await asyncio.gather(country_places(*where, order["require_contact"], offset=order["scanned"],
-                                                      limit=size if order["scanned"] else max(size, MATCH_ROWS)),
-                                       later() if order["scanned"] else others())
+    pool, extra, local = await asyncio.gather(mapped_read, later() if order["scanned"] else others(),
+                                              later() if order["scanned"] else towns())
+    extra = extra + local
     page = pool[:size]
     mapped = len(page)
     done = mapped < size

@@ -209,7 +209,7 @@ def test_default_blocked_domains_make_no_requests_unless_enabled(monkeypatch):
     monkeypatch.setenv("LEADX_DIRECTORY_POLICY", '{"bbb.org": {"enabled": true}}')
     assert asyncio.run(dd.fetch_page("https://www.bbb.org/x")) is not None and len(calls) == 1
     urls = dd.seeds("dentist", "Houston, TX")
-    assert not any("bbb.org" in u for u in urls) and "https://www.dexknows.com/houston-tx/dentist" in urls
+    assert not any("bbb.org" in u for u in urls) and "https://www.dexknows.com/houston-tx/dentists" in urls
 
 
 def test_directory_proxy_is_used_when_set(monkeypatch):

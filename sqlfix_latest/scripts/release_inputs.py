@@ -151,7 +151,7 @@ def inspect_release_inputs(root: Path = ROOT) -> dict[str, Any]:
             blockers.append("production_compose_reads_dotenv")
         if _SECRET.search(text):
             blockers.append("secret_pattern:docker-compose.production.yml")
-        for variable in ("LEADX_PYTHON_BASE_IMAGE", "LEADX_NODE_BASE_IMAGE", "LEADX_PROXY_IMAGE", "LEADX_REDIS_IMAGE"):
+        for variable in ("LEADX_PYTHON_BASE_IMAGE", "LEADX_NODE_BASE_IMAGE", "LEADX_PROXY_IMAGE", "LEADX_REDIS_IMAGE", "LEADX_SEARXNG_IMAGE"):
             if f"{variable}:?" not in text:
                 blockers.append(f"production_image_input_not_required:{variable}")
 

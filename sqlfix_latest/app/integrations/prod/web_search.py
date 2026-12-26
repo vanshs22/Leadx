@@ -35,7 +35,8 @@ def searxng_url() -> str:
     return (os.getenv("SEARXNG_URL") or "").strip().rstrip("/")
 
 
-async def searxng_search(query: str, max_pages: Optional[int] = None) -> list[dict]:
+async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict: bool = False) -> list[dict]:
+    """``strict`` raises when the service fails or its engines all refuse, so that is not remembered as "nothing found"."""
     base = searxng_url()
     q = (query or "").strip()
     if not base or len(q) < 2:
@@ -48,8 +49,13 @@ async def searxng_search(query: str, max_pages: Optional[int] = None) -> list[di
             try:
                 r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
                 r.raise_for_status()
-                rows = (r.json() or {}).get("results") or []
+                data = r.json() or {}
+                rows = data.get("results") or []
+                if strict and page == 1 and not rows and data.get("unresponsive_engines"):
+                    raise RuntimeError("the search engines did not answer")
             except Exception as exc:
+                if strict and page == 1:
+                    raise
                 logger.warning("searxng page %s failed: %s", page, type(exc).__name__)
                 break
             fresh = 0

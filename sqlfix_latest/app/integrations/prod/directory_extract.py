@@ -194,7 +194,9 @@ def _card_record(card: Node, anchor: Node, base_url: str, base_host: str) -> dic
         if not rec["phone"] and re.search(r"\bphones?\b", cls):
             rec["phone"] = n.get_text() or None
         if not rec["address"] and re.search(r"(^|\s)(adr|[\w-]*address|street-address)(\s|$)", cls) and "address-map" not in cls:
-            rec["address"] = n.get_text() or None
+            # street and town in separate boxes need the comma a reader sees as a line break
+            boxes = [c.get_text() for c in n.children] if not "".join(n.text).strip() else []
+            rec["address"] = (", ".join(b for b in boxes if b) if len(boxes) > 1 else n.get_text()) or None
     return rec
 
 

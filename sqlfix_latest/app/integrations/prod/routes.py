@@ -78,6 +78,12 @@ def is_list_page(title: str, industry: str) -> bool:
     return bool(_LIST_TITLE.search(title) or re.search(rf"\b{word}s\s+(?:in|near)\b", title, re.I))
 
 
+def _names_town(result: dict, city: Optional[str]) -> bool:
+    """Engines drift to other places, so a page is used for a town only when it names that town."""
+    link = str(result.get("link") or "").replace("-", " ").replace("+", " ").replace("%20", " ")
+    return not city or city.lower() in f"{result.get('title') or ''} {result.get('snippet') or ''} {link}".lower()
+
+
 def business(result: dict, industry: str, country: str, region: Optional[str], city: Optional[str]) -> Optional[dict]:
     """One search result as one business, or None. A result counts only when it names one business, shows a phone or an
     email, and mentions the town asked for: a page title alone is not a lead."""
@@ -85,7 +91,7 @@ def business(result: dict, industry: str, country: str, region: Optional[str], c
     if not link.startswith("http") or not title or is_list_page(title, industry):
         return None
     text = f"{title} {result.get('snippet') or ''}"
-    if city and city.lower() not in f"{text} {link.replace('-', ' ')}".lower():
+    if not _names_town(result, city):
         return None
     phone, email = _phone_in(text, country), _EMAIL.search(text)
     if not phone and not email:
@@ -198,9 +204,15 @@ def _paid_search_on() -> bool:
 async def _search(query: str, paid: bool = True) -> list[dict]:
     """Raises when the search service fails, so a failed search is never remembered as an empty one."""
     if searxng_url():
-        rows = await searxng_search(query, 1)
-        if rows or not paid or not _paid_search_on() or not await has_key("serper"):
-            return rows
+        fallback = paid and _paid_search_on()
+        try:
+            rows = await searxng_search(query, 1, strict=True)
+        except Exception:
+            if not fallback or not await has_key("serper"):
+                raise
+        else:
+            if rows or not fallback or not await has_key("serper"):
+                return rows
     return await serper_search(query, 1, strict=True)
 
 
@@ -222,14 +234,21 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         batch, claimed = [] if limit else todo[:size], False
     if not batch:
         return [], False
-    results = await asyncio.gather(*(_search(q) if paid else _search(q, False) for q in batch), return_exceptions=True)
+    # The free service's engines refuse a burst, so it is asked two at a time. The paid one paces itself.
+    gate = asyncio.Semaphore(2 if searxng_url() else len(batch))
+
+    async def ask(q: str) -> list[dict]:
+        async with gate:
+            return await (_search(q) if paid else _search(q, False))
+
+    results = await asyncio.gather(*(ask(q) for q in batch), return_exceptions=True)
     failed = [r for r in results if isinstance(r, BaseException)]
     found, lists = [], []
     for query, rows in zip(batch, results):
         if isinstance(rows, BaseException):
             continue
         got = [b for b in (business(r, industry, country, region, city) for r in rows) if b]
-        lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry)]
+        lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry) and _names_town(r, city)]
         found += got
         await _record_global_coverage(industry, "lane_search", location, query, page_reached=1, raw_found=len(got), unique_new=0, exhausted=True, calls=0 if claimed else 1)
     if failed:
@@ -292,6 +311,12 @@ async def _read_lists(urls: list[str], country: str, region: Optional[str], city
     return rows
 
 
+def _sources(row: dict) -> list[str]:
+    """Where a free row was found. Directory and register rows travel the "osm" lane without coming from OpenStreetMap."""
+    hit = list(row.get("sources_hit") or []) or ["free"]
+    return hit[1:] if len(hit) > 1 and hit[0] == "osm" and "osm" not in (row.get("source_ids") or {}) else hit
+
+
 def _save_owners(sb, owners: list[dict]) -> None:
     """A register's owner reaches a lead already delivered without one. A name read earlier is never replaced."""
     from app.integrations.prod.suppression import drop_removed
@@ -320,7 +345,7 @@ async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
             logger.warning("could not save %s found businesses: %s", len(leads[i:i + 200]), type(exc).__name__)
 
 
-async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str]) -> list[dict]:
+async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = ()) -> list[dict]:
     """State registers, healthcare register, city licences, Companies House, directory sites and OpenStreetMap.
     A route that answered for this industry and place in the last 30 days is not asked again: the bank has its rows."""
     from app.integrations.prod import bulk_orders
@@ -335,18 +360,18 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
 
     rows: list[dict] = []
     try:
-        if await fresh("registers"):
+        if not only and await fresh("registers"):
             registers = await bulk_orders.register_places(industry, country, region, city)
             await remember("registers", len(registers))
             rows += registers
-        wanted = tuple([name for name in FREE_ROUTES if await fresh(name)])
+        wanted = tuple([name for name in (only or FREE_ROUTES) if await fresh(name)])
         if wanted:
             stats: dict = {}
             got = await discover_free(industry, location, only=wanted, stats=stats, budget_seconds=float(os.getenv("LEADX_FREE_DISCOVERY_SECONDS", "90")))
             for name in wanted:
                 if name in stats:
                     await remember(name, int(stats[name].get("rows") or 0), stats[name].get("error"))
-            rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": (r.get("sources_hit") or ["free"])[0], "found_in": list(r.get("sources_hit") or []), "name": r.get("name"),
+            rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": _sources(r)[0], "found_in": _sources(r), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
                       "city": r.get("city"), "region": r.get("state") or region, "owner_name": r.get("owner_name"), "owner_title": r.get("owner_title"),
                       "source_url": r.get("source_url"), "socials": list((r.get("social_links") or {}).values())} for r in got]
@@ -354,6 +379,12 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
         logger.warning("free routes failed: %s", type(exc).__name__)
     await save_to_bank(rows, industry, country)
     return rows
+
+
+async def town_directories(industry: str, country: str, region: str, towns: list[str]) -> list[dict]:
+    """The directories list businesses by town, so an order for a whole state reads its biggest towns. No search key is needed."""
+    pages = await asyncio.gather(*(free_routes(industry, country, region, town, only=("directories",)) for town in towns))
+    return [row for page in pages for row in page]
 
 
 async def paid_connectors(industry: str, country: str, region: Optional[str], city: Optional[str]) -> list[dict]:

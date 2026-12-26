@@ -466,6 +466,20 @@ services:
       api:
         condition: service_healthy
 
+  # Free web search for discovery. Private: only the API and the worker reach it.
+  searxng:
+    image: ${LEADX_SEARXNG_IMAGE:?set an immutable SearXNG image digest}
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set a search service secret}
+      GRANIAN_HOST: 0.0.0.0   # IPv4 only, as the private network is
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [internal, egress]
+    restart: "on-failure:5"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+
   # The only public interface. TLS termination and the public hostname belong here.
   reverse-proxy:
     image: ${LEADX_PROXY_IMAGE:?set an immutable reverse-proxy image digest}
