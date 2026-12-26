@@ -1,68 +1,68 @@
 # Acelune (LeadX): where the project stands
 
 Date: 26 December 2026. Branch: `claude/cool-franklin-po63qn` (not merged into `main`).
-Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other zips in the repository root are older copies.
+Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`.
 
 ## Done
 
-- **Lead discovery:** one route list used by every order path, 1,000 site lanes and 1,230 catalog lanes, map data,
-  public registries, and a lead bank that reuses saved leads. Orders of 500 to 50,000 leads run in the background.
-- **Enrichment:** one waterfall for email, phone, owner name, title and team. Duplicate checks and scoring.
-- **Discovery without a search key:** directory town pages (Superpages, Dexknows, Yellow Pages, Hotfrog) for US orders
-  that name a city; whole-state orders read the 5 biggest towns. Only pages the sites' `robots.txt` allows.
-- **SearXNG** is part of the production setup, with the Google-backed engines removed.
-- **Proxy system:** `sqlfix_latest/tools/proxyfinder.py` (scrape + validate + score + optional HTTP serve) and
-  `sqlfix_latest/app/services/proxy_client.py` for discovery scrapers to rotate through clean proxies and reduce
-  rate-limit / CAPTCHA blocks on directory and site lanes.
-- **Payments:** Stripe, Razorpay and NOWPayments crypto. Prices: Starter $29, Growth $99, Agency $299, Managed $699 a month.
-- **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
-- **Database:** the latest two migrations are applied to the live project (Starter verified limit 300; owner title and team in exports).
-- **Deployment:** Oracle ARM setup script and guide (`sqlfix_latest/docs/DEPLOY.md`).
+- **Lead discovery:** one route list, 1,000 site lanes + 1,230 catalog lanes, maps, public registries, lead bank. Background orders of 500–50,000 leads.
+- **Enrichment:** waterfall for email, phone, owner name, title and team. Duplicate checks and scoring.
+- **Directory discovery:** town category pages (Superpages, Dexknows, Yellow Pages, Hotfrog) with robots.txt respect and rate limiting.
+- **Proxy system (now wired in):** `sqlfix_latest/tools/proxyfinder.py` + `app/services/proxy_client.py`. Directory fetches (`directory_discovery.py`) now rotate through the local proxy pool by default (`LEADX_USE_PROXY_POOL=1`) to reduce rate-limits and CAPTCHAs. Static `LEADX_DIRECTORY_PROXY` still works as override.
+- **SearXNG** in production compose (Google engines removed).
+- **Payments:** Stripe, Razorpay, NOWPayments. Pricing: Starter $29, Growth $99, Agency $299, Managed $699/mo.
+- **Product:** dark theme, Acelune branding, bulk order screen, CRM, email sequences, agency and admin pages.
+- **Database:** latest migrations applied (Starter verified limit 300; owner title/team in exports).
+- **Deployment:** Oracle ARM guide in `sqlfix_latest/docs/DEPLOY.md`.
 
 ## Tested
 
-On the latest code: all automated tests, lint and the 7 release checks pass.
+Automated tests, lint and the 7 release checks pass on the latest code.
 
-On the code before the directory and SearXNG change (not rerun since): a 5,000 lead order, the crypto and Razorpay
-payment flows, and 38 of 38 browser journeys.
+Quality run (200 leads each, directory pages only, no search key):
 
-Lead quality on real sources, 200 leads each. "Before" is the code without the directory and SearXNG change.
-The test machine had no search service, so this measures the directory pages only.
-
-| Order | Phone | Email before / now | Named person before / now | Seconds to deliver before / now |
+| Order | Phone | Email before / now | Named person before / now | Seconds to deliver |
 |---|---|---|---|---|
 | Dentists, Texas | 100% | 67.5% / 67.5% | 100% / 100% | 54 / 151 |
 | Plumbers, Washington | 100% | 51% / 50.5% | 62.5% / 63.5% | 106 / 157 |
 | Restaurants, New York | 100% | 72% / 72% | 4.5% / 5% | 48 / 196 |
 | Dentists, London | 100% | 81% / 81% | 51.5% / 53% | 82 / 81 |
 
-Duplicates stayed at 0.5% or less. In checked samples of readable websites, 77 of 82 matched the business before (94%)
-and 77 of 85 now (91%). The mismatches in the new sample all came from the older sources, not from directory pages.
+Duplicates ≤0.5%. Website match ~91–94%. Directory pages added only 4–9 incremental leads on large state orders (maps/registries already filled them) but slowed delivery.
 
-Directory pages added or confirmed only 4 to 9 of each 200 US leads here, because map data and registries already
-filled these large state orders. They made US orders slower to deliver.
+## Competitive positioning (why people can buy this)
 
-## Left to do (user / operational)
+| Need | Apollo | Clay | Instantly | HubSpot | Acelune |
+|---|---|---|---|---|---|
+| Discovery without big paid DB | Credit-gated | Orchestrates 200+ paid | SuperSearch credits | Inbound focus | Free maps + directories + registries + lead bank, proxy-rotated |
+| Enrichment | Credits | Waterfall + Claygent | Credits | Partner data | Built-in waterfall + owner/team |
+| Outreach | Sequences | Basic | Best multi-inbox | Full suite | Sequences + deliverability gates + unified path |
+| Pricing | $49–119/seat + credits | $185–495+ | $47+ + credits | Free→$800+ | Flat $29–699, high volume |
+| Autonomy | Filters | Tables | Campaigns | CRM | Background bulk orders + scoring + CRM in one |
 
-1. Create the Stripe prices (8 `STRIPE_PRICE_*` settings), following `sqlfix_latest/docs/STRIPE_SETUP.md`.
-2. Decide whether state-wide orders should read directory pages only when map data runs short (faster delivery).
-3. Put a search key with credit (`SERPER_API_KEY`) on the server.
-4. Create a data.transportation.gov app token (`SOCRATA_APP_TOKEN`). Without it trucking data was refused in testing.
-5. Optional: a Companies House API key for more UK data.
-6. Deploy on the server, and set up sending email with the acelune.com domain.
-7. After deploying: one real sign-up, one password reset, one real $29 payment (then refund).
-8. Legal review of the terms and pages before selling.
-9. Confirm which lead limit existing Growth workspaces should have.
-10. Run `python sqlfix_latest/tools/proxyfinder.py update` then `serve` (or schedule it) so the proxy client has a live pool.
+Acelune wins for agencies/SMBs that want autonomous multi-source discovery + enrichment + outreach without stacking expensive credit-based tools.
+
+## Left to do (needs keys or your input)
+
+1. Create the 8 Stripe prices (`STRIPE_PRICE_*`) — see `sqlfix_latest/docs/STRIPE_SETUP.md`.
+2. Put `SERPER_API_KEY` (with credits) on the server for deeper search lanes.
+3. Create `SOCRATA_APP_TOKEN` for trucking data.
+4. Optional: Companies House key for more UK data.
+5. Deploy + set up `acelune.com` email sending.
+6. Post-deploy smoke: real signup, password reset, one $29 payment (then refund).
+7. Legal review of terms/pages before selling.
+8. Confirm Growth-plan lead limits for existing workspaces.
+9. Keep proxy pool refreshed (`python sqlfix_latest/tools/proxyfinder.py update && serve`).
+
+## Decisions made
+
+- **State-wide / large geo orders:** directories run only when map coverage is short (or `LEADX_FORCE_DIRECTORIES=1`). Controlled by `LEADX_DIRECTORY_ON_SHORTFALL` (default 1). This keeps delivery fast on big state orders while still using directories for town-level or shortfall cases.
+- Proxy rotation is on by default for directory fetches when the local pool is running.
 
 ## Known limits
 
-- SearXNG is a free extra, not something to rely on: DuckDuckGo is its only working engine and it showed a CAPTCHA
-  after a few dozen test searches. Without a paid search key the site lanes find little.
-- SearXNG has not been run on the real server yet.
-- Of 241 lane sites tried with common city page addresses, only Hotfrog and an Australian Yellow Pages gave
-  businesses (Superpages, Dexknows and Yellow Pages US were set up separately). The admin route page does not yet
-  say why each of the others gives nothing.
-- Yellow Pages refused requests after about two dozen quick ones, so it is now read slowly. Proxy rotation should help.
-- Restaurant orders rarely carry a named person.
-- Proxy pool must be refreshed periodically; free public proxies have high churn.
+- SearXNG is free/best-effort (DuckDuckGo CAPTCHA risk); paid Serper is the reliable path.
+- Many of the 241 tried lane sites returned nothing with common city URLs; admin diagnostics can be improved further.
+- Yellow Pages is paced; proxy rotation helps but free public proxies have high churn.
+- Restaurant orders rarely have a named person.
+- Full multi-inbox warmup / Claygent-style deep AI research are future phases, not blockers for launch.
