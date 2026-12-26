@@ -71,10 +71,23 @@ def _serve_loop(tool: Path) -> None:
         logger.warning("proxy serve exited: %s", exc)
 
 
+def _autostart_disabled() -> bool:
+    if os.getenv("LEADX_PROXY_AUTOSTART", "1") == "0":
+        return True
+    if os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes"):
+        return True
+    if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        return True
+    # GitHub Actions sets CI=true. Keep pytest/CI on the direct path unless a pool is configured.
+    if os.getenv("CI", "").lower() in ("1", "true", "yes"):
+        return not (os.getenv("PROXY_POOL_URL") or os.getenv("PROXY_POOL_FILE"))
+    return False
+
+
 def ensure_started() -> None:
     """Start serve + background refresh. Idempotent. Called on import and before discovery/enrichment."""
     global _started
-    if os.getenv("LEADX_PROXY_AUTOSTART", "1") == "0":
+    if _autostart_disabled():
         return
     with _lock:
         if _started:

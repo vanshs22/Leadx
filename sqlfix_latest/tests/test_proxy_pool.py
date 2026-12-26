@@ -17,6 +17,7 @@ def test_unconfigured_returns_no_proxy(monkeypatch):
     monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
     assert pp.next_proxy("https://www.yellowpages.com/x") is None
     assert pp.proxy_for_url("https://example.com/") is None
 
@@ -222,6 +223,25 @@ def test_directory_proxy_fetch_redacts_credentials_in_errors(monkeypatch):
     assert result["ok"] is False
     assert "s3cret" not in (result.get("error") or "")
     assert "***:***@" in (result.get("error") or "")
+
+
+def test_ci_and_local_validation_skip_proxy_autostart(monkeypatch):
+    from app.integrations.prod import proxy_autostart as pa
+
+    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("LEADX_PROXY_AUTOSTART", raising=False)
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.delenv("LOCAL_VALIDATION_MODE", raising=False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(pa.sys, "modules", {k: v for k, v in pa.sys.modules.items() if k != "pytest"})
+    assert pa._autostart_disabled() is True
+    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:8099/proxies")
+    assert pa._autostart_disabled() is False
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
+    monkeypatch.setenv("LOCAL_VALIDATION_MODE", "true")
+    assert pa._autostart_disabled() is True
 
 
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
