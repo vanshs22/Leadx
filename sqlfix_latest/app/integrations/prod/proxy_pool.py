@@ -39,6 +39,15 @@ _CF_HTML = re.compile(
     r"attention required|just a moment|challenges\.cloudflare\.com|cf-browser-verification|cf-chl-|challenge-platform",
     re.I,
 )
+_CF_TITLE = re.compile(
+    r"<title>\s*(just a moment\.\.\.|attention required! \| cloudflare)\s*</title>",
+    re.I,
+)
+_CF_INTERSTITIAL = re.compile(
+    r"/cdn-cgi/challenge-platform/|cf-browser-verification|cf-chl-|challenges\.cloudflare\.com",
+    re.I,
+)
+_WAF_SHORT_PAGE = 20000
 _TLS_ERR = re.compile(r"certificate|ssl|tls", re.I)
 _pool: list[str] = []
 _cooldown: dict[str, float] = {}
@@ -167,7 +176,7 @@ def should_proxy_url(url: str) -> bool:
     egress_host = urlparse(egress if "://" in egress else "http://" + egress).hostname if egress else None
     if egress_host and host == egress_host.lower():
         return False
-    if domain_cooling(host):
+    if domain_cooling(host) and not session_rotating():
         return False
     return True
 
@@ -243,6 +252,11 @@ def normalize_proxy_url(addr: str) -> Optional[str]:
 
 def new_session_id() -> str:
     return secrets.token_hex(8)
+
+
+def session_rotating() -> bool:
+    raw = f"{residential_gateway()} {directory_proxy()}".lower()
+    return "{session}" in raw
 
 
 def materialize_proxy(template: str, session: Optional[str] = None) -> Optional[str]:
@@ -404,7 +418,7 @@ def next_proxy(url: str = "") -> Optional[str]:
             host = urlparse(url).hostname or ""
         except Exception:
             return None
-        if host and domain_cooling(host):
+        if host and domain_cooling(host) and not session_rotating():
             return None
         explicit = explicit_proxy_for_url(url)
         if explicit:
@@ -466,15 +480,26 @@ def is_block_status(status: Optional[int]) -> bool:
     return isinstance(status, int) and status in _BLOCK_STATUS
 
 
+def _cf_interstitial(html: str) -> bool:
+    body = html or ""
+    if _CF_TITLE.search(body):
+        return True
+    if len(body) >= _WAF_SHORT_PAGE:
+        return False
+    return bool(_CF_INTERSTITIAL.search(body) or _CF_HTML.search(body))
+
+
 def is_waf_block(status: Optional[int] = None, headers: Optional[dict] = None, html: str = "", error: str = "") -> bool:
     hdrs = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}
     if hdrs.get("cf-mitigated"):
         return True
+    if error and _TLS_ERR.search(error):
+        return True
     body = html or ""
-    if _CF_HTML.search(body):
+    if status == 200:
+        return _cf_interstitial(body)
+    if _CF_HTML.search(body) or _CF_INTERSTITIAL.search(body) or _CF_TITLE.search(body):
         return True
     if isinstance(status, int) and status in (403, 503) and "cloudflare" in hdrs.get("server", ""):
-        return True
-    if error and _TLS_ERR.search(error):
         return True
     return False

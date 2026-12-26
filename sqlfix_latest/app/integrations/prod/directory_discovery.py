@@ -196,7 +196,7 @@ async def fetch_page(url: str) -> Optional[str]:
                     continue
                 res = candidate
                 break
-            if res is None and waf_seen:
+            if res is None and waf_seen and not session_rotating:
                 mark_domain_cooldown(url, "waf")
         except Exception as exc:
             logger.info("directory proxy pool skipped: %s", type(exc).__name__)

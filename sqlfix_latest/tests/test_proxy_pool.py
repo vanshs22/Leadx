@@ -295,6 +295,41 @@ def test_cloudflare_block_detection_and_domain_cooldown(monkeypatch):
     assert pp.next_proxy("https://www.yellowpages.com/x") is None
 
 
+def test_large_200_yellowpages_html_with_challenge_platform_is_not_waf():
+    html = (
+        "<html><head><title>Best 30 Dentists in Austin, TX</title></head><body>"
+        + ("<div class='listing'>Austin Dental</div>" * 800)
+        + "<script src='/cdn-cgi/challenge-platform/h/g/scripts/dummy.js'></script>"
+        + ("x" * 50000)
+        + "</body></html>"
+    )
+    assert len(html) > 20000
+    assert "challenge-platform" in html
+    assert pp.is_waf_block(200, {"server": "cloudflare"}, html, "") is False
+
+
+def test_genuine_cloudflare_interstitial_is_waf():
+    assert pp.is_waf_block(200, {"cf-mitigated": "challenge"}, "<html>ok</html>", "") is True
+    assert pp.is_waf_block(200, {}, "<html><title>Just a moment...</title><body>challenge</body></html>", "") is True
+    assert pp.is_waf_block(403, {}, "<html><title>Attention Required! | Cloudflare</title></html>", "") is True
+    assert pp.is_waf_block(200, {}, "<html><title>Attention Required! | Cloudflare</title></html>", "") is True
+
+
+def test_session_gateway_still_rotates_after_domain_waf(monkeypatch):
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user-session-{session}:s3cret@gate.example:7000")
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.setenv("PROXY_POOL_COOLDOWN", "60")
+    first = pp.next_proxy("https://www.yellowpages.com/x")
+    pp.mark_unhealthy(first, "http_403")
+    pp.mark_domain_cooldown("https://www.yellowpages.com/x", "waf")
+    second = pp.next_proxy("https://www.yellowpages.com/x")
+    third = pp.next_proxy("https://www.yellowpages.com/x")
+    assert first and second and third
+    assert len({first, second, third}) == 3
+    assert all(p.startswith("http://user-session-") and p.endswith("@gate.example:7000") for p in (first, second, third))
+    assert "s3cret" not in pp.redact_proxy(second)
+
+
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     from app.integrations.prod import net_safety as ns
 
