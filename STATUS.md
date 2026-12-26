@@ -15,6 +15,7 @@ Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other z
 - **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
 - **Database:** the latest two migrations are applied to the live project (Starter verified limit 300; owner title and team in exports).
 - **Deployment:** Oracle ARM setup script and guide (`sqlfix_latest/docs/DEPLOY.md`).
+- **Optional proxy finder:** `sqlfix_latest/tools/proxyfinder.py` finds, checks and scores public proxies. LeadX can rotate the clean pool for directory pages, a public SearXNG URL, and site/enrichment fetches when `PROXY_POOL_URL` or `PROXY_POOL_FILE` is set. Empty keeps direct requests.
 
 ## Tested
 
@@ -60,4 +61,5 @@ filled these large state orders. They made US orders slower to deliver.
   businesses (Superpages, Dexknows and Yellow Pages US were set up separately). The admin route page does not yet
   say why each of the others gives nothing.
 - Yellow Pages refused requests after about two dozen quick ones, so it is now read slowly.
+- Proxy rotation is optional and off until `PROXY_POOL_URL` or `PROXY_POOL_FILE` is set. Docker SearXNG stays direct; SearXNG's own engines still talk to DuckDuckGo from the server address.
 - Restaurant orders rarely carry a named person.

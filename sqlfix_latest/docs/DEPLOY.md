@@ -59,5 +59,8 @@ A signup email, a login, a password reset, a lead order, one AI call, one mailbo
 ## 10. Open in steps
 `LEADX_MAX_WORKSPACES=5`, then `25`, then remove the line. Client workspaces of agencies do not count. Take the next step only when Admin > Health shows no failed jobs, few bad leads and nobody waiting for a first lead.
 
+## Optional: proxy finder
+Yellow Pages and SearXNG can refuse or CAPTCHA after a small number of requests. `tools/proxyfinder.py` finds and checks public proxies. After `update`, run `serve` or `export`, then set `PROXY_POOL_URL` (for example `http://127.0.0.1:8099/proxies`) or `PROXY_POOL_FILE`. LeadX then rotates clean proxies for directory pages, a public SearXNG URL, and site/enrichment fetches. Leave both empty to keep today's direct requests. Docker `searxng`, Supabase, and payment APIs stay direct. Usage and caveats: `tools/README.md`.
+
 ## Support
 Admin > Clients > a client > **View as customer** opens their portal read-only for 30 minutes. The reason is kept.

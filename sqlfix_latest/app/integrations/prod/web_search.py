@@ -42,35 +42,60 @@ async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict:
     if not base or len(q) < 2:
         return []
     pages = max_pages or int(os.getenv("LEADX_SEARCH_MAX_PAGES", "3"))
-    out: list[dict] = []
-    seen: set[str] = set()
-    async with httpx.AsyncClient(timeout=float(os.getenv("SEARXNG_TIMEOUT", "30"))) as client:
-        for page in range(1, max(1, pages) + 1):
+    timeout = float(os.getenv("SEARXNG_TIMEOUT", "30"))
+    proxy = None
+    try:
+        from app.integrations.prod.proxy_pool import proxy_for_url
+        proxy = proxy_for_url(base)
+    except Exception as exc:
+        logger.info("searxng proxy pool skipped: %s", type(exc).__name__)
+        proxy = None
+
+    async def _run(use_proxy: Optional[str]) -> list[dict]:
+        out: list[dict] = []
+        seen: set[str] = set()
+        client_kw: dict = {"timeout": timeout}
+        if use_proxy:
+            client_kw["proxy"] = use_proxy
+        async with httpx.AsyncClient(**client_kw) as client:
+            for page in range(1, max(1, pages) + 1):
+                try:
+                    r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
+                    r.raise_for_status()
+                    data = r.json() or {}
+                    rows = data.get("results") or []
+                    if strict and page == 1 and not rows and data.get("unresponsive_engines"):
+                        raise RuntimeError("the search engines did not answer")
+                except Exception as exc:
+                    if strict and page == 1:
+                        raise
+                    logger.warning("searxng page %s failed: %s", page, type(exc).__name__)
+                    break
+                fresh = 0
+                for row in rows:
+                    link = row.get("url") or ""
+                    key = norm_url(link)
+                    if not link.startswith("http") or key in seen:
+                        continue
+                    seen.add(key)
+                    fresh += 1
+                    out.append({"title": row.get("title") or "", "link": link,
+                                "snippet": row.get("content") or "", "engine": row.get("engine") or "searxng"})
+                if not fresh:
+                    break
+        return out
+
+    if proxy:
+        try:
+            return await _run(proxy)
+        except Exception as exc:
             try:
-                r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
-                r.raise_for_status()
-                data = r.json() or {}
-                rows = data.get("results") or []
-                if strict and page == 1 and not rows and data.get("unresponsive_engines"):
-                    raise RuntimeError("the search engines did not answer")
-            except Exception as exc:
-                if strict and page == 1:
-                    raise
-                logger.warning("searxng page %s failed: %s", page, type(exc).__name__)
-                break
-            fresh = 0
-            for row in rows:
-                link = row.get("url") or ""
-                key = norm_url(link)
-                if not link.startswith("http") or key in seen:
-                    continue
-                seen.add(key)
-                fresh += 1
-                out.append({"title": row.get("title") or "", "link": link,
-                            "snippet": row.get("content") or "", "engine": row.get("engine") or "searxng"})
-            if not fresh:
-                break
-    return out
+                from app.integrations.prod.proxy_pool import mark_unhealthy
+                mark_unhealthy(proxy, type(exc).__name__)
+            except Exception as mark_exc:
+                logger.info("proxy cooldown skipped: %s", type(mark_exc).__name__)
+            logger.info("searxng proxy failed; retrying directly")
+    return await _run(None)
 
 
 _serper_state: dict = {}

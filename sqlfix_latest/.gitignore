@@ -25,3 +25,8 @@ browser_journeys.json
 browser_public.json
 browser_responsive.json
 browser_walk.json
+
+# standalone proxy finder runtime files
+proxies.db
+clean.txt
+clean.jsonl

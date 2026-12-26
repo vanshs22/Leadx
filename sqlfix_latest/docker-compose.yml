@@ -65,6 +65,7 @@ services:
     restart: "on-failure:5"
     mem_limit: 1536m
     healthcheck:
+      # Local compose probes /health/live. Production Compose probes /health/ready.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=4)"]
       interval: 15s
       timeout: 5s

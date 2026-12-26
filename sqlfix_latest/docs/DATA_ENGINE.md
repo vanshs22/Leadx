@@ -37,7 +37,7 @@ free discovery (osm lane)  Overture | NPPES | Companies House | directories | OS
 | Blocked by default | bbb.org, manta.com, brownbook.net, chamberofcommerce.com, cylex.us.com, yelp.com | off | Return 401/403 to automated clients or disallow crawling. They are skipped with zero requests instead of tripping the breaker every run. Re-enable one with `LEADX_DIRECTORY_POLICY='{"bbb.org": {"enabled": true}}'` once you have approved access or your own proxy. |
 | Official API lanes | Yelp Fusion, Foursquare, Google Places | off until a key is set | Licensed APIs give the same businesses without scraping; use these instead of the blocked directories. |
 
-`LEADX_DIRECTORY_PROXY` takes one plain egress proxy URL for your own paid proxy account. There is no rotation, no CAPTCHA solving and no fingerprint evasion; if a domain still refuses through the proxy it stays skipped.
+`LEADX_DIRECTORY_PROXY` takes one plain egress proxy URL for your own paid proxy account. There is no rotation, no CAPTCHA solving and no fingerprint evasion; if a domain still refuses through the proxy it stays skipped. Optional rotation uses `PROXY_POOL_URL` or `PROXY_POOL_FILE` from `tools/proxyfinder.py` when `LEADX_DIRECTORY_PROXY` is unset; an empty pool keeps the direct fetch.
 
 ### Streaming flow
 

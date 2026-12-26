@@ -10,7 +10,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 # Never for the live server: local login, logged-in scraping, private network access, second names of the Supabase key, and settings of other programs.
 NOT_LIVE = re.compile(r"^(LOCAL_|LINKEDIN_|INSTAGRAM_)|^(ALLOW_PRIVATE_OUTBOUND|JWT_SECRET|SUPABASE_KEY|SUPABASE_SERVICE_KEY|LEADX_ALLOW_LOGGED_IN_SCRAPING"
-                      r"|LEADX_ENABLE_LINKEDIN_COOKIE_SCRAPER|LEADX_RUNTIME_LI_AT|ENABLE_LINKEDIN|SEARXNG_SECRET|WORKER_HEALTH_FILE|STAGING_TENANT_ID|STRIPE_API_BASE|LEADX_DUCKDB_HOME)$")
+                      r"|LEADX_ENABLE_LINKEDIN_COOKIE_SCRAPER|LEADX_RUNTIME_LI_AT|ENABLE_LINKEDIN|SEARXNG_SECRET|WORKER_HEALTH_FILE|STAGING_TENANT_ID|STRIPE_API_BASE|LEADX_DUCKDB_HOME"
+                      r"|PF_DB|ABUSEIPDB_KEY|IPQS_KEY)$")
 
 
 def test_every_example_setting_reaches_the_production_containers():

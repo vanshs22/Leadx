@@ -14,6 +14,7 @@ Compliance controls (all env):
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
   LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
   LEADX_DIRECTORY_PROXY      one egress proxy URL (your own paid account); plain config, no rotation. Blocked domains stay skipped if they still refuse.
+  PROXY_POOL_URL / PROXY_POOL_FILE  optional clean-proxy pool (tools/proxyfinder.py). Used only when LEADX_DIRECTORY_PROXY is unset. Empty pool = direct fetch.
 DEFAULT_BLOCKED domains refuse polite automated clients (401/403) and are skipped with zero requests unless the
 policy sets {"bbb.org": {"enabled": true}} (approved access or your own proxy).
 No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated.
@@ -147,8 +148,31 @@ async def fetch_page(url: str) -> Optional[str]:
         if proxy:
             res = await _proxy_fetch(url, proxy)
         else:
-            from app.integrations.prod.enricher import fetch_scrapling
-            res = await fetch_scrapling(url)
+            res = None
+            try:
+                from app.integrations.prod.proxy_pool import is_block_status, mark_unhealthy, proxy_for_url
+                tried: set[str] = set()
+                for _ in range(2):
+                    pool_proxy = proxy_for_url(url)
+                    if not pool_proxy or pool_proxy in tried:
+                        break
+                    tried.add(pool_proxy)
+                    candidate = await _proxy_fetch(url, pool_proxy)
+                    status = candidate.get("status")
+                    if candidate.get("ok") and not is_block_status(status):
+                        res = candidate
+                        break
+                    if candidate.get("error") or status is None or is_block_status(status):
+                        mark_unhealthy(pool_proxy, candidate.get("error") or f"http_{status}")
+                        continue
+                    res = candidate
+                    break
+            except Exception as exc:
+                logger.info("directory proxy pool skipped: %s", type(exc).__name__)
+                res = None
+            if res is None:
+                from app.integrations.prod.enricher import fetch_scrapling
+                res = await fetch_scrapling(url)
         _last_hit[domain] = time.monotonic()
     html = res.get("html") or ""
     status = res.get("status")

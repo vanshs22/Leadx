@@ -213,12 +213,64 @@ def _shared_client(host: str = ""):
     return c
 
 
+async def _read_stream(r, max_bytes: int):
+    body = bytearray()
+    async for chunk in r.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > max_bytes:
+            break
+    r._content = bytes(body[:max_bytes])  # noqa: SLF001 - expose .text/.content
+    return r
+
+
+async def _safe_get_via_proxy(url: str, proxy: str, *, timeout: float, max_redirects: int,
+                             max_bytes: int, headers: Optional[dict]):
+    """Same contract as safe_get, through one proxy. Returns (response, error) or (None, None) to fall back."""
+    import httpx
+    from app.integrations.prod.proxy_pool import is_block_status, mark_unhealthy
+
+    current = url
+    try:
+        async with httpx.AsyncClient(proxy=proxy, follow_redirects=False, timeout=timeout) as client:
+            for _ in range(max_redirects + 1):
+                reason = await assert_public_url(current)
+                if reason:
+                    return None, f"blocked:{reason}"
+                async with client.stream("GET", current, headers=headers, timeout=timeout) as r:
+                    if r.status_code in _REDIRECT_CODES and r.headers.get("location"):
+                        current = urljoin(current, r.headers["location"])
+                        continue
+                    await _read_stream(r, max_bytes)
+                    if is_block_status(r.status_code):
+                        mark_unhealthy(proxy, f"http_{r.status_code}")
+                        return None, None
+                    return r, None
+            return None, "too_many_redirects"
+    except Exception as e:
+        mark_unhealthy(proxy, type(e).__name__)
+        return None, None
+
+
 async def safe_get(url: str, *, timeout: float = 20.0, max_redirects: int = 5,
                    max_bytes: int = 2_500_000, headers: Optional[dict] = None):
     """GET with per-hop SSRF validation and a response size cap.
 
     Returns ``(response, error)``; exactly one is None.
     """
+    try:
+        from app.integrations.prod.proxy_pool import proxy_for_url
+        tried: set[str] = set()
+        for _ in range(2):
+            proxy = proxy_for_url(url)
+            if not proxy or proxy in tried:
+                break
+            tried.add(proxy)
+            proxied = await _safe_get_via_proxy(url, proxy, timeout=timeout, max_redirects=max_redirects,
+                                                max_bytes=max_bytes, headers=headers)
+            if proxied != (None, None):
+                return proxied
+    except Exception as exc:
+        logger.info("proxy pool skipped for fetch: %s", type(exc).__name__)
     current = url
     for _ in range(max_redirects + 1):
         reason = await assert_public_url(current)
@@ -230,13 +282,7 @@ async def safe_get(url: str, *, timeout: float = 20.0, max_redirects: int = 5,
                 if r.status_code in _REDIRECT_CODES and r.headers.get("location"):
                     current = urljoin(current, r.headers["location"])
                     continue
-                body = bytearray()
-                async for chunk in r.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > max_bytes:
-                        break
-                r._content = bytes(body[:max_bytes])  # noqa: SLF001 - expose .text/.content
-                return r, None
+                return await _read_stream(r, max_bytes), None
         except Exception as e:  # network errors are data, not crashes
             return None, f"{type(e).__name__}: {e}"[:300]  # type name matters: httpx timeouts have an empty message
     return None, "too_many_redirects"
