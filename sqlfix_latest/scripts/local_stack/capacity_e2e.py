@@ -43,10 +43,15 @@ async def read(leads, *, max_concurrent, **kw):
     return [{**x, "enrichment_ok": True, "owner_name": "Ana Diaz"} for x in leads]
 
 
+async def has_mail(_email):  # the made-up domains must not be looked up in the real DNS
+    await asyncio.sleep(READ_SECONDS)
+    return True
+
+
 if sys.argv[1:] == ["worker"]:
-    from app.integrations.prod import bulk_orders as bo
+    from app.integrations.prod import bulk_orders as bo, verify
     from app.layers import enrichment_layer
-    bo.country_places, bo.register_places, enrichment_layer.enrich = source, none, read
+    bo.country_places, bo.register_places, enrichment_layer.enrich, verify.email_has_mx = source, none, read, has_mail
     sys.argv = ["worker", "--concurrency", "4"]
     from app import worker
     getattr(worker, "main")()

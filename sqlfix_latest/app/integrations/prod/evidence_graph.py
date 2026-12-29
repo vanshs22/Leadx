@@ -42,13 +42,7 @@ def lead_timeline(lead_id, tenant_id=None, limit=100):
     return sorted(events,key=lambda x:x.get('at') or '',reverse=True)[:limit]
 
 
-def record_field_evidence(lead_id: str, fields: dict, *, tenant_id=None, source="leadx", source_url=None, confidence=0.5, metadata=None):
-    """Record every derived field through the evidence graph.
-
-    This is additive and best-effort so evidence persistence never blocks the
-    canonical lead write. Values are individually addressable for UI "why this
-    lead" explanations.
-    """
+def _lineage_rows(lead_id: str, fields: dict, tenant_id, source, source_url, confidence, metadata) -> list[dict]:
     rows=[]
     for field, value in (fields or {}).items():
         if value in (None, "", [], {}):
@@ -57,8 +51,27 @@ def record_field_evidence(lead_id: str, fields: dict, *, tenant_id=None, source=
                      "field_name":str(field),"value_hash":sha256(str(value).encode("utf-8")).hexdigest(),
                      "source":source,"source_url":source_url,"confidence":float(confidence),
                      "metadata":{**(metadata or {}),"value":value}})
+    return rows
+
+
+def _insert(rows: list[dict]) -> list[dict]:
     if not rows: return []
     try:
         return _sb().table("data_lineage").insert(rows).execute().data or rows
     except Exception:
         return rows
+
+
+def record_field_evidence(lead_id: str, fields: dict, *, tenant_id=None, source="leadx", source_url=None, confidence=0.5, metadata=None):
+    """Record every derived field through the evidence graph.
+
+    This is additive and best-effort so evidence persistence never blocks the
+    canonical lead write. Values are individually addressable for UI "why this
+    lead" explanations.
+    """
+    return _insert(_lineage_rows(lead_id, fields, tenant_id, source, source_url, confidence, metadata))
+
+
+def record_leads_evidence(items: list[tuple[str, dict, str]], *, confidence: float) -> list[dict]:
+    """(lead id, fields, source) for many leads, in one insert."""
+    return _insert([row for lead_id, fields, source in items for row in _lineage_rows(lead_id, fields, None, source, None, confidence, None)])

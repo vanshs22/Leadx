@@ -13,12 +13,12 @@ def test_a_guess_never_lands_in_the_email_field(monkeypatch):
     async def guess(lead, field):
         return {"value": "jane.roe@oakdental.com", "confidence": 0.4}
 
-    async def upsert(lead_id, lead):
-        saved[lead_id] = lead
+    async def upsert(items):
+        saved.update(items)
 
     monkeypatch.setattr(job, "_load", lambda tenant, ids: [{"id": "1", "website": "https://oakdental.com"}])
     monkeypatch.setattr("app.layers.enrichment_layer.enrich", enrich)
     monkeypatch.setattr("app.integrations.prod.waterfall_providers.email_pattern_guess", guess)
-    monkeypatch.setattr("app.layers.persistence_layer.upsert_enrichment", upsert)
+    monkeypatch.setattr("app.layers.persistence_layer.upsert_enrichment_batch", upsert)
     asyncio.run(job.run({"tenant_id": "t", "lead_ids": ["1"]}))
     assert not saved["1"].get("email") and saved["1"]["raw_extraction"]["email_guess"] == "jane.roe@oakdental.com"

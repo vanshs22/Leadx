@@ -152,12 +152,12 @@ def test_one_slow_website_does_not_hold_back_the_others(monkeypatch):
                 await asyncio.sleep(0.01)
         return [{**x, "enrichment_ok": True} for x in group]
 
-    async def upsert(lead_id, _lead):
-        saved.append(lead_id)
+    async def upsert(items):
+        saved.extend(lead_id for lead_id, _lead in items)
 
     monkeypatch.setattr(deferred_enrichment, "_load", lambda *a: leads)
     monkeypatch.setattr(enrichment_layer, "enrich", enrich)
-    monkeypatch.setattr(persistence_layer, "upsert_enrichment", upsert)
+    monkeypatch.setattr(persistence_layer, "upsert_enrichment_batch", upsert)
     got = asyncio.run(deferred_enrichment.run({"tenant_id": "t", "lead_ids": [x["id"] for x in leads]}))
     assert got["enriched"] == 20 and saved[-1] == "0"
 
@@ -189,3 +189,33 @@ def test_the_background_search_reads_the_town_directories_in_full(monkeypatch, c
     monkeypatch.setattr(routes, "search_lanes", lambda *a: asyncio.sleep(0, ([], False)))
     asyncio.run(bulk_orders.sweep({"order_id": "1"}))
     assert asked == read
+
+
+def test_a_group_of_read_leads_is_saved_in_a_few_requests_with_the_email_verdict(monkeypatch):
+    from app.integrations.prod import evidence_graph, suppression
+    from app.layers import persistence_layer
+    calls = []
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+
+        def __getattr__(self, name):
+            def call(*args, **_kw):
+                if name in ("upsert", "insert", "update"):
+                    calls.append((self.table, name, args[0]))
+                return self
+            return call
+
+        def execute(self):
+            return SimpleNamespace(data=[])
+
+    sb = SimpleNamespace(table=Query)
+    monkeypatch.setattr(persistence_layer, "get_supabase", lambda: sb)
+    monkeypatch.setattr(evidence_graph, "_sb", lambda: sb)
+    monkeypatch.setattr(suppression, "drop_removed", lambda *a: None)
+    leads = [(str(n), {"owner_name": "Ana Diaz", "email": "ana@oak.com" if n == 0 else None, "enrichment_ok": True}) for n in range(40)]
+    asyncio.run(persistence_layer.upsert_enrichment_batch(leads))
+    assert [(t, op) for t, op, _ in calls] == [("enrichment", "upsert"), ("leads_global", "update"), ("leads_global", "update"), ("data_lineage", "insert")]
+    assert calls[1][2]["email"] == "ana@oak.com" and calls[1][2]["email_status"] and calls[1][2]["email_verified_at"]
+    assert {row["entity_id"] for row in calls[3][2]} == {str(n) for n in range(40)}

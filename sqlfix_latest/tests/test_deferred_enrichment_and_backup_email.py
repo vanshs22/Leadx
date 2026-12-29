@@ -63,10 +63,10 @@ def test_deferred_enrichment_keeps_delivered_contact_when_crawl_fails_or_finds_a
     async def enrich(leads, **kw):
         return [{**x, "enrichment_ok": x["id"] != "fail", "email": f"new@{x['id']}.com", "owner_name": "Ana Diaz"} for x in leads]
 
-    async def save(lead_id, lead):
-        stored[lead_id] = lead
+    async def save(items):
+        stored.update(items)
     monkeypatch.setattr(enrichment_layer, "enrich", enrich)
-    monkeypatch.setattr(persistence_layer, "upsert_enrichment", save)
+    monkeypatch.setattr(persistence_layer, "upsert_enrichment_batch", save)
     out = asyncio.run(de.run({"tenant_id": "t1", "lead_ids": ["good", "dead", "fail", "known", "other-tenant"]}))
     assert out == {"ok": True, "enriched": 2, "failed": 1, "reused": 1, "skipped": 1}
     assert stored["good"]["email"] == "new@good.com" and stored["dead"]["email"] == "hi@dead.com" and "fail" not in stored

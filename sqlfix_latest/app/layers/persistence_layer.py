@@ -327,24 +327,32 @@ async def upsert_enrichment_batch(items: list[tuple[str, dict]]) -> list[dict]:
     await to_async(_save_signals)(items)
     # The lead-keyed upsert above is the idempotent authority.  Additive
     # projections may fail independently without replaying the durable batch.
-    results = []
-    for payload, (_lead_id, _lead) in zip(payloads, items):
+    from app.integrations.prod.contact_state import email_reason
+    sb = get_supabase()
+    updates = []
+    for payload, (_lead_id, lead) in zip(payloads, items):
+        if payload["email"]:  # with the verdict the pipeline computed, as the single-row save does
+            reason = email_reason({**lead, "email": payload["email"]})
+            updates.append(sb.table("leads_global").update({
+                "email": payload["email"], "email_verified_at": datetime.now(timezone.utc).isoformat(),
+                "email_status": reason if reason in ("valid", "probable", "invalid", "disposable") else "unknown",
+            }).eq("id", payload["lead_id"]))
+    blank = [p["lead_id"] for p in payloads if not p["email"]]
+    if blank:
+        updates.append(sb.table("leads_global").update({"email": None}).in_("id", blank))
+    for update in updates:
         try:
-            sb = get_supabase()
-            await aexec(sb.table("leads_global").update({"email": payload["email"]}).eq("id", payload["lead_id"]))
+            await aexec(update)
         except Exception as exc:
             logger.debug("global enrichment projection skipped: %s", type(exc).__name__)
-        try:
-            from app.integrations.prod.evidence_graph import record_field_evidence
-            record_field_evidence(
-                payload["lead_id"],
-                {k: v for k, v in payload.items() if k != "lead_id"},
-                source=payload.get("enrichment_method") or "enrichment", confidence=0.7,
-            )
-        except Exception as exc:
-            logger.debug("enrichment evidence projection skipped: %s", type(exc).__name__)
-        results.append({"lead_id": payload["lead_id"], "ok": True})
-    return results
+    try:
+        from app.integrations.prod.evidence_graph import record_leads_evidence
+        await to_async(record_leads_evidence)(
+            [(p["lead_id"], {k: v for k, v in p.items() if k != "lead_id"}, p.get("enrichment_method") or "enrichment") for p in payloads],
+            confidence=0.7)
+    except Exception as exc:
+        logger.debug("enrichment evidence projection skipped: %s", type(exc).__name__)
+    return [{"lead_id": p["lead_id"], "ok": True} for p in payloads]
 
 
 async def upsert_score_batch(items: list[tuple[str, int, str, str, Optional[dict]]]) -> list[dict]:

@@ -60,17 +60,23 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
     from app.integrations.prod.contact_verification_mesh import verify_email
     from app.integrations.prod.waterfall_providers import email_pattern_guess
     from app.layers.enrichment_layer import enrich
-    from app.layers.persistence_layer import upsert_enrichment
+    from app.layers.persistence_layer import upsert_enrichment_batch
     leads = await asyncio.to_thread(_load, str(payload["tenant_id"]), [str(x) for x in payload.get("lead_ids") or []])
     found = len(leads)
     leads = [x for x in leads if not x.get("_already_read")]
     size = max(1, int(os.getenv("LEADX_DEFERRED_ENRICH_CONCURRENCY", "8")))
     done = failed = 0
-    gate = asyncio.Semaphore(size)
+    gate, saving, ready = asyncio.Semaphore(size), asyncio.Lock(), []
+
+    async def save() -> None:
+        async with saving:  # leads that finish while a save runs go together in the next one
+            batch = ready[:]
+            ready.clear()
+            await upsert_enrichment_batch(batch)
 
     async def one(lead: dict) -> None:
         nonlocal done, failed
-        async with gate:  # a slow website holds one place, not the whole group; each lead is saved as soon as it is read
+        async with gate:  # a slow website holds one place, not the whole group; a read lead is saved without waiting for the others
             before = lead.get("email")
             lead = (await enrich([dict(lead)], max_concurrent=1, use_firecrawl=False))[0]
             if not lead.get("enrichment_ok"):
@@ -84,8 +90,9 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
                 guess = await email_pattern_guess(lead, "email")
                 if guess:
                     lead["raw_extraction"] = {**(lead.get("raw_extraction") or {}), "email_guess": guess["value"]}
-            await upsert_enrichment(str(lead["id"]), lead)
             done += 1
+        ready.append((str(lead["id"]), lead))
+        await save()
 
     await asyncio.gather(*(one(x) for x in leads))
     return {"ok": True, "enriched": done, "failed": failed, "reused": found - len(leads), "skipped": len(payload.get("lead_ids") or []) - found}
