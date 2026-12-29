@@ -236,7 +236,7 @@ def test_smtp_reports_when_a_send_may_have_gone_out(monkeypatch, stage, exc, unc
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def ehlo(self): pass
-        def starttls(self): pass
+        def starttls(self, context=None): pass
         def login(self, *a): pass
         def sendmail(self, *a): raise exc
     monkeypatch.setattr(smtplib, "SMTP", Server)

@@ -13,6 +13,7 @@ import imaplib
 import logging
 import os
 import re
+import ssl
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 
@@ -31,7 +32,7 @@ def configured() -> bool:
 
 def _open(box: dict | None):
     host, port = (box["imap_host"], box.get("imap_port")) if box else (os.environ["IMAP_HOST"], os.getenv("IMAP_PORT"))
-    imap = imaplib.IMAP4_SSL(host, int(port or 993), timeout=30)
+    imap = imaplib.IMAP4_SSL(host, int(port or 993), ssl_context=ssl.create_default_context(), timeout=30)
     imap.login(box["user"] if box else os.environ["IMAP_USER"], box["password"] if box else os.environ["IMAP_PASSWORD"])
     return imap
 

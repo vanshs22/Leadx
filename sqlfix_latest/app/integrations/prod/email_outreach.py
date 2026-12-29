@@ -302,8 +302,7 @@ def send_via_smtp_sync(
         msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html or text or "", "html", "utf-8"))
     handed_over = sent = False
-    # a customer's server must prove who it is
-    verify = {"context": ssl.create_default_context()} if box else {}
+    context = ssl.create_default_context()  # the server must prove who it is before it gets the password
     try:
         if box and box.get("api"):
             from app.integrations.prod import mailboxes
@@ -313,14 +312,14 @@ def send_via_smtp_sync(
         elif use_tls:
             with smtplib.SMTP(host, port, timeout=30) as s:
                 s.ehlo()
-                s.starttls(**verify)
+                s.starttls(context=context)
                 if user and password:
                     s.login(user, password)
                 handed_over = True
                 s.sendmail(from_addr, [to], msg.as_string())
                 sent = True
         else:
-            with smtplib.SMTP_SSL(host, port, timeout=30, **verify) as s:
+            with smtplib.SMTP_SSL(host, port, timeout=30, context=context) as s:
                 if user and password:
                     s.login(user, password)
                 handed_over = True

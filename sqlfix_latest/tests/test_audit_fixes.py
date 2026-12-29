@@ -242,3 +242,22 @@ def test_a_site_closed_to_automated_readers_is_not_read(monkeypatch):
     assert one["error"] == "robots_disallowed" and not one.get("email")
     assert (text, meta["error"]) == ("", "robots_disallowed")
     assert asked and all(u.endswith("/robots.txt") for u in asked)
+
+
+def test_the_inbox_server_must_prove_who_it_is(monkeypatch):
+    import imaplib
+    import ssl
+
+    from app.integrations.prod import imap_inbound
+    seen = {}
+
+    class Server:
+        def __init__(self, host, port, ssl_context=None, timeout=None):
+            seen["tls"] = ssl_context
+
+        def login(self, *a):
+            pass
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", Server)
+    imap_inbound._open({"imap_host": "mail.example.com", "user": "u", "password": "p"})
+    assert seen["tls"].verify_mode == ssl.CERT_REQUIRED and seen["tls"].check_hostname

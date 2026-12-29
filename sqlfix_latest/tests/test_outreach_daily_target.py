@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import email
 import json
+import ssl
 
 import pytest
 
@@ -64,12 +65,13 @@ def test_smtp_sends_headers_and_message_id(monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): return False
         def ehlo(self): ...
-        def starttls(self): ...
+        def starttls(self, context=None): captured["tls"] = context
         def login(self, *a): ...
         def sendmail(self, frm, to, raw): captured["raw"] = raw
 
     monkeypatch.setattr(email_outreach.smtplib, "SMTP", S)
     res = email_outreach.send_via_smtp_sync("a@b.com", "s", "<p>x</p>", "x", unsubscribe_url_value=UNSUB)
+    assert captured["tls"].verify_mode == ssl.CERT_REQUIRED and captured["tls"].check_hostname  # the server must prove who it is
     msg = email.message_from_string(captured["raw"])
     assert msg["List-Unsubscribe"] == f"<{UNSUB}>" and msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     assert res["provider_id"] == msg["Message-ID"]
