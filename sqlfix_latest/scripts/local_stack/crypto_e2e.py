@@ -55,7 +55,7 @@ assert a.post("/billing/create-checkout-session", json={"plan": "growth", "metho
 
 # 1. Nothing is given without a real, full payment of the right price.
 inv = invoice(plan(a, "growth"))
-sent = ok(httpx.get(f"{NP}/__invoice/{inv}")); assert sent["price_amount"] == "99" and sent["ipn_callback_url"].endswith("/billing/webhook/crypto"), sent
+sent = ok(httpx.get(f"{NP}/__invoice/{inv}")); assert sent["price_amount"] == "79" and sent["ipn_callback_url"].endswith("/billing/webhook/crypto"), sent
 pid = payment(inv, "waiting")
 ipn(pid, code=400, secret="wrong")
 assert httpx.post(API + "/billing/webhook/crypto", content="{}").status_code == 400
@@ -70,16 +70,16 @@ print("forged, untrue, small and wrong payments change nothing: ok")
 httpx.post(NP + "/__set", json={"payment_id": pid, "payment_status": "finished"})
 with ThreadPoolExecutor(6) as pool: results = sorted(pool.map(lambda _: ipn(pid), range(6)))
 assert results == ["applied"] + ["duplicate"] * 5, results
-t = tenant(); assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("growth", 1500, 25000, "active") and 27 <= days() <= 31, t
+t = tenant(); assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("growth", 1000, 5000, "active") and 27 <= days() <= 31, t
 s = ok(a.get("/billing/status")); assert s["provider"] == "crypto" and s["subscribed"] and s["cancellation_state"] == "period_end", s
 assert ipn(payment(inv)) == "refund" and notices("billing.refund_needed") == 1 and 27 <= days() <= 31  # the same page paid twice
-assert a.post("/billing/cancel", json={}).status_code == 409 and "Growth plan" in str(ok(a.get("/billing/invoices")))
+assert a.post("/billing/cancel", json={}).status_code == 409 and "Enriched plan" in str(ok(a.get("/billing/invoices")))
 print("a paid month is applied once: ok")
 
 # 3. Renewal adds time; a bigger plan starts now; a smaller one and a card are refused while time is left.
 plan(a, "starter", code=402); plan(a, "growth", method="stripe", code=402); plan(a, "agency", method="razorpay", code=402)
 assert ipn(payment(invoice(plan(a, "growth")))) == "applied" and 57 <= days() <= 62
-year = invoice(plan(a, "agency", "annual")); assert ok(httpx.get(f"{NP}/__invoice/{year}"))["price_amount"] == str(239 * 12)
+year = invoice(plan(a, "agency", "annual")); assert ok(httpx.get(f"{NP}/__invoice/{year}"))["price_amount"] == str(559 * 12)
 old = invoice(plan(a, "growth"))  # opened before the upgrade, paid after it
 assert ipn(payment(year)) == "applied" and tenant()["plan"] == "agency" and 364 <= days() <= 366
 assert ipn(payment(old)) == "refund" and tenant()["plan"] == "agency"
@@ -168,10 +168,10 @@ assert tenant(U)["crypto_paid_until"] is None and (tenant(U)["plan"], tenant(U)[
 print("one paid plan at a time: ok")
 
 # 7. A client of an agency that pays with crypto leaves the agency's pool, and returns to it when the time ends.
-db("PATCH", f"tenants?id=eq.{P['tenant_id']}", json={"plan": "agency", "leads_per_month_limit": 6000})
+db("PATCH", f"tenants?id=eq.{P['tenant_id']}", json={"plan": "agency", "leads_per_month_limit": 4000})
 db("PATCH", f"tenants?id=eq.{T}", json={"plan": "free", "leads_per_month_limit": 100, "crypto_paid_until": None, "parent_tenant_id": P["tenant_id"]})
 assert quota("verified", P["tenant_id"]) == 5900
-assert ipn(payment(invoice(plan(a, "growth")))) == "applied" and quota("verified") == 1500 and quota("verified", P["tenant_id"]) == 6000
+assert ipn(payment(invoice(plan(a, "growth")))) == "applied" and quota("verified") == 1000 and quota("verified", P["tenant_id"]) == 4000
 db("PATCH", f"tenants?id=eq.{T}", json={"crypto_paid_until": "2020-01-01T00:00:00Z"}); nowpayments.sync_due()
 assert quota("verified", P["tenant_id"]) == 5990
 print("agency client pays with crypto: ok")

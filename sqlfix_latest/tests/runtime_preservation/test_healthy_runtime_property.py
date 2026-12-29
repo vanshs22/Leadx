@@ -307,7 +307,7 @@ def test_plan_and_quota_contract_preserves_supported_free_and_paid_plans():
     assert [plan_limit(key) for key in keys] == [10, 25, 1000, 1000, 4000, 1000]
     assert [list_limit(key) for key in keys] == [100, 5000, 5000, 10000, 50000, 10000]
     assert PLAN_RANK["free"] == 0
-    assert PLAN_RANK["agency"] == 3
+    assert (PLAN_RANK["proven"], PLAN_RANK["agency"]) == (3, 4)
     assert LEGACY_PLAN_ALIASES == {"premium": "agency", "enterprise": "agency"}
     assert all({"key", "name", "leads_per_month", "max_children", "allow_tier_b", "exclusive_leads", "research_runs"} <= set(plan) for plan in plans)
 

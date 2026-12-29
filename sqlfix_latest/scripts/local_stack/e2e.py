@@ -385,7 +385,7 @@ def _():
     sub = {"id": "sub_1", "customer": "cus_1", "status": "active", "metadata": {"tenant_id": TB}, "items": {"data": [{"price": {"id": "price_growth_m"}}]}, "current_period_start": int(time.time()), "current_period_end": int(time.time()) + 2592000, "cancel_at_period_end": False}
     body, sig = stripe_event("customer.subscription.created", sub, "evt_fixed_1")
     r = httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig}); assert r.status_code == 200, r.text
-    t = db("GET", f"tenants?id=eq.{TB}&select=plan,billing_status,leads_per_month_limit,list_leads_per_month_limit,stripe_subscription_id")[0]; assert (t["leads_per_month_limit"], t["list_leads_per_month_limit"]) == (1500, 25000), t; assert t["plan"] == "growth" and t["billing_status"] == "active" and t["stripe_subscription_id"] == "sub_1", t
+    t = db("GET", f"tenants?id=eq.{TB}&select=plan,billing_status,leads_per_month_limit,list_leads_per_month_limit,stripe_subscription_id")[0]; assert (t["leads_per_month_limit"], t["list_leads_per_month_limit"]) == (1000, 5000), t; assert t["plan"] == "growth" and t["billing_status"] == "active" and t["stripe_subscription_id"] == "sub_1", t
     r2 = httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig}); assert r2.status_code == 200 and r2.json().get("duplicate") is True, r2.text
     forged = {**sub, "metadata": {"tenant_id": TB, "plan": "agency"}}  # metadata must not grant a plan: the price decides
     body, sig = stripe_event("customer.subscription.updated", forged); httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig})
