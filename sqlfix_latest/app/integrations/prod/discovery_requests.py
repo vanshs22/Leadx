@@ -196,13 +196,27 @@ def hold_reason(sb, tenant_id: str, plan: str | None) -> str | None:
     return "too_many_requests" if len(active) >= MAX_ACTIVE_REQUESTS else None
 
 
-def find_or_create_icp(sb, tenant_id: str, *, vertical: str, geos: list[str], keywords: list[str], offer: str, exclusivity: str = "shared", name: str | None = None) -> str | None:
-    rows = sb.table("icp_profiles").select("id, geo, offer_category, exclusivity").eq("tenant_id", tenant_id).eq("vertical", vertical).eq("active", True).limit(50).execute().data or []
+def insert_icp(sb, row: dict, require_need: bool) -> list[dict]:
+    """Save an audience. Proof is the default in the database, so only False is written."""
+    if require_need:
+        return sb.table("icp_profiles").insert(row).execute().data or []
+    try:
+        return sb.table("icp_profiles").insert({**row, "require_need": False}).execute().data or []
+    except Exception as exc:
+        if "require_need" not in str(exc):
+            raise
+        logger.warning("icp_profiles.require_need is missing; this audience asks for proof until migration 20261230000100 is applied")
+        return sb.table("icp_profiles").insert(row).execute().data or []
+
+
+def find_or_create_icp(sb, tenant_id: str, *, vertical: str, geos: list[str], keywords: list[str], offer: str, exclusivity: str = "shared", name: str | None = None, require_need: bool = True) -> str | None:
+    """``require_need`` False: leads of this audience need no proof and use the verified quota."""
+    rows = sb.table("icp_profiles").select("*").eq("tenant_id", tenant_id).eq("vertical", vertical).eq("active", True).limit(50).execute().data or []
     for row in rows:
-        if (row.get("offer_category") or "").lower() == offer and (row.get("exclusivity") or "shared").lower() == exclusivity and set(row.get("geo") or []) == set(geos):
+        if (row.get("offer_category") or "").lower() == offer and (row.get("exclusivity") or "shared").lower() == exclusivity and ("require_need" not in row or (row["require_need"] is not False) == require_need) and set(row.get("geo") or []) == set(geos):
             return row.get("id")
-    created = sb.table("icp_profiles").insert({"tenant_id": tenant_id, "name": name or f"{vertical} — {', '.join(geos[:2]) or 'search'}", "vertical": vertical, "geo": geos,
-                                               "keywords": keywords, "offer_category": offer, "exclusivity": exclusivity, "active": True}).execute().data or []
+    created = insert_icp(sb, {"tenant_id": tenant_id, "name": name or f"{vertical} — {', '.join(geos[:2]) or 'search'}", "vertical": vertical, "geo": geos,
+                                               "keywords": keywords, "offer_category": offer, "exclusivity": exclusivity, "active": True}, require_need)
     return created[0]["id"] if created else None
 
 

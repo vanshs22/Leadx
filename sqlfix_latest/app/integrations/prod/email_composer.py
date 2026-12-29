@@ -47,6 +47,27 @@ SPAM_WORDS = [
     "unsubscribe now", "dear friend", "this is not spam",
 ]
 
+# Wording that reads as machine-written. A selection adapted from stop-slop (c) Hardik Pandya and avoid-ai-writing (c) Conor Bronsdon,
+# both MIT: see THIRD_PARTY_NOTICES.md.
+AI_TELLS = [
+    "delve", "leverage", "robust", "comprehensive", "cutting-edge", "pivotal", "seamless", "seamlessly", "game-changer", "landscape", "paradigm",
+    "embark", "testament to", "meticulous", "deep dive", "holistic", "actionable", "impactful", "thought leader", "best practices", "synergy",
+    "at its core", "utilize", "serves as", "boasts", "harness", "foster", "elevate", "unleash", "streamline", "empower", "bolster", "spearhead",
+    "revolutionize", "facilitate", "nuanced", "paramount", "world-class", "best-in-class", "state-of-the-art", "here's the thing", "make no mistake",
+    "circle back", "double down", "lean into", "moving forward", "i hope this email finds you well", "i came across your", "in today's",
+]
+_AI_TELL = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, AI_TELLS)) + r")(?![\w-])")
+_AI_SHAPES = (("a long dash", re.compile(r"\u2014|\s--\s")),
+              ("a \"not X, it is Y\" line", re.compile(r"\b(?:not|isn't|aren't) (?:just |only |merely )?[^.?!,]{1,60}, (?:it's|it is|but) ")),
+              ("an unfilled placeholder", re.compile(r"\[(?:your|insert|add|enter|name|company)[^\]]{0,30}\]|\{\{")))
+
+
+def ai_tells(text: str) -> list[str]:
+    """What in this text a reader would take for machine writing. Empty when clean."""
+    low = (text or "").lower().replace("\u2019", "'")
+    return list(dict.fromkeys(_AI_TELL.findall(low))) + [label for label, shape in _AI_SHAPES if shape.search(low)]
+
+
 _MERGE_TAG = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}", re.I)
 _URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 

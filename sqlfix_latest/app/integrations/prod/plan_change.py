@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.core.plans import PLANS, PLAN_LIMITS, list_limit, normalize_plan, plan_limit, plan_rank
+from app.core.plans import PLANS, PLAN_LIMITS, list_limit, normalize_plan, plan_limit, plan_rank, proven_limit
 
 FREE = {"plan": "free", "leads_per_month_limit": PLAN_LIMITS["free"], "list_leads_per_month_limit": list_limit("free"), "allow_tier_b": False, "billing_grace_until": None}
 NO_PENDING = {"pending_plan": None, "pending_leads_per_month_limit": None, "pending_list_leads_per_month_limit": None}
@@ -82,4 +82,11 @@ def plan_change(current: dict[str, Any], plan: str, status: str, *, new_cycle: b
         pass  # the plan stays as it is; outreach is held by the billing status itself
     elif status in {"canceled", "unpaid"}:
         updates.update({**FREE, **NO_PENDING})
+    if "plan" in updates and "proven_leads_per_month_limit" in current:  # NULL: what the plan gives. The rest of a paid month gives its share.
+        updates["proven_leads_per_month_limit"] = None
+        if not new_cycle and plan_rank(updates["plan"]) > plan_rank(current_plan):
+            before = current["proven_leads_per_month_limit"]
+            updates["proven_leads_per_month_limit"] = prorated_upgrade_limit(proven_limit(current_plan) if before is None else int(before), proven_limit(updates["plan"]), period_start, period_end)
+        elif not new_cycle and updates["plan"] == current_plan:
+            del updates["proven_leads_per_month_limit"]  # a repeated event must not give the full month
     return updates

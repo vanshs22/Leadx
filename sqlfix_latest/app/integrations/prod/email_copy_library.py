@@ -35,7 +35,7 @@ COLD_OUTREACH: dict[str, dict[str, str]] = {
     "observation": {
         "angle": "Lead with something specific you noticed. Earns the read.",
         "when": "Default for local businesses where you have a real signal.",
-        "subject": "{{company}} — {{pain}}",
+        "subject": "{{company}}: {{pain}}",
         "body_text": """Hi {{first_name}},
 
 I was looking at {{company}} and noticed {{pain}}.
@@ -53,7 +53,7 @@ Worth a 10-minute call this week to see if it applies to you?
     "proof_first": {
         "angle": "Result up front. Works when the number is strong.",
         "when": "You have a comparable local case study.",
-        "subject": "How a {{city}} business booked 23 more jobs last month",
+        "subject": "An example for {{company}}",
         "body_text": """Hi {{first_name}},
 
 {{proof}}
@@ -164,7 +164,7 @@ PROPOSAL: dict[str, dict[str, str]] = {
     "outcome_led": {
         "angle": "Prices the result, not the deliverable.",
         "when": "Default. Best margin defence.",
-        "subject": "{{company}} — proposal",
+        "subject": "{{company}}: proposal",
         "body_text": """Hi {{first_name}},
 
 Here's what I'd propose for {{company}}.
@@ -205,7 +205,7 @@ Which one do you want to talk through?
     "risk_reversal": {
         "angle": "Removes the objection before it's raised.",
         "when": "Price-sensitive or previously-burned prospects.",
-        "subject": "Proposal for {{company}} — with the risk on us",
+        "subject": "Proposal for {{company}}, with the risk on us",
         "body_text": """Hi {{first_name}},
 
 I suspect you've been sold leads before and they were rubbish. Most are.
@@ -228,7 +228,7 @@ INVOICE: dict[str, dict[str, str]] = {
     "plain": {
         "angle": "Neutral and administrative. Never damages the relationship.",
         "when": "First send, and any invoice under 7 days late.",
-        "subject": "Invoice {{invoice_number}} — {{sender_company}}",
+        "subject": "Invoice {{invoice_number}} from {{sender_company}}",
         "body_text": """Hi {{first_name}},
 
 Invoice {{invoice_number}} for {{amount}} is attached, due {{due_date}}.
@@ -275,7 +275,7 @@ Thanks,
     "final": {
         "angle": "States the consequence once, without threatening.",
         "when": "30+ days past due, after at least one reminder.",
-        "subject": "Invoice {{invoice_number}} — 30 days overdue",
+        "subject": "Invoice {{invoice_number}}: 30 days overdue",
         "body_text": """Hi {{first_name}},
 
 Invoice {{invoice_number}} for {{amount}} is now 30 days overdue.

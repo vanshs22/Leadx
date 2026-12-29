@@ -196,7 +196,7 @@ def _not_wanted(tenant_id: str, subscription_id: str) -> str:
 def grant_pack(link_id: str) -> str:
     link = _call("GET", f"payment_links/{link_id}")
     notes = link.get("notes") if isinstance(link.get("notes"), dict) else {}
-    if link.get("status") != "paid" or not notes.get("tenant_id") or notes.get("kind") not in {"list", "verified"}:
+    if link.get("status") != "paid" or not notes.get("tenant_id") or notes.get("kind") not in {"list", "verified", "proven"}:
         return "ignored"
     added = get_supabase().rpc("leadx_add_lead_pack", {
         "p_tenant_id": notes["tenant_id"], "p_payment_ref": link_id, "p_kind": notes["kind"], "p_leads": int(notes["leads"]),
