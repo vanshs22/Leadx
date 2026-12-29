@@ -155,3 +155,16 @@ def test_a_bulk_lead_with_an_owner_and_a_linked_page_is_looked_up(monkeypatch):
     asyncio.run(de.run({"tenant_id": "t", "lead_ids": ["l1"]}))
 
     assert saved[0][1]["raw_extraction"]["linkedin"]["employees"] == "2-10"
+
+
+def test_the_lookup_never_spends_serper_credits(monkeypatch):
+    from app.integrations.prod import web_search
+
+    async def paid(*args, **kwargs):
+        raise AssertionError("Serper was called")
+
+    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    monkeypatch.delenv("LEADX_SEARCH_PAID_FALLBACK", raising=False)
+    monkeypatch.setattr(web_search, "serper_search", paid)
+
+    assert asyncio.run(li._search("site:linkedin.com/company/glow-med-spa")) == []

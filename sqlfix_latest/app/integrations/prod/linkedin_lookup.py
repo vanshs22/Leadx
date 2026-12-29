@@ -2,7 +2,7 @@
 Owner and company details from LinkedIn pages, as public search results show them.
 
 LinkedIn itself is never requested: it forbids automated reading, so only the title and snippet a search engine
-returns are used. Needs a search service (SEARXNG_URL or a Serper key).
+returns are used. Searches go to the free SearXNG service only (SEARXNG_URL), never to paid Serper.
 """
 from __future__ import annotations
 
@@ -33,9 +33,9 @@ def _named(company: str) -> str:
 
 
 async def _search(query: str, num: int = 5) -> list[dict]:
-    """One SearXNG page (Serper only if SearXNG is empty)."""
-    from app.integrations.prod.web_search import web_search
-    return await web_search(query, max_pages=1)
+    """One free SearXNG page. No paid fallback: this runs for every lead."""
+    from app.integrations.prod.web_search import searxng_search
+    return await searxng_search(query, max_pages=1)
 
 
 def site_company(lead: dict) -> tuple[Optional[str], bool]:
