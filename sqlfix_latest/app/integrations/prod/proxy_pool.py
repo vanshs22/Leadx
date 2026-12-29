@@ -1,17 +1,10 @@
-"""Rotating pool of high-score proxies for discovery and enrichment.
+"""Proxies you supply: a paid rotating gateway, a single directory proxy, your ISP list URL or your own list file.
 
-Auto-starts via proxy_autostart. Only proxies with score >= PROXY_POOL_MIN_SCORE
-(default 70) are accepted. Empty or unreachable pool falls back to direct.
-Internal hosts and paid/API endpoints are never proxied.
-
-The first request that needs a proxy waits for a short, bounded load so a pool
-that is already populated is used immediately. Later refreshes stay non-blocking.
-Authenticated proxy URLs (user:pass@host) are accepted; credentials are masked
-in logs and error text.
+Internal hosts and paid/API endpoints are never proxied. Empty or unreachable lists fall back to direct.
+Authenticated proxy URLs (user:pass@host) are accepted; credentials are masked in logs and error text.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -54,14 +47,12 @@ _cooldown: dict[str, float] = {}
 _domain_cooldown: dict[str, float] = {}
 _index = 0
 _loaded_at = 0.0
-_refresh_task: Optional[asyncio.Task] = None
 _load_lock = threading.Lock()
 
 
 def reset_state() -> None:
-    global _pool, _cooldown, _domain_cooldown, _index, _loaded_at, _refresh_task
+    global _pool, _cooldown, _domain_cooldown, _index, _loaded_at
     _pool, _cooldown, _domain_cooldown, _index, _loaded_at = [], {}, {}, 0, 0.0
-    _refresh_task = None
     try:
         from app.integrations.prod.geonix_client import reset_state as reset_geonix
         reset_geonix()
@@ -95,10 +86,6 @@ def _initial_timeout() -> float:
         return min(10.0, max(0.5, float(os.getenv("PROXY_POOL_LOAD_TIMEOUT", "3"))))
     except ValueError:
         return 3.0
-
-
-def pool_url() -> str:
-    return (os.getenv("PROXY_POOL_URL") or "").strip()
 
 
 def pool_file() -> str:
@@ -184,10 +171,6 @@ def proxy_max_bytes() -> int:
         return 2_000_000
 
 
-def configured() -> bool:
-    return bool(residential_configured() or pool_url())
-
-
 def _offline_run() -> bool:
     if os.getenv("LEADX_PROXY_ROTATION_IN_TESTS", "").lower() in ("1", "true", "yes"):
         return False
@@ -197,15 +180,7 @@ def _offline_run() -> bool:
 
 
 def active() -> bool:
-    if residential_configured():
-        return not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
-    if not _offline_run() and os.getenv("LEADX_PROXY_AUTOSTART", "1") != "0":
-        try:
-            from app.integrations.prod.proxy_autostart import ensure_started
-            ensure_started()
-        except Exception as exc:
-            logger.info("proxy autostart skipped: %s", type(exc).__name__)
-    return configured() and not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
+    return residential_configured() and not _offline_run() and os.getenv("LEADX_PROXY_ROTATION", "1") != "0"
 
 
 def _host_is_internal(host: str) -> bool:
@@ -235,9 +210,6 @@ def should_proxy_url(url: str) -> bool:
     if _host_is_internal(host):
         return False
     if any(host == s or host.endswith("." + s) for s in _API_HOST_SUFFIXES):
-        return False
-    pool_host = urlparse(pool_url()).hostname if pool_url() else None
-    if pool_host and host == pool_host.lower():
         return False
     egress = explicit_egress()
     egress_host = urlparse(egress if "://" in egress else "http://" + egress).hostname if egress else None
@@ -493,18 +465,6 @@ def _load_file(path: str) -> list[str]:
     return _rows_from_payload(stripped.splitlines())
 
 
-def _fetch_url(url: str, timeout: float = 5.0) -> list[str]:
-    import httpx
-    sep = "&" if "?" in url else "?"
-    target = url if "min_score=" in url else f"{url}{sep}min_score={_min_score()}&limit=200"
-    if "ip_type=" not in target:
-        target += "&ip_type=residential,isp,mobile"
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        r = client.get(target)
-        r.raise_for_status()
-        return _rows_from_payload(r.json())
-
-
 def load_now(timeout: Optional[float] = None) -> list[str]:
     global _pool, _loaded_at
     try:
@@ -512,10 +472,6 @@ def load_now(timeout: Optional[float] = None) -> list[str]:
             loaded = _load_file(pool_file())
         elif isp_list_url():
             loaded = _fetch_isp_list(isp_list_url(), timeout=5.0 if timeout is None else timeout)
-        elif residential_gateway() or directory_proxy():
-            loaded = []
-        elif pool_url():
-            loaded = _fetch_url(pool_url(), timeout=5.0 if timeout is None else timeout)
         else:
             loaded = []
         _pool = loaded
@@ -525,10 +481,6 @@ def load_now(timeout: Optional[float] = None) -> list[str]:
         logger.info("proxy pool refresh skipped: %s", type(exc).__name__)
         _loaded_at = time.time()
         return list(_pool)
-
-
-async def refresh() -> list[str]:
-    return await asyncio.to_thread(load_now)
 
 
 def _needs_initial_load() -> bool:
@@ -544,19 +496,8 @@ def _load_initial() -> None:
 
 
 def _schedule_refresh() -> None:
-    global _refresh_task
-    if time.time() - _loaded_at < _ttl() and (_pool or _loaded_at):
-        return
-    if pool_file() or isp_list_url():
+    if time.time() - _loaded_at >= _ttl() and (pool_file() or isp_list_url()):
         load_now()
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    if _refresh_task is not None and not _refresh_task.done():
-        return
-    _refresh_task = loop.create_task(refresh())
 
 
 def _ensure_pool() -> None:
@@ -590,9 +531,7 @@ def next_proxy(url: str = "") -> Optional[str]:
         return materialize_proxy(explicit_egress())
     elif not active():
         return None
-    if residential_configured() and not pool_file() and not isp_list_url() and not explicit_egress():
-        return None
-    if not pool_file() and not isp_list_url() and not pool_url():
+    if not pool_file() and not isp_list_url():
         return None
     if url and not should_proxy_url(url):
         return None

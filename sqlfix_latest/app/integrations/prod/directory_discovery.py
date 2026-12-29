@@ -1,8 +1,4 @@
-"""Free business-directory discovery with always-on good-proxy preference.
-
-On discover_directories the system waits briefly for the proxy pool (score >= 70)
-then uses clean proxies for fetches. If none are ready, it falls back to direct.
-"""
+"""Free business-directory discovery: fetch listing pages, follow pagination, extract businesses."""
 from __future__ import annotations
 
 import asyncio
@@ -400,12 +396,6 @@ async def fill_websites(recs: list[dict]) -> None:
 async def discover_directories(industry: str, location: str, sink: Optional[list] = None) -> list[dict]:
     if os.getenv("LEADX_DIRECTORY_SCRAPING", "1") == "0":
         return []
-    # Ensure good proxies are ready before the first directory fetch
-    try:
-        from app.integrations.prod.proxy_autostart import ensure_ready
-        await asyncio.to_thread(ensure_ready, 20.0)
-    except Exception as exc:
-        logger.info("directory proxy wait skipped: %s", type(exc).__name__)
     cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))
     by_domain: dict[str, list[str]] = {}

@@ -14,7 +14,6 @@ def teardown_function():
 
 
 def test_unconfigured_returns_no_proxy(monkeypatch):
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
     monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
     monkeypatch.delenv("LEADX_RESIDENTIAL_PROXY_URL", raising=False)
@@ -39,7 +38,6 @@ def test_rotates_clean_proxies_from_file(monkeypatch, tmp_path):
     path.write_text("http://1.1.1.1:8080\nhttp://2.2.2.2:8080\n")
     monkeypatch.setenv("PROXY_POOL_FILE", str(path))
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     first = pp.next_proxy("https://www.yellowpages.com/a")
     second = pp.next_proxy("https://www.yellowpages.com/b")
     third = pp.next_proxy("https://www.yellowpages.com/c")
@@ -79,14 +77,6 @@ def test_empty_or_missing_file_falls_back_to_direct(monkeypatch, tmp_path):
     assert pp.next_proxy("https://example.com/") is None
 
 
-def test_unreachable_pool_url_falls_back_to_direct(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:1/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    pp.load_now()
-    assert pp.next_proxy("https://example.com/") is None
-
-
 def test_internal_and_api_hosts_are_never_proxied(monkeypatch, tmp_path):
     path = tmp_path / "clean.txt"
     path.write_text("http://1.1.1.1:8080\n")
@@ -98,75 +88,6 @@ def test_internal_and_api_hosts_are_never_proxied(monkeypatch, tmp_path):
     assert pp.proxy_for_url("https://api.stripe.com/v1/charges") is None
     assert pp.proxy_for_url("https://google.serper.dev/search") is None
     assert pp.proxy_for_url("https://www.yellowpages.com/search") == "http://1.1.1.1:8080"
-
-
-def test_first_url_request_loads_pool_before_choosing_direct(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
-    calls = {"n": 0}
-
-    def fake_fetch(url, timeout=5.0):
-        calls["n"] += 1
-        assert "pool.test" in url
-        return ["http://8.8.8.8:8080"]
-
-    monkeypatch.setattr(pp, "_fetch_url", fake_fetch)
-    assert pp._pool == []
-    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://8.8.8.8:8080"
-    assert calls["n"] == 1
-
-
-def test_first_async_url_request_does_not_race_empty_pool(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
-    monkeypatch.setattr(pp, "_fetch_url", lambda url, timeout=5.0: ["http://9.9.9.9:8080"])
-
-    async def go():
-        return pp.next_proxy("https://www.yellowpages.com/x")
-
-    assert asyncio.run(go()) == "http://9.9.9.9:8080"
-
-
-def test_periodic_refresh_stays_non_blocking_after_first_load(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
-    monkeypatch.setattr(pp, "_fetch_url", lambda url, timeout=5.0: ["http://8.8.8.8:8080"])
-    monkeypatch.setattr(pp, "_ttl", lambda: 5.0)
-    assert pp.next_proxy("https://example.com/") == "http://8.8.8.8:8080"
-    pp._loaded_at = 1.0
-
-    async def slow_refresh():
-        await asyncio.sleep(2)
-        return list(pp._pool)
-
-    monkeypatch.setattr(pp, "refresh", slow_refresh)
-
-    async def go():
-        t0 = asyncio.get_running_loop().time()
-        got = pp.next_proxy("https://example.com/")
-        return got, asyncio.get_running_loop().time() - t0
-
-    got, elapsed = asyncio.run(go())
-    assert got == "http://8.8.8.8:8080"
-    assert elapsed < 0.5
-
-
-def test_unreachable_first_url_load_is_bounded_and_falls_back(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:1/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
-    monkeypatch.setenv("PROXY_POOL_LOAD_TIMEOUT", "0.5")
-    import time
-    t0 = time.time()
-    assert pp.next_proxy("https://example.com/") is None
-    assert time.time() - t0 < 3.0
 
 
 def test_local_validation_mode_keeps_direct_path(monkeypatch, tmp_path):
@@ -183,7 +104,6 @@ def test_authenticated_proxy_urls_keep_credentials_and_redact_logs(monkeypatch, 
     path.write_text("http://user:s3cret@8.8.8.8:8080\nhttp://acct:p%40ss@9.9.9.9:8080\n")
     monkeypatch.setenv("PROXY_POOL_FILE", str(path))
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     first = pp.next_proxy("https://www.yellowpages.com/a")
     second = pp.next_proxy("https://www.yellowpages.com/b")
     assert {first, second} == {
@@ -234,30 +154,10 @@ def test_directory_proxy_fetch_redacts_credentials_in_errors(monkeypatch):
     assert "***:***@" in (result.get("error") or "")
 
 
-def test_ci_and_local_validation_skip_proxy_autostart(monkeypatch):
-    from app.integrations.prod import proxy_autostart as pa
-
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.delenv("LEADX_PROXY_AUTOSTART", raising=False)
-    monkeypatch.setenv("CI", "true")
-    monkeypatch.delenv("LOCAL_VALIDATION_MODE", raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.setattr(pa.sys, "modules", {k: v for k, v in pa.sys.modules.items() if k != "pytest"})
-    assert pa._autostart_disabled() is True
-    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:8099/proxies")
-    assert pa._autostart_disabled() is False
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
-    monkeypatch.setenv("LOCAL_VALIDATION_MODE", "true")
-    assert pa._autostart_disabled() is True
-
-
 def test_session_template_rotates_each_request(monkeypatch):
     monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user-session-{session}:s3cret@gate.example:7000")
     monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     first = pp.next_proxy("https://www.yellowpages.com/a")
     second = pp.next_proxy("https://www.yellowpages.com/b")
     assert first and second and first != second
@@ -266,11 +166,10 @@ def test_session_template_rotates_each_request(monkeypatch):
     assert "{session}" not in first
 
 
-def test_residential_gateway_beats_free_pool(monkeypatch, tmp_path):
+def test_residential_gateway_beats_list_file(monkeypatch, tmp_path):
     path = tmp_path / "clean.txt"
     path.write_text("http://1.1.1.1:8080\n")
     monkeypatch.setenv("PROXY_POOL_FILE", str(path))
-    monkeypatch.setenv("PROXY_POOL_URL", "http://pool.test/proxies")
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
     monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
     got = pp.next_proxy("https://www.yellowpages.com/x")
@@ -299,7 +198,6 @@ def test_isp_proxy_list_parsing_and_tier_priority(monkeypatch, tmp_path):
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
     monkeypatch.setenv("ISP_PROXY_LIST_URL", "http://isp.test/list")
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
     monkeypatch.setattr(pp, "_fetch_isp_list", lambda url, timeout=5.0: ["http://isp:secret@isp.example:8000"])
     monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
@@ -362,7 +260,6 @@ def test_session_gateway_still_rotates_after_domain_waf(monkeypatch):
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     from app.integrations.prod import net_safety as ns
 
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
 
     async def blocked(url):
@@ -371,3 +268,9 @@ def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     monkeypatch.setattr(ns, "assert_public_url", blocked)
     response, error = asyncio.run(ns.safe_get("http://127.0.0.1/"))
     assert response is None and error == "blocked:loopback"
+
+
+def test_no_public_pool_address_is_read(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:8099/proxies")
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    assert not pp.active() and pp.next_proxy("https://www.yellowpages.com/x") is None
