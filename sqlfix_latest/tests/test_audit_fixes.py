@@ -219,3 +219,26 @@ def test_a_group_of_read_leads_is_saved_in_a_few_requests_with_the_email_verdict
     assert [(t, op) for t, op, _ in calls] == [("enrichment", "upsert"), ("leads_global", "update"), ("leads_global", "update"), ("data_lineage", "insert")]
     assert calls[1][2]["email"] == "ana@oak.com" and calls[1][2]["email_status"] and calls[1][2]["email_verified_at"]
     assert {row["entity_id"] for row in calls[3][2]} == {str(n) for n in range(40)}
+
+
+def test_a_site_closed_to_automated_readers_is_not_read(monkeypatch):
+    from app.integrations.prod import enricher, enrichment_mesh
+    asked = []
+
+    async def fetch(url, **kwargs):
+        asked.append(url)
+        return {"ok": True, "html": "User-agent: *\nDisallow: /" if url.endswith("/robots.txt") else "<a href='mailto:a@closed.example'>a</a>"}
+
+    async def public(url):
+        return None
+
+    monkeypatch.setattr(enricher, "fetch_scrapling", fetch)
+    monkeypatch.setattr(enrichment_mesh, "fetch_scrapling", fetch)
+    monkeypatch.setattr(enrichment_mesh, "assert_public_url", public)
+
+    one = asyncio.run(enricher.enrich_one("https://closed.example", use_crawl4ai=False, use_firecrawl=False))
+    text, meta = asyncio.run(enrichment_mesh._fetch_free_site("https://closed.example", use_crawl4ai=False))
+
+    assert one["error"] == "robots_disallowed" and not one.get("email")
+    assert (text, meta["error"]) == ("", "robots_disallowed")
+    assert asked and all(u.endswith("/robots.txt") for u in asked)

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urljoin, urlparse
 
-from app.integrations.prod.enricher import fetch_scrapling, fetch_crawl4ai, _parse_content, _merge_parsed
+from app.integrations.prod.enricher import fetch_scrapling, fetch_crawl4ai, home_allowed, _parse_content, _merge_parsed
 from app.integrations.prod.net_safety import assert_public_url
 from app.integrations.prod.utils import extract_domain, extract_emails, extract_phones, is_valid_email, normalize_phone
 from app.integrations.prod.provider_execution import ProviderCancelled, ProviderExecutionContext, execute_provider
@@ -200,6 +200,8 @@ async def _fetch_free_site(website: str, use_crawl4ai: bool = True) -> tuple[str
     blocked = await assert_public_url(website)
     if blocked:
         return "", {"ok": False, "error": f"blocked:{blocked}"}
+    if not await home_allowed(website):
+        return "", {"ok": False, "error": "robots_disallowed"}
 
     # Keep retries local to the free adapters. A failed fetch must not skip the
     # other adapter, and retry admission is bounded so a lead cannot loop.

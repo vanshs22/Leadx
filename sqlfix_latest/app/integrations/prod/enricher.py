@@ -565,6 +565,17 @@ def _crawl_order(urls: list[str]) -> list[str]:
     return [u for later in (False, True) for flag, u in keyed if flag is later]
 
 
+async def home_allowed(url: str) -> bool:
+    """False when robots.txt closes this address to automated readers: the site is then not read at all."""
+    u = urlparse(url)
+    try:
+        robots = await fetch_scrapling(f"{u.scheme}://{u.netloc}/robots.txt", timeout=8, light=True)
+    except Exception:
+        return True  # robots.txt unreachable: same as no robots.txt
+    disallow = parse_robots(robots.get("html") or "" if robots.get("ok") else "")[0]
+    return robots_allows(u.path or "/", disallow)
+
+
 async def _sitemap_plan(base_url: str) -> tuple[list[str], list[str]]:
     """(robots Disallow patterns, same-domain sitemap URLs matching SECONDARY_HINTS). Sitemap index followed one level, 3 children max."""
     root = f"{urlparse(base_url).scheme}://{urlparse(base_url).netloc}"
@@ -923,6 +934,9 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     empty["website"] = website or empty["website"]
     if not website:
         empty["error"] = "invalid_url"
+        return empty
+    if not await home_allowed(website):
+        empty["error"] = "robots_disallowed"
         return empty
 
     # Fetch the homepage with the fast HTTP scraper and browser/JS scraper in
