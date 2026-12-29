@@ -71,6 +71,7 @@ def build_facts(lead: dict[str, Any], enrichment: Optional[dict], observations: 
         "hours": [str(h) for h in hours if isinstance(h, str)][:7] if isinstance(hours, list) else [hours] if isinstance(hours, str) else [],
         "services": [str(s) for s in enrichment.get("services") or []][:20],
         "conflicts": _conflicts(lead, raw),
+        "linkedin": raw.get("linkedin") or None,
         # a value found elsewhere (listing, search) closes the gap even when the website lacked it
         "gaps": [{"field": f, "reason": r} for f, r in (raw.get("gaps") or {}).items() if not have.get(f)],
         "pages": {"read": crawl.get("pages_crawled") or 0, "failed": len(crawl.get("failed") or []), "skipped": crawl.get("skipped") or 0},

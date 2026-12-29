@@ -39,3 +39,8 @@ def test_disagreeing_owner_and_address_show_both_and_matches_stay_quiet():
         ("owner_name", "John Roe", "Sarah Lee"), ("address", "12 Elm St, Boston MA", "40 Court Street, Boston, 02108")]
     same = build_facts({"owner_name": "Dr. Sarah M. Lee", "address": "40 Court St, Boston MA 02108"}, {"raw_extraction": raw})
     assert same["conflicts"] == []
+
+
+def test_linkedin_details_are_shown():
+    page = {"company_url": "https://www.linkedin.com/company/acme", "employees": "2-10"}
+    assert build_facts({}, {"raw_extraction": {"linkedin": page}})["linkedin"] == page

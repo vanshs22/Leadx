@@ -16,7 +16,7 @@ from app.integrations.prod.field_extract import is_plausible_person
 logger = logging.getLogger("lead_engine.linkedin")
 
 LINKEDIN_COMPANY_RE = re.compile(
-    r"https?://(?:www\.)?linkedin\.com/company/([a-zA-Z0-9\-_%]+)/?",
+    r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/company/([a-zA-Z0-9\-_%]+)/?",  # also uk.linkedin.com
     re.I,
 )
 _OWNS = r"owner|co-?founder|founder|ceo|managing director|managing partner|president|principal|proprietor"
@@ -38,14 +38,44 @@ async def _search(query: str, num: int = 5) -> list[dict]:
     return await web_search(query, max_pages=1)
 
 
-def _extract_company(results: list[dict], company_name: str) -> Optional[dict]:
-    """The company page whose own title carries this business's name."""
+def site_company(lead: dict) -> tuple[Optional[str], bool]:
+    """The company page the business's own website links to, and whether that is certain.
+
+    ``social_urls`` is the full link. ``social_links`` keeps only the last part, which may be a person's page.
+    """
+    for key, certain in (("social_urls", True), ("social_links", False)):
+        links = lead.get(key)
+        link = str(links.get("linkedin") or "") if isinstance(links, dict) else ""
+        match = LINKEDIN_COMPANY_RE.search(link)
+        if match:
+            return f"https://www.linkedin.com/company/{match.group(1)}", True
+        if re.fullmatch(r"[\w\-%]+", link):
+            return f"https://www.linkedin.com/company/{link}", certain
+        if link:
+            return None, False  # a person's page
+    match = LINKEDIN_COMPANY_RE.search(lead.get("linkedin_url") or "")
+    return (f"https://www.linkedin.com/company/{match.group(1)}", True) if match else (None, False)
+
+
+def _field(label: str, text: str) -> Optional[str]:
+    """``Label: value`` in a search snippet; a full stop ends it only after a whole word, so "St. Louis" stays."""
+    match = re.search(rf"\b{label}\s*:\s*(.+?)(?=\s*(?:[;\u00b7|]|(?<=[a-z]{{3}})\.(?:\s|$)|$))", text, re.I)
+    return match.group(1).strip()[:120] if match else None
+
+
+def _extract_company(results: list[dict], company_name: str, slug: Optional[str] = None) -> Optional[dict]:
+    """The result for the page ``slug``, else the company page whose own title carries this business's name."""
     name = _named(company_name)
     for item in results:
-        link = item.get("link") or ""
-        if name and LINKEDIN_COMPANY_RE.search(link) and re.search(name, item.get("title") or "", re.I):
-            size = re.search(r"\b(\d[\d,]*\s*(?:-|\u2013|to)\s*\d[\d,]*|\d[\d,]*\+)\s+employees", item.get("snippet") or "", re.I)
-            return {"company_url": link.split("?")[0].rstrip("/"), "employees": size.group(1) if size else None}
+        link = LINKEDIN_COMPANY_RE.search(item.get("link") or "")
+        if not link:
+            continue
+        if not (link.group(1).lower() == slug.lower() if slug else name and re.search(name, item.get("title") or "", re.I)):
+            continue
+        snippet = item.get("snippet") or ""
+        size = re.search(r"\b(\d[\d,]*\s*(?:-|\u2013|to)\s*\d[\d,]*|\d[\d,]*\+)\s+employees", snippet, re.I)
+        return {"company_url": f"https://www.linkedin.com/company/{link.group(1)}", "employees": size.group(1) if size else None,
+                "industry": _field("Industry", snippet), "headquarters": _field("Headquarters", snippet), "about": snippet[:300] or None}
     return None
 
 
@@ -77,69 +107,65 @@ async def lookup_linkedin_company(
     city: Optional[str] = None,
     website: Optional[str] = None,
     existing_linkedin: Optional[str] = None,
+    people: bool = True,
 ) -> dict[str, Any]:
     """
-    Active lookup:
-    1. If existing_linkedin already a company URL — keep it
-    2. Serper: site:linkedin.com/company "{name}" {city}
-    3. Serper: "{name}" {city} owner OR founder site:linkedin.com/in
+    1. Company page: the one the website links (``existing_linkedin``), else a search for the business's name
+    2. People who run it, unless ``people`` is off
     """
     out: dict[str, Any] = {
         "linkedin_url": None,
         "linkedin_company_id": None,
         "decision_makers": [],
-        "employees": None,
+        "company": None,
         "source": None,
     }
-
-    if existing_linkedin and LINKEDIN_COMPANY_RE.search(existing_linkedin):
-        m = LINKEDIN_COMPANY_RE.search(existing_linkedin)
-        out["linkedin_url"] = existing_linkedin.split("?")[0].rstrip("/")
-        out["linkedin_company_id"] = m.group(1) if m else None
-        out["source"] = "site_html"
-    else:
-        # Active company search
-        loc = city or ""
-        q = f'site:linkedin.com/company "{company_name}"'
-        if loc:
-            q += f" {loc}"
-        found = _extract_company(await _search(q, num=8), company_name)
-        if found:
-            url = found["company_url"]
-            out.update(linkedin_url=url, linkedin_company_id=LINKEDIN_COMPANY_RE.search(url).group(1),
-                       employees=found["employees"], source="search_company")
-
-    # Decision-maker people search
     loc = city or ""
-    people_q = f'"{company_name}" ({loc}) (owner OR founder OR "practice manager" OR director) site:linkedin.com/in'
-    people_results = await _search(people_q, num=10)
-    out["decision_makers"] = _extract_people(people_results, company_name)
+    linked = LINKEDIN_COMPANY_RE.search(existing_linkedin or "")
+    if linked:
+        slug = linked.group(1)
+        found = _extract_company(await _search(f"site:linkedin.com/company/{slug}"), company_name, slug)
+        url = f"https://www.linkedin.com/company/{slug}"
+    else:
+        q = f'site:linkedin.com/company "{company_name}"' + (f" {loc}" if loc else "")
+        found = _extract_company(await _search(q, num=8), company_name)
+        url = found["company_url"] if found else None
+    if url:
+        out.update(linkedin_url=url, linkedin_company_id=url.rsplit("/", 1)[-1], company=found,
+                   source="site_html" if linked else "search_company")
+
+    if people:
+        people_q = f'"{company_name}" ({loc}) (owner OR founder OR "practice manager" OR director) site:linkedin.com/in'
+        out["decision_makers"] = _extract_people(await _search(people_q, num=10), company_name)
 
     return out
 
 
 async def enrich_lead_linkedin(lead: dict) -> dict:
-    """Add the company page, its size and the people who run the business. Safe to call always."""
+    """Add the company page, what its search result says, and who runs the business. Safe to call always."""
     name = lead.get("name") or lead.get("company_name") or ""
     if not name or (os.getenv("LEADX_LINKEDIN_LOOKUP") or "1") == "0":
         return lead
-    # Skip if we already have fresh decision makers
-    if lead.get("decision_makers") and lead.get("linkedin_url"):
+    page, certain = site_company(lead)
+    # Skip if we already have fresh decision makers and the website linked no page to read
+    if not page and lead.get("decision_makers") and lead.get("linkedin_url"):
         return lead
     try:
-        social = lead.get("social_links") if isinstance(lead.get("social_links"), dict) else {}
         data = await lookup_linkedin_company(
             company_name=name,
             city=lead.get("city"),
             website=lead.get("website"),
-            existing_linkedin=social.get("linkedin") or lead.get("linkedin_url"),
+            existing_linkedin=page,
+            people=not lead.get("owner_name"),
         )
         raw = dict(lead.get("raw_extraction") or {})
-        if data.get("linkedin_url"):
+        company = data.get("company")
+        if data.get("linkedin_url") and (company or certain):
+            social = lead.get("social_links") if isinstance(lead.get("social_links"), dict) else {}
             lead["linkedin_url"] = data["linkedin_url"]
             lead["linkedin_company_id"] = data.get("linkedin_company_id")
             lead["social_links"] = {**social, "linkedin": data["linkedin_url"]}
-            raw["linkedin"] = {"company_url": data["linkedin_url"], "employees": data.get("employees")}
+            raw["linkedin"] = company or {"company_url": data["linkedin_url"], "employees": None}
         people = data.get("decision_makers") or []
         if people:
             lead["decision_makers"] = people

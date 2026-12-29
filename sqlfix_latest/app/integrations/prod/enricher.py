@@ -1320,6 +1320,7 @@ async def enrich_batch(
                 lead["booking_platform"] = info.get("booking_platform")
                 lead["services"] = info.get("services") or []
                 lead["social_links"] = info.get("social_links") or {}
+                lead["social_urls"] = info.get("social_urls") or {}
                 lead["owner_name"] = info.get("owner_name") or lead.get("owner_name")
                 lead["decision_makers"] = info.get("decision_makers") or lead.get("decision_makers") or []
                 lead["markdown_summary"] = info.get("markdown_summary")

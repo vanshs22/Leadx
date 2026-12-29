@@ -595,6 +595,7 @@ export interface LeadFacts {
   services: string[];
   gaps: { field: string; reason: string }[];
   conflicts?: { field: string; kept: string; other: string }[];
+  linkedin?: { company_url: string; employees?: string | null; industry?: string | null; headquarters?: string | null; about?: string | null } | null;
   pages: { read: number; failed: number; skipped: number };
   checked_at?: string | null;
 }

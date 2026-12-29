@@ -59,6 +59,16 @@ export function LeadFactsPanel({ facts: f }: { facts: LeadFacts }) {
             </ul>
           </div>
         ) : null}
+        {f.linkedin ? (
+          <div>
+            <h3 className="label">LinkedIn</h3>
+            <p className="mt-1 text-[0.8125rem] text-ink-muted">
+              <a className="link" href={f.linkedin.company_url} target="_blank" rel="noreferrer">Company page</a>
+              {[f.linkedin.employees && `${f.linkedin.employees} employees`, f.linkedin.industry, f.linkedin.headquarters].filter(Boolean).map((x) => ` · ${x}`)}
+            </p>
+            {f.linkedin.about ? <p className="mt-1 text-[0.8125rem] text-ink-muted">{f.linkedin.about}</p> : null}
+          </div>
+        ) : null}
         {f.services.length ? <div><h3 className="label">Services</h3><p className="mt-1 text-[0.8125rem] text-ink-muted">{f.services.join(", ")}</p></div> : null}
         {f.hours.length ? <div><h3 className="label">Opening hours</h3><p className="mt-1 text-[0.8125rem] tabular-nums text-ink-muted">{f.hours.join(", ")}</p></div> : null}
         {f.conflicts?.length ? (

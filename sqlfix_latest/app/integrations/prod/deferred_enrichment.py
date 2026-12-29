@@ -58,7 +58,7 @@ def _load(tenant_id: str, ids: list[str]) -> list[dict]:
 
 async def run(payload: dict[str, Any]) -> dict[str, Any]:
     from app.integrations.prod.contact_verification_mesh import verify_email
-    from app.integrations.prod.linkedin_lookup import enrich_lead_linkedin
+    from app.integrations.prod.linkedin_lookup import enrich_lead_linkedin, site_company
     from app.integrations.prod.waterfall_providers import email_pattern_guess
     from app.layers.enrichment_layer import enrich
     from app.layers.persistence_layer import upsert_enrichment_batch
@@ -87,7 +87,7 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
                 verdict = (await verify_email(lead["email"], allow_paid=False)).get("canonical") or {}
                 if verdict.get("status") in {"invalid", "undeliverable", "disposable", "no_mx_or_unresolved"}:
                     lead["email"] = before  # never replace a delivered address with a dead one
-            if not lead.get("owner_name"):
+            if not lead.get("owner_name") or site_company(lead)[0]:
                 lead = await enrich_lead_linkedin(lead)
             if not lead.get("email") and lead.get("owner_name"):  # kept apart from the email, so outreach never writes to a guess
                 guess = await email_pattern_guess(lead, "email")
