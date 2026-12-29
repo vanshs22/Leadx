@@ -5,10 +5,10 @@
 | Measured on 2026-12-29 | Result |
 |---|---|
 | Orders | 990 of 50 leads, and 10 of 2,000 sent first |
-| All 69,500 leads delivered | 57 seconds (about 1,200 a second) |
-| First lead, middle customer / slowest customer | 28 s / 51 s |
-| Small orders finished | 47 s, before the large ones |
-| All 59,875 websites read | 149 seconds |
+| All 69,500 leads delivered | 63 seconds (about 1,100 a second) |
+| First lead, middle customer / slowest customer | 31 s / 59 s |
+| Small orders finished | 54 s, before the large ones |
+| All 59,808 websites read | 170 seconds |
 | Over quota, outside the search, a business sold twice within 14 days, failed jobs | none |
 | Database size | about 15 KB per delivered lead |
 

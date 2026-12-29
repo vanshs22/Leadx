@@ -1,6 +1,6 @@
 # Acelune (LeadX): where the project stands
 
-Date: 26 December 2026. Branch: `claude/cool-franklin-po63qn` (not merged into `main`).
+Date: 29 December 2026. Branch: `claude/cool-franklin-po63qn` (not merged into `main`).
 Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other zips in the repository root are older copies.
 
 ## Done
@@ -18,30 +18,34 @@ Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other z
 - **Deployment:** Oracle ARM setup script and guide (`sqlfix_latest/docs/DEPLOY.md`).
 - **Added by you, not used by the app yet:** waterfall planner, vertical packs, sample leads, research notes,
   deliverability, cost transparency and CRM polish modules.
+- **Speed:** first leads of a 200-lead US order arrive in 17 to 42 seconds (was about 96 to 99 seconds).
+- **Audit fixes:** mail server certificates are checked before a password is sent; the billing return address is limited
+  to our site; a website closed by `robots.txt` is not read; quoted customers are no longer named as owners.
 - **Removed:** the free public proxy finder, its auto-start and the proxy pool that fed discovery.
 
 ## Tested
 
-On the latest code: all automated tests, lint and the 7 release checks pass.
+On the latest code, on a local copy with stand-in payment and email services: all automated tests and lint, the order
+pipeline run (36 of 36), the program interface run (90 of 90), a load test with 1,000 made-up customers (69,500 leads
+delivered in 63 seconds) and the ranking test. 8 release checks pass; `security_release_gate.py` scores 33 of 34 because
+it reads the development `docker-compose.yml`.
 
-On the code before the directory and SearXNG change (not rerun since): a 5,000 lead order, the crypto and Razorpay
-payment flows, and 38 of 38 browser journeys.
+Browser checks ran before the last three fixes (robots, mail certificates, owner names): 38 of 38 customer steps,
+27 of 27 public-page steps and 246 screen-size checks.
 
-Lead quality on real sources, 200 leads each. "Before" is the code without the directory and SearXNG change.
-The test machine had no search service, so this measures the directory pages only.
+Lead quality on real free sources, without a search key:
 
-| Order | Phone | Email before / now | Named person before / now | Seconds to deliver before / now |
+| Order | Leads | Phone | Email | Named person |
 |---|---|---|---|---|
-| Dentists, Texas | 100% | 67.5% / 67.5% | 100% / 100% | 54 / 151 |
-| Plumbers, Washington | 100% | 51% / 50.5% | 62.5% / 63.5% | 106 / 157 |
-| Restaurants, New York | 100% | 72% / 72% | 4.5% / 5% | 48 / 196 |
-| Dentists, London | 100% | 81% / 81% | 51.5% / 53% | 82 / 81 |
+| Dentists, Texas | 200 | 100% | 67.5% | 100% |
+| Plumbers, Washington | 200 | 100% | 50.5% | 63.5% |
+| Restaurants, New York | 200 | 100% | 72% | 5% |
+| Dentists, London | 200 | 100% | 81% | 53% |
+| Marketing agencies, London | 100 | 99% | 77% | about 21% |
+| Software firms, Austin | 100 | 100% | 79% | about 25% |
 
-Duplicates stayed at 0.5% or less. In checked samples of readable websites, 77 of 82 matched the business before (94%)
-and 77 of 85 now (91%). The mismatches in the new sample all came from the older sources, not from directory pages.
-
-Directory pages added or confirmed only 4 to 9 of each 200 US leads here, because map data and registries already
-filled these large state orders. They made US orders slower to deliver.
+In the two business-to-business orders most emails were shared inboxes (info@, hello@). The businesses' own sites
+confirmed 26 of 38 checkable leads there, against 77 of 85 in the local-business orders.
 
 ## Left to do
 
@@ -54,8 +58,14 @@ filled these large state orders. They made US orders slower to deliver.
 7. After deploying: one real sign-up, one password reset, one real $29 payment (then refund).
 8. Legal review of the terms and pages before selling.
 9. Confirm which lead limit existing Growth workspaces should have.
+10. Get outgoing port 25 opened on the server, or add an email checker key. Without one, only the email's domain is checked.
+11. Run a few orders for each market so the free sample page is not empty.
+12. Make the repository private, change the admin password shared in chat, turn on leaked-password protection in Supabase.
 
 ## Known limits
+
+- Full data export, erasing a contact and closing a workspace have no button in the app: do them on request.
+- The pricing page says Enterprise plans are available, but there is no enterprise plan.
 
 - The Geonix connection has not been run with a real key. Its username format, host and port are not in its public
   docs: compare them with your Geonix dashboard.
