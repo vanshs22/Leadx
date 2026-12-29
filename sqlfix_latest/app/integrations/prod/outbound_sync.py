@@ -105,6 +105,47 @@ async def push_rows(tenant_id: str, assignments: list[dict]) -> None:
         raise RuntimeError(f"google_sheets delivery returned HTTP {r.status_code}")
 
 
+WEBHOOKS = ("webhook", "generic_http", "zapier", "make", "n8n")
+
+
+async def _post_webhook(client: httpx.AsyncClient, cfg: dict, event: str, assignment: dict, lead: dict) -> httpx.Response:
+    url, secret = str(cfg.get("url") or "").strip(), str(cfg.get("secret") or "").strip()
+    if not url:
+        raise ValueError("webhook URL is required")
+    if not secret:
+        raise ValueError("webhook secret is required")
+    reason = await assert_public_url(url)
+    if reason:
+        raise ValueError(f"unsafe webhook URL: {reason}")
+    payload = {"event": event, "timestamp": int(time.time()), "assignment": assignment, "lead": lead}
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    headers = {"content-type": "application/json", "x-leadx-timestamp": str(payload["timestamp"]),
+               "x-leadx-signature": hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()}
+    return await client.post(url, content=body, headers=headers)
+
+
+async def send_update(tenant_id: str, assignments: list[dict]) -> int:
+    """Details found after delivery go to webhooks as ``lead.updated``.
+
+    shortcut: CRMs and Google Sheets are not updated; a second push would add a duplicate record there."""
+    from app.integrations.prod.connectors import _config, select_connection
+    providers = [p for p in await offload(connected_push_providers, tenant_id) if p in WEBHOOKS]
+    sent = 0
+    if not providers or not assignments:
+        return sent
+    leads = await _facts(tenant_id, [str(a["lead_id"]) for a in assignments])
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        for p in providers:
+            selected = await offload(select_connection, tenant_id, p)
+            for a in assignments if selected else []:
+                try:
+                    r = await _post_webhook(client, _config(selected), "lead.updated", a, leads.get(str(a["lead_id"]), {}))
+                    sent += r.status_code < 400
+                except Exception as exc:
+                    logger.warning("lead update not sent provider=%s: %s", p, type(exc).__name__)
+    return sent
+
+
 async def push_assignment(tenant_id:str, assignment_id:str)->dict:
     rows=(await aexec(_sb().table("lead_assignments").select("id,lead_id,tier,stage_id").eq("id",assignment_id).eq("tenant_id",tenant_id).limit(1))).data or []
     if not rows: return {"ok":False,"error":"assignment_not_found"}
@@ -174,18 +215,8 @@ async def push_assignment(tenant_id:str, assignment_id:str)->dict:
                     raise RuntimeError(delivery_result.safe_error_detail or delivery_result.safe_error_code or f"{p} delivery failed")
                 continue
             async with httpx.AsyncClient(timeout=15,follow_redirects=False) as c:
-                if p in ("webhook", "generic_http", "zapier", "make", "n8n"):
-                    url=str(cfg.get("url") or "").strip(); secret=str(cfg.get("secret") or "").strip()
-                    if not url: raise ValueError("webhook URL is required")
-                    if not secret: raise ValueError("webhook secret is required")
-                    reason=await assert_public_url(url)
-                    if reason: raise ValueError(f"unsafe webhook URL: {reason}")
-                    payload={"event":"lead.assigned","timestamp":int(time.time()),"assignment":a,"lead":lead}
-                    body=json.dumps(payload,separators=(",",":"),sort_keys=True)
-                    sig=hmac.new(secret.encode(),body.encode(),hashlib.sha256).hexdigest() if secret else ""
-                    headers={"content-type":"application/json","x-leadx-timestamp":str(payload["timestamp"])}
-                    if sig: headers["x-leadx-signature"]=sig
-                    r=await c.post(url,content=body,headers=headers)
+                if p in WEBHOOKS:
+                    r = await _post_webhook(c, cfg, "lead.assigned", a, lead)
                 elif p == "google_sheets":
                     from app.integrations.prod import google_sheets
                     r = await google_sheets.append(c, selected, cfg, [google_sheets.row(lead, a)])

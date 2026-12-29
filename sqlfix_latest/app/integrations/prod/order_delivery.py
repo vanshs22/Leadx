@@ -71,6 +71,12 @@ async def send(tenant_id: str, lead_ids: list[str]) -> dict[str, Any]:
     return out
 
 
+async def updated(tenant_id: str, lead_ids: list[str]) -> None:
+    """The second website read found more: tell the customer's webhook."""
+    from app.integrations.prod.outbound_sync import send_update
+    await send_update(tenant_id, await asyncio.to_thread(_assignments, tenant_id, lead_ids))
+
+
 def _delivered(order_id: str, after: int | None, no_website: bool) -> list[dict]:
     query = _sb().table("bulk_order_items").select("lead_id,seq").eq("order_id", order_id).eq("state", "delivered")
     if after is not None:

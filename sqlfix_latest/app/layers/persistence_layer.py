@@ -236,7 +236,7 @@ def upsert_enrichment(lead_id:str,lead:dict)->None:
         return
     email = normalize_email(lead.get("email"))
     emails = [e for e in (normalize_email(value) for value in (lead.get("emails") or [])) if e]
-    payload={"lead_id":lead_id,"email":email,"email_valid":bool(email) and lead.get("email_valid") is not False,"emails":emails,"phone_from_web":lead.get("phone_from_web"),"has_booking":bool(lead.get("has_booking") or lead.get("booking_platform")),"booking_platform":lead.get("booking_platform"),"services":lead.get("services") or [],"social_links":lead.get("social_links") or {},"owner_name":lead.get("owner_name") or lead.get("decision_maker_name"),"pitch_line":lead.get("pitch_line"),"intent_score":int(lead.get("intent_score") or 0),"why_now":[str(x) for x in lead.get("why_now") or []],"markdown_summary":(lead.get("markdown_summary") or "")[:4000] or None,"raw_extraction":lead.get("raw_extraction") or {},"enrichment_method":lead.get("enrichment_method"),"enrichment_ok":bool(lead.get("enrichment_ok")),"error":lead.get("enrichment_error"),"extracted_at":datetime.now(timezone.utc).isoformat()}
+    payload={"lead_id":lead_id,"email":email,"email_valid":bool(email) and lead.get("email_valid") is not False,"emails":emails,"phone_from_web":lead.get("phone_from_web"),"has_booking":bool(lead.get("has_booking") or lead.get("booking_platform")),"booking_platform":lead.get("booking_platform"),"services":lead.get("services") or [],"social_links":lead.get("social_links") or {},"owner_name":lead.get("owner_name") or lead.get("decision_maker_name"),"decision_makers":lead.get("decision_makers") or [],"pitch_line":lead.get("pitch_line"),"intent_score":int(lead.get("intent_score") or 0),"why_now":[str(x) for x in lead.get("why_now") or []],"markdown_summary":(lead.get("markdown_summary") or "")[:4000] or None,"raw_extraction":lead.get("raw_extraction") or {},"enrichment_method":lead.get("enrichment_method"),"enrichment_ok":bool(lead.get("enrichment_ok")),"error":lead.get("enrichment_error"),"extracted_at":datetime.now(timezone.utc).isoformat()}
     try:
         sb.table("enrichment").upsert(payload,on_conflict="lead_id").execute()
         # Keep the CRM-facing global projection from retaining a URL as email.
@@ -300,6 +300,7 @@ async def upsert_enrichment_batch(items: list[tuple[str, dict]]) -> list[dict]:
             "booking_platform": lead.get("booking_platform"), "services": lead.get("services") or [],
             "social_links": lead.get("social_links") or {},
             "owner_name": lead.get("owner_name") or lead.get("decision_maker_name"),
+            "decision_makers": lead.get("decision_makers") or [],
             "pitch_line": lead.get("pitch_line"), "intent_score": int(lead.get("intent_score") or 0),
             "why_now": [str(x) for x in lead.get("why_now") or []],
             "markdown_summary": (lead.get("markdown_summary") or "")[:4000] or None,

@@ -155,3 +155,59 @@ async def test_google_sheets_gets_one_write_for_a_group_and_nothing_twice(db, mo
     assert len(writes) == 1 and "valueInputOption=RAW" in writes[0][0]
     assert [r[0] for r in writes[0][1]] == ["Company", "=Oak", "Elm"]
     assert [d["status"] for d in db.store["integration_deliveries"]] == ["delivered", "delivered"]
+
+
+def test_people_from_the_website_and_from_search_are_both_kept():
+    from app.integrations.prod.enricher import _decision_makers
+
+    parsed = {"people": [{"name": "Dr. Ada Oak", "title": "Owner"}, {"name": "Bo Lee", "title": "Hygienist"}],
+              "decision_makers": [{"name": "Ada Oak", "linkedin_url": "https://linkedin.com/in/ada"}, {"name": "Cy Poe", "title": "CEO"}]}
+    got = _decision_makers(parsed)
+    assert [p["name"] for p in got] == ["Dr. Ada Oak", "Cy Poe"] and got[0]["linkedin_url"].endswith("/ada")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second,queued", [(False, [["l1"]]), (True, [])])
+async def test_an_unreadable_website_is_tried_once_more(monkeypatch, second, queued):
+    from app.integrations.prod import deferred_enrichment
+    from app.layers import enrichment_layer
+
+    later, unread, slow_readers = [], [], []
+    monkeypatch.setattr(deferred_enrichment, "_load", lambda t, ids: [{"id": "l1", "website": "https://oak.com"}])
+    monkeypatch.setattr(deferred_enrichment, "_later", lambda t, ids: later.append(ids))
+    monkeypatch.setattr(deferred_enrichment, "_mark_unread", unread.append)
+
+    async def enrich(leads, **kw):
+        slow_readers.append(kw["use_firecrawl"])
+        return [{**leads[0], "enrichment_ok": False}]
+    monkeypatch.setattr(enrichment_layer, "enrich", enrich)
+
+    got = await deferred_enrichment.run({"tenant_id": "t1", "lead_ids": ["l1"], "second": second})
+
+    assert got["failed"] == 1 and later == queued and unread == [["l1"]] and slow_readers == [second]
+
+
+@pytest.mark.asyncio
+async def test_a_step_there_was_no_time_for_is_recorded():
+    from app.integrations.prod import enricher
+
+    async def _owner_search():
+        return "found"
+    skipped: list[str] = []
+    enricher._SKIPPED.set(skipped)
+    token = enricher.set_enrich_budget(0)
+    try:
+        assert await enricher._within_budget(_owner_search(), need=5.0) is None
+    finally:
+        enricher.reset_enrich_budget(token)
+    assert skipped == ["owner_search"]
+
+
+def test_the_fill_report_counts_by_source_and_by_step():
+    from app.api.prod.leads_api import _fill_rates
+
+    rows = [{"leads_global": {"source": "maps"}, "enrichment_method": "crawl+pdf", "enrichment_ok": True, "email": "a@x.com"},
+            {"leads_global": {"source": "maps"}, "enrichment_method": "crawl", "enrichment_ok": False, "owner_name": "Ada"}]
+    got = {(r["kind"], r["name"]): r for r in _fill_rates(rows)}
+    assert got[("source", "maps")] == {"kind": "source", "name": "maps", "leads": 2, "read_pct": 50, "email_pct": 50, "phone_pct": 0, "owner_pct": 50}
+    assert got[("step", "crawl")]["leads"] == 2 and got[("step", "pdf")]["email_pct"] == 100

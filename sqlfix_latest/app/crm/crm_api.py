@@ -871,7 +871,9 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
     if lead_id:
         try:
             from app.integrations.prod.lead_facts import build_facts
-            enriched = (sb.table("enrichment").select("raw_extraction,services,extracted_at").eq("lead_id", str(lead_id)).limit(1).execute().data or [None])[0]
+            enriched = (sb.table("enrichment").select("raw_extraction,services,extracted_at,enrichment_ok").eq("lead_id", str(lead_id)).limit(1).execute().data or [None])[0]
+            if card.get("website"):  # why a contact or owner is missing: not looked yet, not readable, or not published
+                card = {**card, "reading": "looking" if not enriched else "read" if enriched.get("enrichment_ok") else "unreadable"}
             checks = (sb.table("lead_verification_observations").select("contact_value,status").eq("lead_id", str(lead_id))
                       .eq("contact_type", "email").order("verified_at", desc=True).limit(20).execute().data or [])
             facts = build_facts(card, enriched, checks)

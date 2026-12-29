@@ -311,6 +311,9 @@ def firecrawl_self_hosted_url() -> str:
 _ENRICH_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("leadx_enrich_deadline", default=None)
 
 
+_SKIPPED: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar("leadx_enrich_skipped", default=None)
+
+
 def set_enrich_budget(seconds: float):
     """Give the current context `seconds` to enrich; returns a token for reset_enrich_budget."""
     return _ENRICH_DEADLINE.set(time.monotonic() + max(0.0, float(seconds)))
@@ -328,14 +331,19 @@ def _time_left() -> float:
 async def _within_budget(coro, *, need: float, keep: float = 3.0, default=None):
     """Run an optional stage only when `need` seconds remain; cap it so `keep` seconds are left to return the result."""
     left = _time_left()
+    skipped, step = _SKIPPED.get(), getattr(coro, "__name__", "step").strip("_")
     if left < need:
         coro.close()
+        if skipped is not None:
+            skipped.append(step)
         return default
     if left == float("inf"):
         return await coro
     try:
         return await asyncio.wait_for(coro, timeout=max(1.0, left - keep))
     except asyncio.TimeoutError:
+        if skipped is not None:
+            skipped.append(step)
         return default
 
 
@@ -429,6 +437,25 @@ def _extract_structured_contacts(content: str) -> tuple[list[str], list[str]]:
                 stack.extend(item)
 
     return emails[:20], phones[:5]
+
+
+_LEADER = re.compile(r"(?i)\b(owner|founder|ceo|president|principal|proprietor|partner|director|manager)\b")
+OWNER_EXTRA_PAGES = 4
+
+
+def _join_people(*groups) -> list[dict]:
+    """One entry a person across pages and sources; a later one only fills what the earlier one lacks."""
+    people: dict[str, dict] = {}
+    for p in (x for group in groups for x in group or []):
+        have = people.setdefault(re.sub(r"^dr\.?\s+|,.*$", "", str(p.get("name") or "").lower()), dict(p))
+        have.update({k: v for k, v in p.items() if v and not have.get(k)})
+    return list(people.values())[:60]
+
+
+def _decision_makers(parsed: dict) -> list[dict]:
+    """The people on the website who decide, plus those a search named."""
+    leaders = [p for p in parsed.get("people") or [] if _LEADER.search(str(p.get("title") or ""))]
+    return _join_people(leaders, parsed.get("decision_makers"))[:10]
 
 
 def _pick_owner(people: list[dict], company: str = "") -> Optional[str]:
@@ -720,7 +747,9 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
         if wave is not core and wave is not profiles and tasks:
             known = [await asyncio.to_thread(_parse_content, html or "", base_url), *(facts for _, _, facts in done_rows() if facts)]
             if any(k.get("email") for k in known) and any(k.get("phone_from_web") for k in known):
-                break
+                if any(k.get("owner_name") for k in known):
+                    break
+                wave = wave[:OWNER_EXTRA_PAGES]  # only the owner is still missing: a few more pages, not all of them
         asked.update(wave)
         batch = [asyncio.ensure_future(one(u)) for u in wave]
         tasks += batch
@@ -867,12 +896,7 @@ def _merge_parsed(base: dict, extra: dict) -> dict:
     base["booking_platform"] = base.get("booking_platform") or extra.get("booking_platform")
     base["social_links"] = {**(base.get("social_links") or {}), **(extra.get("social_links") or {})}
     base["services"] = list(dict.fromkeys((base.get("services") or []) + (extra.get("services") or [])))
-    key_of = lambda p: re.sub(r"^dr\.?\s+|,.*$", "", str(p.get("name") or "").lower())
-    people = {key_of(p): dict(p) for p in base.get("people") or []}
-    for p in extra.get("people") or []:
-        have = people.setdefault(key_of(p), dict(p))
-        have.update({k: v for k, v in p.items() if v and not have.get(k)})
-    base["people"] = list(people.values())[:60]
+    base["people"] = _join_people(base.get("people"), extra.get("people"))
     base["owner_name"] = _pick_owner(base["people"], " ".join({urlparse(str(p.get("page") or "")).netloc for p in base["people"]})) or base.get("owner_name") or extra.get("owner_name")
     for key in ("social_urls", "business_jsonld"):  # first page wins, later pages fill what it lacks
         base[key] = {**(extra.get(key) or {}), **(base.get(key) or {})}
@@ -922,6 +946,8 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     """
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("external_lead_generation")
+    skipped: list[str] = []  # steps left out for lack of time; the second pass runs them
+    _SKIPPED.set(skipped)
     empty = {
         "website": website,
         "email": None, "email_valid": None, "emails": [],
@@ -1041,7 +1067,7 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
                 parsed['email'] = parsed['emails'][0]
                 parsed['email_valid'] = is_valid_email(parsed['email'])
             if fallback.get('decision_makers'):
-                parsed['decision_makers'] = fallback['decision_makers']
+                parsed['decision_makers'] = _join_people(parsed.get('decision_makers'), fallback['decision_makers'])
                 if not parsed.get('owner_name'):
                     parsed['owner_name'] = fallback['decision_makers'][0].get('name')
             parsed['social_links'] = {**(parsed.get('social_links') or {}), **(fallback.get('social_links') or {})}
@@ -1204,9 +1230,10 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
         "services": (profile.get("services") or {}).get("value") or parsed.get("services") or [],
         "social_links": parsed.get("social_links") or {},
         "owner_name": parsed.get("owner_name"),
-        "decision_makers": parsed.get("decision_makers") or [],
+        "decision_makers": _decision_makers(parsed),
         "markdown_summary": (md or "")[:4000] or None,
-        "raw_extraction": {**parsed, "field_provenance": prov, "profile": profile, "acquisition": {k: v for k, v in meta.items() if k != "attempts"}},  # persisted in enrichment.raw_extraction
+        "skipped_steps": skipped,
+        "raw_extraction": {**parsed, "skipped_steps": skipped, "field_provenance": prov, "profile": profile, "acquisition": {k: v for k, v in meta.items() if k != "attempts"}},  # persisted in enrichment.raw_extraction
         "profile": profile,
         "field_provenance": prov,
         "acquisition": meta,

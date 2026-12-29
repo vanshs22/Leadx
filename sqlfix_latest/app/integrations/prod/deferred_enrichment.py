@@ -7,6 +7,7 @@ social links, extra contacts and buying signals within a minute or two instead o
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 from typing import Any
@@ -56,6 +57,26 @@ def _load(tenant_id: str, ids: list[str]) -> list[dict]:
     return out
 
 
+SECOND_PASS_AFTER = 6 * 3600  # a site that was down or blocking is often back by then
+
+
+def _later(tenant_id: str, lead_ids: list[str]) -> None:
+    from app.integrations.prod import jobs
+    jobs.enqueue("leads.enrich_deferred", {"tenant_id": tenant_id, "lead_ids": lead_ids, "second": True}, tenant_id=tenant_id,
+                 delay_seconds=SECOND_PASS_AFTER, priority=-3, created_by="second-pass",
+                 idempotency_key=f"second:{tenant_id}:{hashlib.sha1(','.join(lead_ids).encode()).hexdigest()}")
+
+
+def _mark_unread(lead_ids: list[str]) -> None:
+    """So the customer sees "could not read" and not an endless "still looking". An existing record is left as it is."""
+    from app.memory.supabase_client import get_supabase
+    try:
+        get_supabase().table("enrichment").upsert([{"lead_id": i, "enrichment_ok": False, "error": "website could not be read"} for i in lead_ids],
+                                                  on_conflict="lead_id", ignore_duplicates=True).execute()
+    except Exception as exc:
+        logger.warning("could not mark unread websites: %s", type(exc).__name__)
+
+
 async def run(payload: dict[str, Any]) -> dict[str, Any]:
     from app.integrations.prod.contact_verification_mesh import verify_email
     from app.integrations.prod.linkedin_lookup import enrich_lead_linkedin, site_company
@@ -64,10 +85,13 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
     from app.layers.persistence_layer import upsert_enrichment_batch
     leads = await asyncio.to_thread(_load, str(payload["tenant_id"]), [str(x) for x in payload.get("lead_ids") or []])
     found = len(leads)
-    leads = [x for x in leads if not x.get("_already_read")]
+    second = bool(payload.get("second"))  # the later, slower try: unreadable sites and steps there was no time for
+    if not second:
+        leads = [x for x in leads if not x.get("_already_read")]
     size = max(1, int(os.getenv("LEADX_DEFERRED_ENRICH_CONCURRENCY", "8")))
     done = failed = 0
     gate, saving, ready = asyncio.Semaphore(size), asyncio.Lock(), []
+    again, unread, gained = [], [], []
 
     async def save() -> None:
         async with saving:  # leads that finish while a save runs go together in the next one
@@ -79,9 +103,13 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
         nonlocal done, failed
         async with gate:  # a slow website holds one place, not the whole group; a read lead is saved without waiting for the others
             before = lead.get("email")
-            lead = (await enrich([dict(lead)], max_concurrent=1, use_firecrawl=False))[0]
+            known = (lead.get("email"), lead.get("owner_name"))
+            lead = (await enrich([dict(lead)], max_concurrent=1, use_firecrawl=second))[0]
             if not lead.get("enrichment_ok"):
                 failed += 1  # keep what was delivered; a failed crawl must not blank it
+                if lead.get("website"):
+                    again.append(str(lead["id"]))
+                    unread.append(str(lead["id"]))
                 return
             if lead.get("email") and lead["email"] != before:
                 verdict = (await verify_email(lead["email"], allow_paid=False)).get("canonical") or {}
@@ -94,8 +122,19 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
                 if guess:
                     lead["raw_extraction"] = {**(lead.get("raw_extraction") or {}), "email_guess": guess["value"]}
             done += 1
+            if (lead.get("raw_extraction") or {}).get("skipped_steps") and not (lead.get("email") and lead.get("owner_name")):
+                again.append(str(lead["id"]))
+            if second and ((lead.get("email") and lead["email"] != known[0]) or (lead.get("owner_name") and lead["owner_name"] != known[1])):
+                gained.append(str(lead["id"]))
         ready.append((str(lead["id"]), lead))
         await save()
 
     await asyncio.gather(*(one(x) for x in leads))
+    if unread:
+        await asyncio.to_thread(_mark_unread, unread)
+    if again and not second:
+        await asyncio.to_thread(_later, str(payload["tenant_id"]), sorted(again))
+    if gained:
+        from app.integrations.prod import order_delivery
+        await order_delivery.updated(str(payload["tenant_id"]), gained)
     return {"ok": True, "enriched": done, "failed": failed, "reused": found - len(leads), "skipped": len(payload.get("lead_ids") or []) - found}

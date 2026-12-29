@@ -1848,6 +1848,34 @@ async def list_routes():
     return {"routes": await route_status()}
 
 
+def _fill_rates(rows: list[dict]) -> list[dict]:
+    """Share of read websites that gave an email, phone and owner: by where the lead was found and by the step that read it."""
+    totals: dict[tuple[str, str], list[int]] = {}
+    for r in rows:
+        names = [("source", str((r.get("leads_global") or {}).get("source") or "unknown"))]
+        names += [("step", s) for s in dict.fromkeys(str(r.get("enrichment_method") or "none").split("+"))]
+        got = (1, bool(r.get("enrichment_ok")), bool(r.get("email")), bool(r.get("phone_from_web")), bool(r.get("owner_name")))
+        for key in names:
+            totals[key] = [a + b for a, b in zip(totals.get(key, [0] * 5), got)]
+    return [{"kind": kind, "name": name, "leads": n, "read_pct": round(100 * ok / n), "email_pct": round(100 * email / n),
+             "phone_pct": round(100 * phone / n), "owner_pct": round(100 * owner / n)}
+            for (kind, name), (n, ok, email, phone, owner) in sorted(totals.items(), key=lambda kv: (kv[0][0], -kv[1][0]))]
+
+
+@router.get("/admin/fill-rates")
+def fill_rates():
+    """What the last 5,000 website reads actually filled in, to find the weak sources and steps."""
+    from app.memory.supabase_client import get_supabase
+    sb, rows = get_supabase(), []
+    for start in range(0, 5000, 1000):
+        page = sb.table("enrichment").select("enrichment_method,enrichment_ok,email,phone_from_web,owner_name,leads_global(source)") \
+            .order("extracted_at", desc=True).range(start, start + 999).execute().data or []
+        rows += page
+        if len(page) < 1000:
+            break
+    return {"rows": _fill_rates(rows), "sample": len(rows)}
+
+
 def _age_days(at: Any) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(str(at).replace("Z", "+00:00"))).total_seconds() / 86400
 
