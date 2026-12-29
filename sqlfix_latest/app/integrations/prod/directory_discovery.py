@@ -14,6 +14,7 @@ Compliance controls (all env):
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
   LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
   LEADX_DIRECTORY_PROXY      one egress proxy URL (your own paid account); plain config, no rotation. Blocked domains stay skipped if they still refuse.
+  GEONIX_API_KEY             builds that URL from a Geonix residential package when LEADX_DIRECTORY_PROXY is empty
 DEFAULT_BLOCKED domains refuse polite automated clients (401/403) and are skipped with zero requests unless the
 policy sets {"bbb.org": {"enabled": true}} (approved access or your own proxy).
 No CAPTCHA solving or fingerprint evasion: a blocked domain is skipped, not defeated.
@@ -31,6 +32,7 @@ from urllib import robotparser
 from urllib.parse import quote_plus, urlsplit
 
 from app.integrations.prod.directory_extract import parse_detail_page, parse_directory_page
+from app.integrations.prod import geonix_client
 from app.integrations.prod.industry_terms import canonical
 from app.integrations.prod.web_search import norm_url, web_search
 
@@ -114,16 +116,26 @@ async def _robots_ok(url: str, domain: str) -> bool:
 
 
 async def _proxy_fetch(url: str, proxy: str) -> dict:
+    """GET through the proxy. Redirects are followed by hand: same site only, public address and robots checked each hop."""
     import httpx
     from app.integrations.prod.net_safety import assert_public_url
-    if await assert_public_url(url):
-        return {"ok": False}
+    domain = _registrable(_domain(url))
     try:
         async with httpx.AsyncClient(timeout=25, headers={"User-Agent": _UA}, proxy=proxy, follow_redirects=False) as c:
-            r = await c.get(url)
-        return {"ok": r.status_code < 400, "html": r.text if r.status_code < 400 else "", "status": r.status_code}
+            for _ in range(4):
+                if await assert_public_url(url):
+                    break
+                r = await c.get(url)
+                location = r.headers.get("location")
+                if not (300 <= r.status_code < 400 and location):
+                    ok = r.status_code < 300
+                    return {"ok": ok, "html": r.text if ok else "", "status": r.status_code}
+                url = str(r.url.join(location))
+                if _registrable(_domain(url)) != domain or not await _robots_ok(url, domain):
+                    break
+        return {"ok": False}
     except Exception as e:
-        return {"ok": False, "error": str(e)[:100]}
+        return {"ok": False, "error": type(e).__name__}  # the message could carry the proxy address
 
 
 async def fetch_page(url: str) -> Optional[str]:
@@ -143,7 +155,7 @@ async def fetch_page(url: str) -> Optional[str]:
         delay = _last_hit.get(domain, 0) + wait - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        proxy = os.getenv("LEADX_DIRECTORY_PROXY")
+        proxy = os.getenv("LEADX_DIRECTORY_PROXY") or await asyncio.to_thread(geonix_client.gateway_url)
         if proxy:
             res = await _proxy_fetch(url, proxy)
         else:
