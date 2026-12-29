@@ -673,14 +673,14 @@ def durable_identity(*, request_id: str | None = None, requested: int = 0, mode:
     }
 
 
-def reserve_request_quota(sb, *, reservation_id: str, tenant_id: str, request_id: str, amount: int, settlement_key: str) -> dict[str, Any]:
+def reserve_request_quota(sb, *, reservation_id: str, tenant_id: str, request_id: str, amount: int, settlement_key: str, kind: str = "verified") -> dict[str, Any]:
     """Reserve quota before provider work; compatible with Task 2 installs."""
     amount = max(0, int(amount or 0))
     try:
         response = sb.rpc("leadx_reserve_discovery_quota", {
             "p_reservation_id": reservation_id, "p_tenant_id": tenant_id,
             "p_request_id": request_id, "p_requested": amount,
-            "p_settlement_key": settlement_key,
+            "p_settlement_key": settlement_key, **({"p_kind": kind} if kind != "verified" else {}),
         }).execute()
         data = getattr(response, "data", None)
         if isinstance(data, dict) and "ok" in data:
@@ -691,6 +691,8 @@ def reserve_request_quota(sb, *, reservation_id: str, tenant_id: str, request_id
         logging.getLogger("lead_engine.discovery_runtime").warning(
             "quota reservation RPC unavailable error=%s", type(exc).__name__
         )
+        if kind != "verified":
+            return {"ok": False, "reason": "reservation_unavailable"}  # the fallbacks below only know the verified quota
     # Legacy installs may not have quota_reservations at all. Keep the
     # reservation durable in usage_log so client requests can still be approved
     # and settled without pretending the additive ledger exists.

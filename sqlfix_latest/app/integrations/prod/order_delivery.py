@@ -141,6 +141,9 @@ async def ready(payload: dict) -> dict:
     counts = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_receipt", {"p_order_id": order["id"]}).execute())).data or {}
     title = f"Your {order['vertical']} leads are ready"
     body = f"{order['delivered']} leads delivered."
+    shown = [f"{counts[k]} with {word}" for k, word in (("with_phone", "a phone"), ("with_email", "an email"), ("with_owner", "an owner name")) if counts.get(k)]
+    if shown:
+        body += f" {', '.join(shown)}."
     if counts.get("filled_in"):
         body += f" {counts['filled_in']} websites read for emails and owners."
     if order["delivered"] < order["requested"]:

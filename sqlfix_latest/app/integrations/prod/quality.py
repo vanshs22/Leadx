@@ -356,10 +356,23 @@ def check_exclusivity_conflict(
 
 
 @to_async
-def quota_remaining(tenant_id: str) -> int:
-    """Verified leads left this month."""
+def quota_remaining(tenant_id: str, icp_id: Optional[str] = None, offer: Optional[str] = None) -> int:
+    """Leads left this month in the quota that this audience uses."""
+    from app.integrations.prod.quota import quota, request_kind
+    sb = get_supabase()
+    return quota(sb, tenant_id)[request_kind(sb, tenant_id, icp_id, offer)]["left"]
+
+
+def _assignment_kind(sb: Any, tenant_id: str, request_id: Optional[str], gated: bool) -> str:
+    """Which quota pays for this lead. A request keeps the quota it reserved, even if its audience changed since."""
     from app.integrations.prod.quota import quota
-    return quota(get_supabase(), tenant_id)["verified"]["left"]
+    if request_id:
+        row = (sb.table("discovery_requests").select("*").eq("id", str(request_id)).eq("tenant_id", str(tenant_id)).limit(1).execute().data or [{}])[0]
+        if row.get("reservation_id"):
+            held = (sb.table("quota_reservations").select("*").eq("id", str(row["reservation_id"])).limit(1).execute().data or [{}])[0]
+            return held.get("kind") or "verified"
+        return "verified"
+    return "proven" if gated and "proven" in quota(sb, tenant_id) else "verified"
 
 
 async def _tenant_exclusivity_entitled(tenant_id: str) -> bool:
@@ -606,6 +619,8 @@ async def assign_lead(
     # reserved slot instead of claiming a second generic tenant slot. Direct
     # pipeline assignments continue using the normal tenant reservation.
     try:
+        quota_kind = await asyncio.to_thread(_assignment_kind, sb, tenant_id, discovery_request_id, bool(needs))
+        kind_param = {"p_kind": quota_kind} if quota_kind != "verified" else {}  # sent only when a database without the third quota never sees it
         if discovery_request_id:
             reserved = (await aexec(sb.rpc("consume_tenant_discovery_slot", {
                 "p_tenant_id": tenant_id,
@@ -615,7 +630,7 @@ async def assign_lead(
         else:
             reserved = (await aexec(sb.rpc("reserve_tenant_lead_slot", {
                 "p_tenant_id": tenant_id,
-                "p_tier": (tier or "A").upper(),
+                "p_tier": (tier or "A").upper(), **kind_param,
             }))).data
         if reserved is not True:
             if run_slot_claimed:
@@ -680,6 +695,8 @@ async def assign_lead(
             "discovery_request_id": discovery_request_id,
             "assignment_idempotency_key": assignment_key,
         }
+        if quota_kind != "verified":
+            assignment_payload["quota_kind"] = quota_kind  # a credit goes back to this quota
         if existing_assignment_id:
             updated = (await aexec(
                 sb.table("lead_assignments").update(assignment_payload)
@@ -699,7 +716,7 @@ async def assign_lead(
                     })))
                 else:
                     (await aexec(sb.rpc("release_tenant_lead_slot", {
-                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper()
+                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper(), **kind_param
                     })))
                 if run_slot_claimed:
                     (await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id})))
@@ -771,7 +788,7 @@ async def assign_lead(
                     }))
                 else:
                     await aexec(sb.rpc("release_tenant_lead_slot", {
-                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper(),
+                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper(), **kind_param,
                     }))
                 if run_slot_claimed:
                     await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id}))
@@ -792,7 +809,7 @@ async def assign_lead(
                     }))
                 else:
                     await aexec(sb.rpc("release_tenant_lead_slot", {
-                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper(),
+                        "p_tenant_id": tenant_id, "p_tier": (tier or "A").upper(), **kind_param,
                     }))
                 if run_slot_claimed:
                     await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id}))

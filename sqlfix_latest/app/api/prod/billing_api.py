@@ -323,7 +323,7 @@ def _stripe_pack(ctx: TenantContext, pack: str) -> str:
 def _grant_stripe_pack(session: dict[str, Any]) -> bool:
     """Add a pack once its money has arrived. A bank payment completes the session first and pays later, with its own event."""
     data = session.get("metadata") or {}
-    if session.get("payment_status") != "paid" or not data.get("tenant_id") or data.get("kind") not in {"list", "verified"}:
+    if session.get("payment_status") != "paid" or not data.get("tenant_id") or data.get("kind") not in {"list", "verified", "proven"}:
         return False
     return bool(_sb().rpc("leadx_add_lead_pack", {
         "p_tenant_id": data["tenant_id"], "p_payment_ref": session["id"], "p_kind": data["kind"], "p_leads": int(data["leads"]),
@@ -590,7 +590,7 @@ async def stripe_webhook(request: Request):
             tenant_id = rows[0]["id"] if rows else None
         if tenant_id:
             event_created = int(event.get("created") or 0)
-            current_rows = (await aexec(_sb().table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_event_created,stripe_current_period_start,pending_plan,pending_leads_per_month_limit,crypto_paid_until").eq("id", tenant_id).limit(1))).data or []
+            current_rows = (await aexec(_sb().table("tenants").select("*").eq("id", tenant_id).limit(1))).data or []
             current = current_rows[0] if current_rows else {}
             if int(current.get("stripe_event_created") or 0) > event_created:
                 await release_event_on_failure()

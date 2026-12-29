@@ -9,30 +9,37 @@ from typing import Any
 
 # Prices are USD a month (annual: a month, billed yearly) and crypto charges them; for a card, the price id at Stripe or Razorpay is what is charged.
 # leads_per_month: verified leads (website read, contacts checked, scored). list_leads_per_month: list leads from open data (bulk orders).
+# proven_leads_per_month: verified leads with a dated proof that they need what the customer sells (also in leadx_plan_proven in the database).
+# The keys starter and growth are shown as Direct and Enriched.
 PLANS: dict[str, dict[str, Any]] = {
     "free": {
-        "name": "Free", "price_monthly": 0, "price_annual": 0, "leads_per_month": 10, "list_leads_per_month": 100, "max_children": 0,
+        "name": "Free", "price_monthly": 0, "price_annual": 0, "leads_per_month": 10, "list_leads_per_month": 100, "proven_leads_per_month": 3, "max_children": 0,
         "allow_tier_b": False, "exclusive_leads": False, "research_runs": 10,
         "stripe_env_keys": {},
     },
     "starter": {
-        "name": "Starter", "price_monthly": 29, "price_annual": 23, "leads_per_month": 300, "list_leads_per_month": 5000, "max_children": 0,
+        "name": "Direct", "price_monthly": 19, "price_annual": 15, "leads_per_month": 25, "list_leads_per_month": 5000, "proven_leads_per_month": 3, "max_children": 0,
         "allow_tier_b": False, "exclusive_leads": False, "research_runs": 50,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_STARTER_MONTHLY", "annual": "STRIPE_PRICE_STARTER_ANNUAL"},
     },
     "growth": {
-        "name": "Growth", "price_monthly": 99, "price_annual": 79, "leads_per_month": 1500, "list_leads_per_month": 25000, "max_children": 5,
+        "name": "Enriched", "price_monthly": 79, "price_annual": 63, "leads_per_month": 1000, "list_leads_per_month": 5000, "proven_leads_per_month": 10, "max_children": 5,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 300,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_GROWTH_MONTHLY", "annual": "STRIPE_PRICE_GROWTH_ANNUAL"},
     },
+    "proven": {
+        "name": "Proven", "price_monthly": 249, "price_annual": 199, "leads_per_month": 1000, "list_leads_per_month": 10000, "proven_leads_per_month": 400, "max_children": 5,
+        "allow_tier_b": True, "exclusive_leads": True, "research_runs": 600,
+        "stripe_env_keys": {"monthly": "STRIPE_PRICE_PROVEN_MONTHLY", "annual": "STRIPE_PRICE_PROVEN_ANNUAL"},
+    },
     "agency": {
-        "name": "Agency", "price_monthly": 299, "price_annual": 239, "leads_per_month": 6000, "list_leads_per_month": 100000, "max_children": 25,
+        "name": "Agency", "price_monthly": 699, "price_annual": 559, "leads_per_month": 4000, "list_leads_per_month": 50000, "proven_leads_per_month": 1500, "max_children": 25,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 1500,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_AGENCY_MONTHLY", "annual": "STRIPE_PRICE_AGENCY_ANNUAL"},
     },
     # Verified requests of this plan wait for an operator, who runs and reviews them.
     "managed": {
-        "name": "Managed", "price_monthly": 699, "price_annual": 559, "leads_per_month": 1000, "list_leads_per_month": 25000, "max_children": 0,
+        "name": "Managed", "price_monthly": 999, "price_annual": 799, "leads_per_month": 1000, "list_leads_per_month": 10000, "proven_leads_per_month": 400, "max_children": 0,
         "allow_tier_b": True, "exclusive_leads": True, "research_runs": 1500, "operator_reviewed": True,
         "stripe_env_keys": {"monthly": "STRIPE_PRICE_MANAGED_MONTHLY", "annual": "STRIPE_PRICE_MANAGED_ANNUAL"},
     },
@@ -43,14 +50,16 @@ LEAD_PACKS: dict[str, dict[str, Any]] = {
     "list_5000": {"name": "5,000 list leads", "kind": "list", "leads": 5000, "USD": 25, "INR": 1999},
     "verified_100": {"name": "100 verified leads", "kind": "verified", "leads": 100, "USD": 15, "INR": 1249},
     "verified_500": {"name": "500 verified leads", "kind": "verified", "leads": 500, "USD": 65, "INR": 5499},
+    "proven_100": {"name": "100 proven leads", "kind": "proven", "leads": 100, "USD": 99, "INR": 8299},
+    "proven_500": {"name": "500 proven leads", "kind": "proven", "leads": 500, "USD": 399, "INR": 33499},
 }
 
 LEGACY_PLAN_ALIASES = {"premium": "agency", "enterprise": "agency"}
-PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "agency": 3, "managed": 4}
+PLAN_RANK = {"free": 0, "starter": 1, "growth": 2, "proven": 3, "agency": 4, "managed": 5}
 # This version identifies the catalog used to display and enforce entitlements.
 # Price IDs remain environment values; the catalog never invents customer-facing
 # prices when a Stripe mapping is pending.
-PLAN_CATALOG_VERSION = "2026-12-25.v2"
+PLAN_CATALOG_VERSION = "2026-12-30.v3"
 PLAN_CATALOG_STATUS = "active"
 PLAN_LIMITS = {k: int(v["leads_per_month"]) for k, v in PLANS.items()}
 PLAN_ENV_KEYS = {(plan, interval): env for plan, spec in PLANS.items() for interval, env in spec["stripe_env_keys"].items()}
@@ -67,7 +76,7 @@ def catalog_snapshot(value: str | None, interval: str | None = None, price_id: s
         "plan": plan,
         "name": PLANS[plan]["name"],
         "interval": normalized_interval,
-        "limits": {"leads_per_month": plan_limit(plan), "list_leads_per_month": list_limit(plan), "research_runs": int(PLANS[plan]["research_runs"])},
+        "limits": {"leads_per_month": plan_limit(plan), "list_leads_per_month": list_limit(plan), "proven_leads_per_month": proven_limit(plan), "research_runs": int(PLANS[plan]["research_runs"])},
         "features": {
             "max_children": int(PLANS[plan]["max_children"]),
             "allow_tier_b": bool(PLANS[plan]["allow_tier_b"]),
@@ -105,6 +114,15 @@ def list_limit(value: str | None) -> int:
     return int(plan_spec(value)["list_leads_per_month"])
 
 
+def proven_limit(value: str | None) -> int:
+    return int(plan_spec(value)["proven_leads_per_month"])
+
+
+def needs_proof_by_default(value: str | None) -> bool:
+    """Whether a new audience asks for proven leads when the customer did not choose."""
+    return proven_limit(value) >= 100
+
+
 def plan_rank(value: str | None) -> int:
     return PLAN_RANK[normalize_plan(value)]
 
@@ -128,7 +146,7 @@ def exclusive_leads_entitled(value: str | None, settings: dict[str, Any] | None 
 def public_plans() -> list[dict[str, Any]]:
     return [
         {"key": key, "name": spec["name"], "leads_per_month": spec["leads_per_month"],
-         "list_leads_per_month": spec["list_leads_per_month"], "price_monthly": spec["price_monthly"], "price_annual": spec["price_annual"], "operator_reviewed": spec.get("operator_reviewed", False),
+         "list_leads_per_month": spec["list_leads_per_month"], "proven_leads_per_month": spec["proven_leads_per_month"], "price_monthly": spec["price_monthly"], "price_annual": spec["price_annual"], "operator_reviewed": spec.get("operator_reviewed", False),
          "max_children": spec["max_children"], "allow_tier_b": spec["allow_tier_b"],
          "exclusive_leads": spec.get("exclusive_leads", False), "research_runs": spec["research_runs"],
          "catalog_version": PLAN_CATALOG_VERSION, "status": PLAN_CATALOG_STATUS,
