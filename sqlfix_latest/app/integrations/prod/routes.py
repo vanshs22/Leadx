@@ -345,9 +345,10 @@ async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
             logger.warning("could not save %s found businesses: %s", len(leads[i:i + 200]), type(exc).__name__)
 
 
-async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = ()) -> list[dict]:
+async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = (), budget: Optional[float] = None) -> list[dict]:
     """State registers, healthcare register, city licences, Companies House, directory sites and OpenStreetMap.
-    A route that answered for this industry and place in the last 30 days is not asked again: the bank has its rows."""
+    A route that answered for this industry and place in the last 30 days is not asked again: the bank has its rows.
+    ``budget`` is a shorter wait for an order that is ready to deliver: a source it cuts off is not remembered, so it is asked again."""
     from app.integrations.prod import bulk_orders
     from app.integrations.prod.free_discovery import discover_free
     location = place(country, region, city)
@@ -367,9 +368,9 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
         wanted = tuple([name for name in (only or FREE_ROUTES) if await fresh(name)])
         if wanted:
             stats: dict = {}
-            got = await discover_free(industry, location, only=wanted, stats=stats, budget_seconds=float(os.getenv("LEADX_FREE_DISCOVERY_SECONDS", "90")))
+            got = await discover_free(industry, location, only=wanted, stats=stats, budget_seconds=budget or float(os.getenv("LEADX_FREE_DISCOVERY_SECONDS", "90")))
             for name in wanted:
-                if name in stats:
+                if name in stats and not (budget and stats[name].get("timed_out")):
                     await remember(name, int(stats[name].get("rows") or 0), stats[name].get("error"))
             rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": _sources(r)[0], "found_in": _sources(r), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
@@ -381,9 +382,9 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
     return rows
 
 
-async def town_directories(industry: str, country: str, region: str, towns: list[str]) -> list[dict]:
+async def town_directories(industry: str, country: str, region: str, towns: list[str], *, budget: Optional[float] = None) -> list[dict]:
     """The directories list businesses by town, so an order for a whole state reads its biggest towns. No search key is needed."""
-    pages = await asyncio.gather(*(free_routes(industry, country, region, town, only=("directories",)) for town in towns))
+    pages = await asyncio.gather(*(free_routes(industry, country, region, town, only=("directories",), budget=budget) for town in towns))
     return [row for page in pages for row in page]
 
 

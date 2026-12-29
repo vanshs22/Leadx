@@ -44,7 +44,7 @@ export default function PublicSamplePage() {
       }
       const data = await res.json();
       setLeads(data.leads || []);
-      setMsg(`Here are ${data.count || 0} sample leads for ${vertical} in ${geo}.`);
+      setMsg(data.count ? `Here are ${data.count} sample leads for ${vertical} in ${geo}.` : `No checked leads for ${vertical} in ${geo} yet. Start free and order them.`);
     } catch (e: any) {
       setMsg(e.message || "Could not load sample");
     } finally {

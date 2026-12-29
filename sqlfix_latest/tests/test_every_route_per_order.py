@@ -28,7 +28,7 @@ def test_first_page_mixes_every_source_and_keeps_the_map_offset(monkeypatch):
         rows[500]["postcode"] = "98101"
         return rows[offset:offset + limit]
 
-    async def free(*a):
+    async def free(*a, **k):
         return [{"id": "r1", "source": "wa_contractors", "name": "Register one", "phone": "206-555-0101", "owner_name": "Jane Roe"},
                 {"id": "r2", "source": "wa_contractors", "name": "Map 500 LLC", "address": "1 Main St, Seattle, WA 98101", "owner_name": "Sam Poe"},
                 {"id": "o1", "source": "osm", "found_in": ["osm", "nppes"], "name": "Open map one"}]

@@ -29,6 +29,7 @@ const rivals: Array<{ name: string; kind: string; charge: string; report: string
     report: "One hands-on test found emails for 8 of 20 businesses. No native CRM sync.",
     differ: "Acelune includes email, phone and owner finding, verification, scoring and a CRM in the plan price.",
     sources: [
+      { label: "Outscraper pricing page", href: "https://outscraper.com/pricing/" },
       { label: "Outscraper alternatives (Prospeo)", href: "https://prospeo.io/s/outscraper-alternatives" },
       { label: "Outscraper review (zplatform, 2026)", href: "https://zplatform.ai/ai-reviews/outscraper-google-maps-scraper-review/" },
     ],
@@ -36,23 +37,22 @@ const rivals: Array<{ name: string; kind: string; charge: string; report: string
   {
     name: "Clay",
     kind: "Waterfall enrichment workspace",
-    charge: "Free, then $185 a month (Launch) and $495 a month (Growth), metered by two allowances: actions and data credits.",
+    charge: "Free, then $185 a month (Launch) and $495 a month (Growth), or $167 and $446 on annual billing, metered by two allowances: actions and data credits.",
     report: "Costs climb as credit expansions are added on top of the base plan.",
     differ: "Acelune runs its own discovery and enrichment waterfall and counts delivered leads, so the monthly cost is the plan price.",
     sources: [
-      { label: "Clay pricing (Salesmotion, 2026)", href: "https://salesmotion.io/blog/clay-pricing" },
+      { label: "Clay pricing page", href: "https://www.clay.com/pricing" },
       { label: "Clay data enrichment (SMARTe, 2026)", href: "https://www.smarte.pro/blog/clay-data-enrichment" },
     ],
   },
   {
     name: "Instantly",
     kind: "Cold email sending platform",
-    charge: "Sending plans at $47, $97 or $358 a month; lead data and the CRM are separate subscriptions.",
+    charge: "Sending plans at $47, $107 or $358 a month; lead data and the CRM are separate subscriptions.",
     report: "Reviewers note the full stack often costs several times the headline sending price.",
     differ: "Acelune includes lead discovery, the CRM and sequences in one subscription. Sending uses your own mailbox or email provider.",
     sources: [
-      { label: "Instantly pricing (MasterInbox, October 2026)", href: "https://masterinbox.com/blog/instantly-pricing" },
-      { label: "Instantly pricing (Hackceleration, 2026)", href: "https://www.hackceleration.com/labs/instantly-pricing" },
+      { label: "Instantly pricing page", href: "https://instantly.ai/pricing" },
     ],
   },
 ];
@@ -89,7 +89,7 @@ export default function ComparePage() {
         <div className="max-w-3xl">
           <p className="eyebrow text-brand-700 dark:text-brand-300">Compare</p>
           <h1 className="mt-4 font-display text-[2.25rem] font-semibold leading-[1.08] tracking-[-0.032em] text-ink sm:text-[3rem]">How Acelune compares</h1>
-          <p className="mt-5 text-base leading-7 text-ink-muted">Each tool below is good at something. This page shows how each one charges, what its users report, and how Acelune is different, with the source for every number. Prices were checked in November 2026 and change often; check the vendor&apos;s own page before you buy.</p>
+          <p className="mt-5 text-base leading-7 text-ink-muted">Each tool below is good at something. This page shows how each one charges, what its users report, and how Acelune is different, with the source for every number. Prices were checked in December 2026 and change often; check the vendor&apos;s own page before you buy.</p>
         </div>
 
         <div className="mt-10 grid gap-4 md:grid-cols-2">

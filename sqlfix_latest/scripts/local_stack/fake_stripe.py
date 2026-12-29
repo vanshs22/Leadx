@@ -22,5 +22,12 @@ class H(BaseHTTPRequestHandler):
             sid = "cs_test_" + uuid.uuid4().hex[:12]; return self._send(200, {"id": sid, "object": "checkout.session", "url": f"https://checkout.stripe.test/c/pay/{sid}"})
         if self.path == "/v1/billing_portal/sessions":
             return self._send(200, {"id": "bps_test", "object": "billing_portal.session", "url": "https://billing.stripe.test/p/session/test"})
+        if self.path.startswith("/v1/subscriptions/"):  # cancel at period end
+            return self._send(200, {"id": self.path.rsplit("/", 1)[1], "object": "subscription", "status": "active"})
+        self._send(404, {"error": {"message": "not modelled"}})
+    def do_DELETE(self):
+        LOG.append({"path": self.path, "form": {}, "method": "DELETE"})
+        if self.path.startswith("/v1/subscriptions/"):  # cancel now
+            return self._send(200, {"id": self.path.split("?")[0].rsplit("/", 1)[1], "object": "subscription", "status": "canceled"})
         self._send(404, {"error": {"message": "not modelled"}})
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()

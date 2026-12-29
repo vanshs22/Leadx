@@ -398,6 +398,34 @@ def _():
     assert ok(httpx.get(API + "/public/plans"))["plans"]
     db("PATCH", f"tenants?id=eq.{TA}", json={"stripe_customer_id": "cus_portal"}); r = a.post("/billing/create-portal-session", json={}); assert r.status_code == 200 and "billing.stripe.test" in r.text, r.text[:200]
 
+def post_event(etype, obj, eid=None):
+    body, sig = stripe_event(etype, obj, eid); r = httpx.post(API + "/billing/webhook", content=body, headers={"stripe-signature": sig}); assert r.status_code == 200, r.text
+    return r.json()
+@check("billing: Stripe lead pack checkout; only a paid session adds it, and only once")
+def _():
+    r = ok(a.post("/billing/lead-pack", json={"pack": "verified_100", "method": "stripe"})); assert r["redirect_url"].startswith("https://checkout.stripe.test/"), r
+    sent = httpx.get(os.environ["STRIPE_API_BASE"] + "/__log").json()[-1]["form"]; assert sent["mode"] == "payment" and sent["line_items[0][price_data][unit_amount]"] == "1500", sent
+    ref = "cs_pack_" + uuid.uuid4().hex[:8]
+    s = {"id": ref, "mode": "payment", "payment_status": "unpaid", "amount_total": 1500, "currency": "usd", "metadata": {"tenant_id": TA, "kind": "verified", "leads": "100"}}
+    post_event("checkout.session.completed", s); assert db("GET", f"lead_pack_purchases?payment_ref=eq.{ref}&select=leads") == []
+    for _i in range(2): post_event("checkout.session.async_payment_succeeded", {**s, "payment_status": "paid"})
+    rows = db("GET", f"lead_pack_purchases?payment_ref=eq.{ref}&select=leads"); assert [x["leads"] for x in rows] == [100], rows
+@check("billing webhook: failed payment marks past_due; refund suspends outbound")
+def _():
+    db("PATCH", f"tenants?id=eq.{TB}", json={"stripe_customer_id": "cus_1"})
+    post_event("invoice.payment_failed", {"customer": "cus_1"}); t = db("GET", f"tenants?id=eq.{TB}&select=billing_status")[0]; assert t["billing_status"] == "past_due", t
+    post_event("charge.refunded", {"customer": "cus_1", "amount_refunded": 9900}); t = db("GET", f"tenants?id=eq.{TB}&select=billing_outbound_suspended,stripe_refund_amount_cents")[0]
+    assert t == {"billing_outbound_suspended": True, "stripe_refund_amount_cents": 9900}, t
+    db("PATCH", f"tenants?id=eq.{TB}", json={"billing_outbound_suspended": False})
+@check("billing: cancel at period end, and immediate cancel only when confirmed")
+def _():
+    db("PATCH", f"tenants?id=eq.{TB}", json={"stripe_subscription_id": "sub_c", "billing_status": "active"})
+    ok(b.post("/billing/cancel", json={})); assert db("GET", f"tenants?id=eq.{TB}&select=billing_cancel_at_period_end")[0]["billing_cancel_at_period_end"] is True
+    sent = httpx.get(os.environ["STRIPE_API_BASE"] + "/__log").json()[-1]; assert sent["path"] == "/v1/subscriptions/sub_c" and sent["form"]["cancel_at_period_end"].lower() == "true", sent
+    assert b.post("/billing/cancel", json={"immediate": True}).status_code == 400
+    ok(b.post("/billing/cancel", json={"immediate": True, "confirm": True}))
+    assert httpx.get(os.environ["STRIPE_API_BASE"] + "/__log").json()[-1].get("method") == "DELETE"
+
 # ---------------- GTM agent missions, support, outreach ----------------
 @check("GTM mission: create (default target), runs on the worker without a paid key, cancel works, other tenant cannot read it")
 def _():

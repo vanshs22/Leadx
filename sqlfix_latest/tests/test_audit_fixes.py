@@ -1,0 +1,162 @@
+"""Fixes from the launch-readiness audit."""
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.prod import billing_api
+from app.crm import crm_extras_api
+
+
+@pytest.mark.parametrize("asked,used", [
+    ("https://app.example/settings/billing?x=1", "https://app.example/settings/billing?x=1"),
+    ("https://app.example.evil.test/", "https://app.example/settings/billing"),
+    ("https://evil.test/", "https://app.example/settings/billing"),
+    (None, "https://app.example/settings/billing"),
+])
+def test_billing_portal_only_returns_to_our_site(monkeypatch, asked, used):
+    sent = {}
+
+    def create(**kw):
+        sent.update(kw)
+        return SimpleNamespace(url="https://billing.test/s")
+
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://app.example")
+    monkeypatch.setattr(billing_api, "_stripe", lambda: SimpleNamespace(billing_portal=SimpleNamespace(Session=SimpleNamespace(create=create))))
+    monkeypatch.setattr(billing_api, "_billing_tenant", lambda _t: {"stripe_customer_id": "cus_1"})
+    asyncio.run(billing_api.create_portal_session(billing_api.PortalRequest(return_url=asked), SimpleNamespace(tenant_id="t")))
+    assert sent["return_url"] == used
+
+
+def test_oauth_failure_does_not_show_the_provider_response(monkeypatch):
+    import httpx
+    from app.integrations.prod import connectors
+
+    async def post(*_a, **_k):
+        return httpx.Response(400, text="provider-internal-detail")
+
+    monkeypatch.setattr(crm_extras_api, "_verify_oauth_state", lambda *_a: {})
+    monkeypatch.setattr(crm_extras_api, "_consume_oauth_state", lambda _p: None)
+    monkeypatch.setattr(connectors, "oauth_config", lambda _p: {"token": "https://p.test/t", "client_id": "a", "client_secret": "b", "redirect_uri": "r"})
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(crm_extras_api.integration_oauth_callback("hubspot", "code", "state"))
+    assert err.value.status_code == 400 and "provider-internal-detail" not in str(err.value.detail)
+
+
+def test_server_setup_creates_the_report_link_secret():
+    """Without it, shared client reports fail on the server: production sets no other secret the code accepts."""
+    script = (Path(__file__).resolve().parents[1] / "deploy" / "setup_env.sh").read_text()
+    assert "\nREPORT_LINK_SECRET=$(secret)\n" in script
+
+
+def test_another_site_cannot_sign_a_visitor_into_its_account(monkeypatch):
+    """/auth/session has no CSRF token. What protects it: only a JSON content type is read, and a browser asks permission (CORS preflight) before another site may send one."""
+    from fastapi.testclient import TestClient
+    from app.api.prod import session_api
+    from app.app_service import app
+
+    async def verified(_token):
+        return {"sub": "attacker", "email": "a@evil.test", "email_confirmed_at": "2026-01-01T00:00:00Z"}
+
+    monkeypatch.setattr(session_api, "_verify_supabase_jwt", verified)
+    monkeypatch.setattr(session_api, "local_validation_mode", lambda: False)
+    client = TestClient(app)
+    body = b'{"access_token":"attacker-token"}'
+    evil = {"Origin": "https://evil.test"}
+
+    # Everything a browser sends to another site without asking first, including a body with no type.
+    for sent_type in ({}, *({"Content-Type": t} for t in ("text/plain", "text/plain; application/json", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"))):
+        r = client.post("/auth/session", content=body, headers=evil | sent_type)
+        assert r.status_code == 400 and "set-cookie" not in r.headers, sent_type
+
+    # A request with cookies needs this header to name the asking site exactly; "*" is refused by browsers.
+    asked = client.options("/auth/session", headers=evil | {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"})
+    assert asked.headers.get("access-control-allow-origin") != "https://evil.test"
+
+    # The portal's own sign-in, and scripts that send no Origin, still work.
+    for own in ({}, {"Origin": "https://app.example"}):
+        r = client.post("/auth/session", content=body, headers=own | {"Content-Type": "application/json"})
+        assert r.status_code == 200 and "leadx_session=" in r.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("map_rows,waits", [(600, [12.0]), (3, [12.0, None])])
+def test_first_delivery_does_not_wait_for_slow_sources_when_map_data_is_enough(monkeypatch, map_rows, waits):
+    from app.integrations.prod import bulk_orders, routes
+    asked = []
+
+    class Query:
+        def __getattr__(self, name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            return SimpleNamespace(data=0)
+
+    async def nothing(*a, **k):
+        return []
+
+    async def maps_data(*a, offset=0, limit=0, **k):
+        return [{"id": str(n), "source": "overture", "name": f"Map {n}", "phone": "206-555-0101"} for n in range(map_rows)]
+
+    async def free(*a, only=(), budget=None):
+        asked.append(budget)
+        return []
+
+    monkeypatch.setattr(bulk_orders, "_sb", lambda: SimpleNamespace(rpc=lambda *a: Query(), table=lambda *a: Query()))
+    for name in ("_refresh_saved", "_maps_places"):
+        monkeypatch.setattr(bulk_orders, name, nothing)
+    monkeypatch.setattr(bulk_orders, "_used_before", lambda order: 0)
+    monkeypatch.setattr(bulk_orders, "country_places", maps_data)
+    monkeypatch.setattr(bulk_orders, "_save_items", lambda order, raws: None)
+    monkeypatch.setattr(routes, "free_routes", free)
+    monkeypatch.setattr(routes, "paid_connectors", nothing)
+    monkeypatch.setattr(routes, "search_lanes", lambda *a: asyncio.sleep(0, ([], False)))
+    asyncio.run(bulk_orders._find({"id": "1", "requested": 10, "delivered": 0, "scanned": 0, "vertical": "plumber", "country": "US",
+                                   "region": None, "city": "Seattle", "require_contact": "any"}))
+    assert asked == waits
+
+
+@pytest.mark.parametrize("budget,remembered", [(12.0, []), (None, ["route:directories"])])
+def test_a_source_cut_off_early_is_asked_again(monkeypatch, budget, remembered):
+    from app.integrations.prod import free_discovery, routes
+    saved = []
+
+    async def discover(industry, location, *, only=(), stats=None, budget_seconds=None):
+        stats["directories"] = {"rows": 0, "timed_out": True}
+        return []
+
+    async def record(industry, source, *a, **k):
+        saved.append(source)
+
+    monkeypatch.setattr(routes, "_done_searches", lambda *a: set())
+    monkeypatch.setattr(routes, "_record_global_coverage", record)
+    monkeypatch.setattr(routes, "save_to_bank", lambda *a: asyncio.sleep(0))
+    monkeypatch.setattr(free_discovery, "discover_free", discover)
+    asyncio.run(routes.free_routes("dentist", "US", "CO", "Denver", only=("directories",), budget=budget))
+    assert saved == remembered
+
+
+def test_one_slow_website_does_not_hold_back_the_others(monkeypatch):
+    from app.integrations.prod import deferred_enrichment
+    from app.layers import enrichment_layer, persistence_layer
+    saved = []
+    leads = [{"id": str(n), "website": f"https://s{n}.test/"} for n in range(20)]
+
+    async def enrich(group, **_kw):
+        if group[0]["id"] == "0":  # finishes only after every other lead is saved
+            for _ in range(500):
+                if len(saved) == 19:
+                    break
+                await asyncio.sleep(0.01)
+        return [{**x, "enrichment_ok": True} for x in group]
+
+    async def upsert(lead_id, _lead):
+        saved.append(lead_id)
+
+    monkeypatch.setattr(deferred_enrichment, "_load", lambda *a: leads)
+    monkeypatch.setattr(enrichment_layer, "enrich", enrich)
+    monkeypatch.setattr(persistence_layer, "upsert_enrichment", upsert)
+    got = asyncio.run(deferred_enrichment.run({"tenant_id": "t", "lead_ids": [x["id"] for x in leads]}))
+    assert got["enriched"] == 20 and saved[-1] == "0"

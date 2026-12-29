@@ -199,7 +199,8 @@ async def create_portal_session(body: PortalRequest, ctx: TenantContext = Depend
     customer = row.get("stripe_customer_id") if row else None
     if not customer:
         raise HTTPException(409, "A Stripe customer is not configured for this workspace.")
-    return_url = (body.return_url or os.getenv("APP_PUBLIC_URL") or "http://localhost:3000").rstrip("/")
+    wanted = str(body.return_url or "")
+    return_url = wanted if wanted.startswith(_origin() + "/") else f"{_origin()}/settings/billing"  # never send the customer to another site
     try:
         session = stripe.billing_portal.Session.create(customer=customer, return_url=return_url)
     except Exception as exc:

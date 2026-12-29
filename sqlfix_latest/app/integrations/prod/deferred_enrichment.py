@@ -66,21 +66,26 @@ async def run(payload: dict[str, Any]) -> dict[str, Any]:
     leads = [x for x in leads if not x.get("_already_read")]
     size = max(1, int(os.getenv("LEADX_DEFERRED_ENRICH_CONCURRENCY", "8")))
     done = failed = 0
-    for n in range(0, len(leads), size):  # save after each group, so the CRM updates as results arrive
-        group = leads[n:n + size]
-        before = {str(x["id"]): x.get("email") for x in group}
-        for lead in await enrich([dict(x) for x in group], max_concurrent=size, use_firecrawl=False):
+    gate = asyncio.Semaphore(size)
+
+    async def one(lead: dict) -> None:
+        nonlocal done, failed
+        async with gate:  # a slow website holds one place, not the whole group; each lead is saved as soon as it is read
+            before = lead.get("email")
+            lead = (await enrich([dict(lead)], max_concurrent=1, use_firecrawl=False))[0]
             if not lead.get("enrichment_ok"):
                 failed += 1  # keep what was delivered; a failed crawl must not blank it
-                continue
-            if lead.get("email") and lead["email"] != before.get(str(lead["id"])):
+                return
+            if lead.get("email") and lead["email"] != before:
                 verdict = (await verify_email(lead["email"], allow_paid=False)).get("canonical") or {}
                 if verdict.get("status") in {"invalid", "undeliverable", "disposable", "no_mx_or_unresolved"}:
-                    lead["email"] = before[str(lead["id"])]  # never replace a delivered address with a dead one
+                    lead["email"] = before  # never replace a delivered address with a dead one
             if not lead.get("email") and lead.get("owner_name"):  # kept apart from the email, so outreach never writes to a guess
                 guess = await email_pattern_guess(lead, "email")
                 if guess:
                     lead["raw_extraction"] = {**(lead.get("raw_extraction") or {}), "email_guess": guess["value"]}
             await upsert_enrichment(str(lead["id"]), lead)
             done += 1
+
+    await asyncio.gather(*(one(x) for x in leads))
     return {"ok": True, "enriched": done, "failed": failed, "reused": found - len(leads), "skipped": len(payload.get("lead_ids") or []) - found}

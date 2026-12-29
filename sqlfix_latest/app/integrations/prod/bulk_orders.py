@@ -154,6 +154,8 @@ def _chains_last(found: list[tuple]) -> list[tuple]:
 
 
 MATCH_ROWS = 20000  # how much map data other sources are matched against
+# How long the first delivery waits for slow sources when the map data can already fill the order. 0 waits for all of them.
+FIRST_WAIT = float(os.getenv("LEADX_FIRST_SOURCE_SECONDS", "12"))
 
 
 def _match_keys(raw: dict) -> list:
@@ -314,8 +316,8 @@ async def _find(order: dict) -> dict:
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
 
-    async def others() -> list[dict]:
-        return [r for r in await routes.free_routes(*where) if _inside(order, r)]
+    async def others(budget: Optional[float] = None) -> list[dict]:
+        return [r for r in await routes.free_routes(*where, **({"budget": budget} if budget else {})) if _inside(order, r)]
 
     async def later() -> list[dict]:
         return []
@@ -323,22 +325,25 @@ async def _find(order: dict) -> dict:
     mapped_read = asyncio.ensure_future(country_places(*where, order["require_contact"], offset=order["scanned"],
                                                        limit=size if order["scanned"] else max(size, MATCH_ROWS)))
 
-    async def towns() -> list[dict]:
+    async def towns(budget: Optional[float] = None) -> list[dict]:
         """A whole-state order: the directories of the towns where the map data has most of these businesses."""
         if order["country"] != "US" or not order.get("region") or order.get("city"):
             return []
         named = Counter(str(r.get("city") or "").strip().title() for r in await mapped_read)
         named.pop("", None)
         biggest = [town for town, _ in named.most_common(int(os.getenv("LEADX_DIRECTORY_TOWNS", "5")))]
-        return [r for r in await routes.town_directories(order["vertical"], "US", order["region"], biggest) if _inside(order, r)]
+        found = await routes.town_directories(order["vertical"], "US", order["region"], biggest, **({"budget": budget} if budget else {}))
+        return [r for r in found if _inside(order, r)]
 
     # An order's first page asks every free route, not only the map data: what they know is joined onto the same business.
-    pool, extra, local = await asyncio.gather(mapped_read, later() if order["scanned"] else others(),
-                                              later() if order["scanned"] else towns())
+    pool, extra, local = await asyncio.gather(mapped_read, later() if order["scanned"] else others(FIRST_WAIT),
+                                              later() if order["scanned"] else towns(FIRST_WAIT))
     extra = extra + local
     page = pool[:size]
     mapped = len(page)
     done = mapped < size
+    if FIRST_WAIT and not order["scanned"] and waiting + mapped < need:  # map data cannot fill it: the slow sources get their full time
+        extra = extra + await others() + await towns()
     if done and order["scanned"]:  # map data is used up
         extra = await others()
     raws = _best_first(_join(page, extra, pool[size:])) if extra else page

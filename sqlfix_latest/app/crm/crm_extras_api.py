@@ -665,7 +665,8 @@ async def integration_oauth_callback(provider: str, code: str, state: str):
     async with httpx.AsyncClient(timeout=15) as client:
         r = await client.post(cfg["token"], data={"grant_type": "authorization_code", "code": code, "client_id": cfg["client_id"], "client_secret": cfg["client_secret"], "redirect_uri": cfg["redirect_uri"]}, headers={"Accept": "application/json"})
     if r.status_code >= 400:
-        raise HTTPException(400, f"OAuth token exchange failed: {r.text[:300]}")
+        logger.warning("oauth token exchange failed provider=%s status=%s", provider, r.status_code)  # the body can carry secrets
+        raise HTTPException(400, "Could not connect the account. Please try again.")
     token = r.json()
     if provider in ("gmail", "outlook"):
         from app.integrations.prod import mailboxes

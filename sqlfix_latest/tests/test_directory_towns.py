@@ -47,7 +47,7 @@ def test_a_state_order_reads_the_directories_of_its_biggest_towns(monkeypatch):
     async def maps_data(*a, offset=0, limit=0, **k):
         return [{"id": str(n), "source": "overture", "name": f"Map {n}", "city": "Boulder" if n else "Golden"} for n in range(3)]
 
-    async def free(industry, country, region, city, *, only=()):
+    async def free(industry, country, region, city, *, only=(), budget=None):
         if not only:
             return []
         asked.append((region, city, only))
