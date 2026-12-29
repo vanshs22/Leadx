@@ -37,7 +37,7 @@ free discovery (osm lane)  Overture | NPPES | Companies House | directories | OS
 | Blocked by default | bbb.org, manta.com, brownbook.net, chamberofcommerce.com, cylex.us.com, yelp.com | off | Return 401/403 to automated clients or disallow crawling. They are skipped with zero requests instead of tripping the breaker every run. Re-enable one with `LEADX_DIRECTORY_POLICY='{"bbb.org": {"enabled": true}}'` once you have approved access or your own proxy. |
 | Official API lanes | Yelp Fusion, Foursquare, Google Places | off until a key is set | Licensed APIs give the same businesses without scraping; use these instead of the blocked directories. |
 
-`LEADX_DIRECTORY_PROXY` takes one plain egress proxy URL for your own paid proxy account. There is no rotation, no CAPTCHA solving and no fingerprint evasion; if a domain still refuses through the proxy it stays skipped.
+`LEADX_DIRECTORY_PROXY` and `RESIDENTIAL_PROXY_URL` take paid/residential egress URLs, including authenticated and `{session}` gateway templates. Credentials are masked in logs. Directory fetches present a Chrome TLS/HTTP2 fingerprint when `curl_cffi` is installed. There is no CAPTCHA solving; if a domain still refuses through the proxy it stays skipped.
 
 ### Streaming flow
 
@@ -120,7 +120,7 @@ All paid lanes are off until a key is set, run cheapest first, and only for lead
 | `FOURSQUARE_API_KEY` (or `FSQ_API_KEY`) | Foursquare places discovery |
 | `GOOGLE_PLACES_API_KEY` | Google Places discovery |
 | `YELP_API_KEY` | Yelp Fusion discovery |
-| `LEADX_DIRECTORY_PROXY` | One egress proxy URL for directory fetches (your own paid proxy) |
+| `LEADX_DIRECTORY_PROXY` | One egress proxy URL for directory fetches (your own paid/residential proxy; user:pass URLs allowed) |
 | `LEADX_DIRECTORY_POLICY` | JSON per domain: `enabled`, `robots`, `min_interval` |
 | `OVERPASS_URLS` | Comma list of Overpass mirrors |
 | `LEADX_HTTP_UA` | User-Agent for open-data and directory requests |

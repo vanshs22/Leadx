@@ -35,7 +35,7 @@ from app.integrations.prod.net_safety import assert_public_url, safe_get
 logger = logging.getLogger("lead_engine.fetch_engine")
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
-HEADERS = {"User-Agent": _UA, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9"}
+HEADERS = {"User-Agent": _UA, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9", "Accept-Encoding": "gzip, deflate, br"}
 # relative cost of one attempt (credits for paid, a small CPU/latency weight for local) and per-attempt timeout
 PROVIDERS = {
     "direct": {"cost": 0.0, "weight": 0.2, "timeout": 20},
@@ -177,7 +177,49 @@ class Engine:
 
     # ---- providers ---------------------------------------------------------------------------------------------------
     async def _direct(self, url: str, timeout: float) -> dict:
+        offline = os.getenv("LOCAL_VALIDATION_MODE", "").lower() in ("1", "true", "yes") or bool(os.getenv("PYTEST_CURRENT_TEST"))
+        try:
+            from app.integrations.prod.proxy_pool import _offline_run, bandwidth_saver_enabled, use_proxy_first
+            proxy_offline = _offline_run()
+        except Exception:
+            proxy_offline = offline
+            bandwidth_saver_enabled = lambda: True  # noqa: E731
+            use_proxy_first = lambda _url: False  # noqa: E731
+        if not proxy_offline and (not bandwidth_saver_enabled() or use_proxy_first(url)):
+            try:
+                from app.integrations.prod.browser_fetch import fetch_for_url
+                proxied = await fetch_for_url(url, timeout=timeout, follow_redirects=False)
+                if proxied.get("ok") and proxied.get("html"):
+                    return {"status": proxied.get("status"), "html": proxied.get("html") or "", "error": None,
+                            "headers": proxied.get("headers") or {}, "final_url": url}
+            except Exception as exc:
+                logger.debug("proxy-first enrichment fetch skipped: %s", type(exc).__name__)
         r, err = await safe_get(url, timeout=timeout, headers=HEADERS)
+        if r is not None and r.status_code < 400 and r.text:
+            return {"status": r.status_code, "html": r.text or "", "error": None, "headers": dict(r.headers), "final_url": str(r.url)}
+        if not offline:
+            try:
+                from app.integrations.prod.browser_fetch import fetch_for_url
+                impersonated = await fetch_for_url(url, timeout=timeout, follow_redirects=False)
+                if impersonated.get("ok") and impersonated.get("html"):
+                    return {"status": impersonated.get("status"), "html": impersonated.get("html") or "", "error": None,
+                            "headers": impersonated.get("headers") or {}, "final_url": url}
+            except Exception as exc:
+                logger.debug("impersonated direct fetch skipped: %s", type(exc).__name__)
+        elif not proxy_offline:
+            try:
+                from app.integrations.prod.browser_fetch import fetch_for_url
+                from app.integrations.prod.proxy_pool import should_escalate_to_proxy
+                status = r.status_code if r is not None else None
+                html = (r.text or "") if r is not None else ""
+                headers = dict(r.headers) if r is not None else {}
+                if should_escalate_to_proxy(status, headers, html, err or ""):
+                    proxied = await fetch_for_url(url, timeout=timeout, follow_redirects=False)
+                    if proxied.get("ok") and proxied.get("html"):
+                        return {"status": proxied.get("status"), "html": proxied.get("html") or "", "error": None,
+                                "headers": proxied.get("headers") or {}, "final_url": url}
+            except Exception as exc:
+                logger.debug("proxied enrichment fetch skipped: %s", type(exc).__name__)
         if r is None:
             return {"status": None, "html": "", "error": err, "headers": {}}
         return {"status": r.status_code, "html": r.text or "", "error": None, "headers": dict(r.headers), "final_url": str(r.url)}

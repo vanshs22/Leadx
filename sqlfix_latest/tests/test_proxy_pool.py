@@ -14,9 +14,12 @@ def teardown_function():
 
 
 def test_unconfigured_returns_no_proxy(monkeypatch):
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.delenv("LEADX_RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("LEADX_PROXY_AUTOSTART", "0")
     assert pp.next_proxy("https://www.yellowpages.com/x") is None
     assert pp.proxy_for_url("https://example.com/") is None
 
@@ -35,7 +38,6 @@ def test_rotates_clean_proxies_from_file(monkeypatch, tmp_path):
     path.write_text("http://1.1.1.1:8080\nhttp://2.2.2.2:8080\n")
     monkeypatch.setenv("PROXY_POOL_FILE", str(path))
     monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     first = pp.next_proxy("https://www.yellowpages.com/a")
     second = pp.next_proxy("https://www.yellowpages.com/b")
     third = pp.next_proxy("https://www.yellowpages.com/c")
@@ -75,14 +77,6 @@ def test_empty_or_missing_file_falls_back_to_direct(monkeypatch, tmp_path):
     assert pp.next_proxy("https://example.com/") is None
 
 
-def test_unreachable_pool_url_falls_back_to_direct(monkeypatch):
-    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:1/proxies")
-    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
-    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
-    pp.load_now()
-    assert pp.next_proxy("https://example.com/") is None
-
-
 def test_internal_and_api_hosts_are_never_proxied(monkeypatch, tmp_path):
     path = tmp_path / "clean.txt"
     path.write_text("http://1.1.1.1:8080\n")
@@ -96,10 +90,176 @@ def test_internal_and_api_hosts_are_never_proxied(monkeypatch, tmp_path):
     assert pp.proxy_for_url("https://www.yellowpages.com/search") == "http://1.1.1.1:8080"
 
 
+def test_local_validation_mode_keeps_direct_path(monkeypatch, tmp_path):
+    path = tmp_path / "clean.txt"
+    path.write_text("http://1.1.1.1:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.delenv("LEADX_PROXY_ROTATION_IN_TESTS", raising=False)
+    monkeypatch.setenv("LOCAL_VALIDATION_MODE", "1")
+    assert pp.proxy_for_url("https://www.yellowpages.com/x") is None
+
+
+def test_authenticated_proxy_urls_keep_credentials_and_redact_logs(monkeypatch, tmp_path):
+    path = tmp_path / "paid.txt"
+    path.write_text("http://user:s3cret@8.8.8.8:8080\nhttp://acct:p%40ss@9.9.9.9:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    first = pp.next_proxy("https://www.yellowpages.com/a")
+    second = pp.next_proxy("https://www.yellowpages.com/b")
+    assert {first, second} == {
+        "http://user:s3cret@8.8.8.8:8080",
+        "http://acct:p%40ss@9.9.9.9:8080",
+    }
+    redacted = pp.redact_proxy(first)
+    assert "s3cret" not in redacted and "user" not in redacted
+    assert redacted == "http://***:***@8.8.8.8:8080"
+    leaked = pp.redact_text("proxy error http://user:s3cret@8.8.8.8:8080 timed out")
+    assert "s3cret" not in leaked and "***:***@8.8.8.8:8080" in leaked
+    socks = pp.normalize_proxy_url("socks5://alice:pw@4.4.4.4:1080")
+    if socks:
+        assert socks == "socks5://alice:pw@4.4.4.4:1080"
+        assert "pw" not in pp.redact_proxy(socks)
+
+
+def test_directory_proxy_fetch_redacts_credentials_in_errors(monkeypatch):
+    from app.integrations.prod import directory_discovery as dd
+
+    async def boom(url):
+        return None
+
+    class BoomClient:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            raise RuntimeError("connect failed via http://user:s3cret@proxy.example:8000")
+
+    monkeypatch.setattr("app.integrations.prod.net_safety.assert_public_url", boom)
+
+    async def boom_fetch(*_a, **_k):
+        raise ImportError("skip impersonation")
+
+    monkeypatch.setattr("app.integrations.prod.browser_fetch._curl_cffi_fetch", boom_fetch)
+    monkeypatch.setattr("app.integrations.prod.browser_fetch._scrapling_fetch", boom_fetch)
+    monkeypatch.setattr("httpx.AsyncClient", BoomClient)
+    result = asyncio.run(dd._proxy_fetch("https://www.yellowpages.com/x", "http://user:s3cret@proxy.example:8000"))
+    assert result["ok"] is False
+    assert "s3cret" not in (result.get("error") or "")
+    assert "***:***@" in (result.get("error") or "")
+
+
+def test_session_template_rotates_each_request(monkeypatch):
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user-session-{session}:s3cret@gate.example:7000")
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    first = pp.next_proxy("https://www.yellowpages.com/a")
+    second = pp.next_proxy("https://www.yellowpages.com/b")
+    assert first and second and first != second
+    assert first.startswith("http://user-session-") and ":s3cret@gate.example:7000" in first
+    assert "s3cret" not in pp.redact_proxy(first)
+    assert "{session}" not in first
+
+
+def test_residential_gateway_beats_list_file(monkeypatch, tmp_path):
+    path = tmp_path / "clean.txt"
+    path.write_text("http://1.1.1.1:8080\n")
+    monkeypatch.setenv("PROXY_POOL_FILE", str(path))
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
+    got = pp.next_proxy("https://www.yellowpages.com/x")
+    assert got == "http://user:s3cret@resi.example:8000"
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    monkeypatch.setenv("LEADX_DIRECTORY_PROXY", "http://dir:pw@dir.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://dir:pw@dir.example:8000"
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://1.1.1.1:8080"
+
+
+def test_isp_proxy_list_parsing_and_tier_priority(monkeypatch, tmp_path):
+    assert pp.parse_proxy_line("10.0.0.8:8000") == "http://10.0.0.8:8000"
+    parsed = pp.parse_proxy_line("10.0.0.9:8000:user:p@ss")
+    assert parsed.startswith("http://user:") and parsed.endswith("@10.0.0.9:8000")
+    assert "p@ss" not in pp.redact_proxy(parsed) and "user" not in pp.redact_proxy(parsed)
+    assert pp.parse_proxy_line("socks5://alice:pw@4.4.4.4:1080") in (None, "socks5://alice:pw@4.4.4.4:1080")
+    webshare = pp.parse_isp_payload({
+        "results": [{"proxy_address": "10.0.0.10", "port": 9000, "username": "wu", "password": "secretpw"}]
+    })
+    assert webshare and webshare[0].endswith("@10.0.0.10:9000")
+    assert "secretpw" not in pp.redact_proxy(webshare[0])
+    text = pp.parse_isp_payload("10.0.0.11:8000:u1:pw1\nhttp://u2:pw2@10.0.0.12:8000\n")
+    assert len(text) == 2
+
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    monkeypatch.setenv("ISP_PROXY_LIST_URL", "http://isp.test/list")
+    monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.setattr(pp, "_fetch_isp_list", lambda url, timeout=5.0: ["http://isp:secret@isp.example:8000"])
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user:s3cret@resi.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") == "http://user:s3cret@resi.example:8000"
+    monkeypatch.delenv("RESIDENTIAL_PROXY_URL", raising=False)
+    pp.reset_state()
+    got = pp.next_proxy("https://www.yellowpages.com/x")
+    assert got == "http://isp:secret@isp.example:8000"
+    assert "secret" not in pp.redact_proxy(got)
+
+
+def test_cloudflare_block_detection_and_domain_cooldown(monkeypatch):
+    assert pp.is_waf_block(403, {"cf-mitigated": "challenge"}, "", "") is True
+    assert pp.is_waf_block(503, {"server": "cloudflare"}, "Just a moment...", "") is True
+    assert pp.is_waf_block(200, {}, "Attention Required! | Cloudflare", "") is True
+    assert pp.is_waf_block(None, {}, "", "SSL certificate verify failed") is True
+    assert pp.is_waf_block(200, {}, "<html>dentists</html>", "") is False
+    monkeypatch.setenv("PROXY_POOL_COOLDOWN", "60")
+    pp.mark_domain_cooldown("https://www.yellowpages.com/x", "cf-mitigated")
+    assert pp.domain_cooling("yellowpages.com") is True
+    monkeypatch.setenv("LEADX_DIRECTORY_PROXY", "http://user:s3cret@dir.example:8000")
+    assert pp.next_proxy("https://www.yellowpages.com/x") is None
+
+
+def test_large_200_yellowpages_html_with_challenge_platform_is_not_waf():
+    html = (
+        "<html><head><title>Best 30 Dentists in Austin, TX</title></head><body>"
+        + ("<div class='listing'>Austin Dental</div>" * 800)
+        + "<script src='/cdn-cgi/challenge-platform/h/g/scripts/dummy.js'></script>"
+        + ("x" * 50000)
+        + "</body></html>"
+    )
+    assert len(html) > 20000
+    assert "challenge-platform" in html
+    assert pp.is_waf_block(200, {"server": "cloudflare"}, html, "") is False
+
+
+def test_genuine_cloudflare_interstitial_is_waf():
+    assert pp.is_waf_block(200, {"cf-mitigated": "challenge"}, "<html>ok</html>", "") is True
+    assert pp.is_waf_block(200, {}, "<html><title>Just a moment...</title><body>challenge</body></html>", "") is True
+    assert pp.is_waf_block(403, {}, "<html><title>Attention Required! | Cloudflare</title></html>", "") is True
+    assert pp.is_waf_block(200, {}, "<html><title>Attention Required! | Cloudflare</title></html>", "") is True
+
+
+def test_session_gateway_still_rotates_after_domain_waf(monkeypatch):
+    monkeypatch.setenv("RESIDENTIAL_PROXY_URL", "http://user-session-{session}:s3cret@gate.example:7000")
+    monkeypatch.delenv("LEADX_DIRECTORY_PROXY", raising=False)
+    monkeypatch.setenv("PROXY_POOL_COOLDOWN", "60")
+    first = pp.next_proxy("https://www.yellowpages.com/x")
+    pp.mark_unhealthy(first, "http_403")
+    pp.mark_domain_cooldown("https://www.yellowpages.com/x", "waf")
+    second = pp.next_proxy("https://www.yellowpages.com/x")
+    third = pp.next_proxy("https://www.yellowpages.com/x")
+    assert first and second and third
+    assert len({first, second, third}) == 3
+    assert all(p.startswith("http://user-session-") and p.endswith("@gate.example:7000") for p in (first, second, third))
+    assert "s3cret" not in pp.redact_proxy(second)
+
+
 def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     from app.integrations.prod import net_safety as ns
 
-    monkeypatch.delenv("PROXY_POOL_URL", raising=False)
     monkeypatch.delenv("PROXY_POOL_FILE", raising=False)
 
     async def blocked(url):
@@ -108,3 +268,9 @@ def test_safe_get_signature_still_direct_when_unconfigured(monkeypatch):
     monkeypatch.setattr(ns, "assert_public_url", blocked)
     response, error = asyncio.run(ns.safe_get("http://127.0.0.1/"))
     assert response is None and error == "blocked:loopback"
+
+
+def test_no_public_pool_address_is_read(monkeypatch):
+    monkeypatch.setenv("PROXY_POOL_URL", "http://127.0.0.1:8099/proxies")
+    monkeypatch.setenv("LEADX_PROXY_ROTATION_IN_TESTS", "1")
+    assert not pp.active() and pp.next_proxy("https://www.yellowpages.com/x") is None

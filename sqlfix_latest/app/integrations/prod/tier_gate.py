@@ -10,13 +10,18 @@ from __future__ import annotations
 
 import os
 
-HIGHEST_TIERS = {"managed", "agency", "enterprise", "highest"}
+from app.core.plans import normalize_plan
+
+HIGHEST_TIERS = {"managed", "agency", "highest"}
 
 
 def is_highest_tier(plan: str | None) -> bool:
     if not plan:
         return False
-    return str(plan).strip().lower() in HIGHEST_TIERS
+    key = str(plan).strip().lower()
+    if key == "highest":
+        return True
+    return normalize_plan(key) in {"managed", "agency"}
 
 
 def paid_allowed_for_tenant(plan: str | None, *, key_set: bool = True, gap: bool = True) -> tuple[bool, str]:
