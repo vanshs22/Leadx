@@ -16,7 +16,7 @@ t = seed_tenant("Rank speed")["tenant_id"]
 sql(f"""insert into leads_global (name, fingerprint, phone_normalized, city, category) select 'x'||i, 'fp'||i, (5120000000+i)::text, 'Austin', 'dentist' from generate_series(1, 67000) i;
 insert into bulk_orders (id, tenant_id, vertical, country, requested, status, idempotency_key) values ('{ORDER}', '{t}', 'dentist', 'US', 50000, 'finding', 'k');
 insert into bulk_order_items (order_id, source_id, seq, lead, state) select '{ORDER}', 's'||i, i, jsonb_build_object('fingerprint', 'fp'||i, 'phone_normalized', (5120000000+i)::text), 'waiting' from generate_series(1, 67000) i;
-insert into lead_assignments (tenant_id, lead_id, vertical) select '{t}', id, 'dentist' from leads_global order by substr(fingerprint, 3)::int limit 30000;""")
+insert into lead_assignments (tenant_id, lead_id, vertical, assignment_idempotency_key) select '{t}', id, 'dentist', 'bulk:seed:' || id from leads_global order by substr(fingerprint, 3)::int limit 30000;""")  # past list deliveries: the one-by-one resale check is not what is timed here
 start = time.time()
 sql(f"select leadx_rank_order('{ORDER}')")
 took = time.time() - start
