@@ -28,7 +28,7 @@ def test_delivered_lookup_reads_the_shared_lead_table(monkeypatch):
 
     class Query:
         def __getattr__(self, name):
-            def step(*args):
+            def step(*args, **kwargs):
                 asked.append((name, args))
                 return self
             return step

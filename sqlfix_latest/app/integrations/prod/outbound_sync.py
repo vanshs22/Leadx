@@ -59,11 +59,23 @@ def enqueue_push(tenant_id: str, assignment_id: str) -> None:
         logger.warning("CRM push enqueue failed for %s: %s", assignment_id, type(exc).__name__)
 
 
+def _complete(lead: dict, facts: dict) -> dict:
+    """The CRM gets everything found about the business, not only what the shared record holds."""
+    out = {**{k: v for k, v in facts.items() if v not in (None, "", [], {})}, **{k: v for k, v in lead.items() if v not in (None, "")}}
+    out["email"] = lead.get("email") or facts.get("email")
+    out["phone"] = lead.get("phone_e164") or lead.get("phone") or lead.get("phone_normalized") or facts.get("phone_from_web")
+    out["company_name"] = lead.get("company_name") or lead.get("name")
+    first, _, last = str(facts.get("owner_name") or lead.get("owner_name") or "").strip().partition(" ")
+    if first:
+        out["first_name"], out["last_name"] = first, last
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
 async def push_assignment(tenant_id:str, assignment_id:str)->dict:
     rows=(await aexec(_sb().table("lead_assignments").select("id,lead_id,tier,stage_id").eq("id",assignment_id).eq("tenant_id",tenant_id).limit(1))).data or []
     if not rows: return {"ok":False,"error":"assignment_not_found"}
     a=rows[0]; leads=(await aexec(_sb().table("leads_global").select("*").eq("id",a["lead_id"]).limit(1))).data or []
-    lead=leads[0] if leads else {}
+    facts=(await aexec(_sb().table("enrichment").select("email,phone_from_web,owner_name,emails,services,social_links,booking_platform").eq("lead_id",a["lead_id"]).limit(1))).data or []
+    lead=_complete(leads[0] if leads else {}, facts[0] if facts else {})
     saved=(await aexec(_sb().table("integration_field_maps").select("provider,mapping,stage_mapping,auto_push").eq("tenant_id",tenant_id))).data or []
     by_provider={m["provider"]:m for m in saved}
     # A connected CRM or webhook pushes every new lead by default; a saved field map with auto_push=false opts that provider out.

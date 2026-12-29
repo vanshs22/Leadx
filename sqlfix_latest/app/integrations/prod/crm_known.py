@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.integrations.prod.utils import extract_domain, normalize_phone
@@ -50,16 +49,15 @@ def keys_of(leads: list[dict]) -> set[str]:
     return {k for lead in leads for k in entity_keys(lead) if not k.startswith("fp:")}
 
 
-def delivered_keys(tenant_id: str, days: int = 90) -> set[str]:
-    """Businesses delivered to this tenant recently. A lookup failure returns nothing, so no lead is dropped by accident."""
+def delivered_keys(tenant_id: str) -> set[str]:
+    """Businesses ever delivered to this tenant, newest first. A lookup failure returns nothing, so no lead is dropped by accident."""
     from app.memory.supabase_client import get_supabase
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     rows: list[dict] = []
     try:
         sb = get_supabase()
-        for start in range(0, 10_000, 1000):
+        for start in range(0, 50_000, 1000):  # shortcut: the newest 50,000; a lead key table when a customer passes that
             page = (sb.table("lead_assignments").select("leads_global(name,city,state,address,phone_e164,phone_normalized,website)")
-                    .eq("tenant_id", str(tenant_id)).gte("delivered_at", cutoff).order("delivered_at").range(start, start + 999).execute().data or [])
+                    .eq("tenant_id", str(tenant_id)).order("delivered_at", desc=True).range(start, start + 999).execute().data or [])
             rows += [{**r["leads_global"], "phone": r["leads_global"].get("phone_e164") or r["leads_global"].get("phone_normalized")} for r in page if r.get("leads_global")]
             if len(page) < 1000:
                 break

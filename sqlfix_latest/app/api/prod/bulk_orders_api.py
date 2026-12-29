@@ -27,7 +27,23 @@ _counts: dict[str, dict] = {}                  # finished counts of this process
 _counting: dict[str, asyncio.Task] = {}
 _COLUMNS = ("company", "owner", "phone", "email", "email_status", "website", "address", "city", "state", "industry", "tier", "score", "stage",
             "booking", "priority", "source", "delivered_at",
-            "owner_title", "team", "email_guess_unverified")
+            "owner_title", "team", "email_guess_unverified",
+            "other_emails", "other_phones", "services", "social_links")
+# What each place expects to be handed: (its column name, our column).
+_LAYOUTS = {
+    "full": tuple((c, c) for c in _COLUMNS),
+    "hubspot": (("First Name", "first_name"), ("Last Name", "last_name"), ("Email", "email"), ("Phone Number", "phone"), ("Company Name", "company"),
+                ("Website URL", "website"), ("Street Address", "address"), ("City", "city"), ("State/Region", "state"), ("Job Title", "owner_title")),
+    "instantly": (("email", "email"), ("first_name", "first_name"), ("last_name", "last_name"), ("company_name", "company"), ("website", "website"),
+                  ("phone", "phone"), ("city", "city")),
+    "calls": (("Company", "company"), ("Ask for", "owner"), ("Phone", "phone"), ("Other phones", "other_phones"), ("City", "city"),
+              ("State", "state"), ("Online booking", "booking"), ("Notes", "notes")),
+    "letters": (("Company", "company"), ("Attention", "owner"), ("Address", "address"), ("City", "city"), ("State", "state")),
+}
+
+
+class DontSend(BaseModel):
+    lines: list[str] = Field(min_length=1, max_length=5000, description="Phone numbers, email addresses or websites already yours.")
 
 
 class Order(BaseModel):
@@ -42,7 +58,7 @@ class Order(BaseModel):
 
 
 class Change(BaseModel):
-    action: Literal["stop", "resume", "fill_on", "fill_off"]
+    action: Literal["stop", "resume", "fill_on", "fill_off", "send"]
 
 
 async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict]], vertical: str, country: str, region: str, city: str,
@@ -141,27 +157,100 @@ def _cell(value: Any) -> Any:
     return "'" + text if re.match(r"[=@\t\r]|[+-](?![\d (]+$)", text) else text
 
 
-async def _csv(tenant_id: str, **filters: Any) -> AsyncIterator[str]:
+def _details(tenant_id: str, assignment_ids: list[str]) -> dict[str, dict]:
+    """What the export function does not return: every other email and phone, services and social links, by assignment."""
+    sb, out = bulk_orders._sb(), {}
+    for start in range(0, len(assignment_ids), 200):  # the ids travel in the address of the request
+        owned = sb.table("lead_assignments").select("id,lead_id").eq("tenant_id", tenant_id).in_("id", assignment_ids[start:start + 200]).execute().data or []
+        if not owned:
+            continue
+        facts = sb.table("enrichment").select("lead_id,emails,services,social_links,phones:raw_extraction->phones") \
+            .in_("lead_id", [r["lead_id"] for r in owned]).execute().data or []
+        by_lead = {str(f["lead_id"]): f for f in facts}
+        out.update({str(r["id"]): by_lead.get(str(r["lead_id"]), {}) for r in owned})
+    return out
+
+
+def _join(values: Any) -> str:
+    return "; ".join(dict.fromkeys(str(v) for v in values if v))
+
+
+def _complete(row: dict, facts: dict, opted: set) -> dict:
+    links = facts.get("social_links") or {}
+    row["other_emails"] = _join(e for e in facts.get("emails") or [] if str(e).lower() != str(row.get("email") or "").lower() and str(e).lower() not in opted)
+    row["other_phones"] = _join(p for p in facts.get("phones") or [] if p != row.get("phone"))
+    row["services"] = _join(s if isinstance(s, str) else (s or {}).get("name") for s in facts.get("services") or [])
+    row["social_links"] = _join(links.values() if isinstance(links, dict) else links)
+    row["first_name"], _, row["last_name"] = str(row.get("owner") or "").strip().partition(" ")
+    return row
+
+
+async def _csv(tenant_id: str, layout: str = "full", **filters: Any) -> AsyncIterator[str]:
     after = None
-    yield ",".join(_COLUMNS) + "\r\n"
+    columns = _LAYOUTS[layout]
+    head = io.StringIO()
+    csv.writer(head).writerow(name for name, _ in columns)
+    yield head.getvalue()
     while True:
         args = {"p_tenant_id": tenant_id, "p_after": after, "p_limit": 2000, **filters}
         rows = (await asyncio.to_thread(lambda: bulk_orders._sb().rpc("leadx_export_leads", args).execute())).data or []
-        opted = await asyncio.to_thread(opted_out_emails, [r.get("email_guess_unverified") for r in rows])
+        ids = [str(r["id"]) for r in rows if r.get("id")]
+        facts = await asyncio.to_thread(_details, tenant_id, ids) if ids else {}
+        addresses = [r.get("email_guess_unverified") for r in rows] + [e for f in facts.values() for e in f.get("emails") or []]
+        opted = await asyncio.to_thread(opted_out_emails, addresses)
         for r in rows:
             if str(r.get("email_guess_unverified") or "").lower() in opted:
                 r["email_guess_unverified"] = None
         out = io.StringIO()
-        csv.writer(out).writerows([_cell(r.get(c)) for c in _COLUMNS] for r in rows)
+        writer = csv.writer(out)
+        for r in rows:
+            full = _complete(r, facts.get(str(r.get("id")), {}), opted)
+            if layout != "instantly" or full.get("email"):  # an email tool cannot take a lead without one
+                writer.writerow(_cell(full.get(key)) for _, key in columns)
         yield out.getvalue()
         if len(rows) < 2000:
             return
         after = rows[-1]["id"]
 
 
+@router.post("/{tenant_id}/dont-send")
+async def dont_send(tenant_id: UUID, body: DontSend, ctx: TenantContext = Depends(require_writer)):
+    """The customer's own customers: never delivered or contacted for this workspace."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.suppression import upload_suppression_rows
+    rows = []
+    for line in (x.strip()[:300] for x in body.lines):
+        if "@" in line:
+            rows.append({"email": line})
+        elif sum(c.isdigit() for c in line) >= 7 and not re.search(r"[A-Za-z]", line):
+            rows.append({"phone": line})
+        elif "." in line and " " not in line:
+            rows.append({"website": line})
+    if not rows:
+        raise HTTPException(422, "Give phone numbers, email addresses or websites, one per line.")
+    got = await upload_suppression_rows(str(tenant_id), rows)
+    return {"added": got["inserted"], "skipped": len(body.lines) - len(rows)}
+
+
+@router.get("/{tenant_id}/deliveries")
+def deliveries(tenant_id: UUID, ctx: TenantContext = Depends(require_admin)):
+    """Where new leads are sent, and the sends that failed lately."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.outbound_sync import connected_push_providers
+    failed = bulk_orders._sb().table("integration_deliveries").select("assignment_id,provider,error,attempt,created_at") \
+        .eq("tenant_id", str(tenant_id)).eq("status", "failed").order("created_at", desc=True).limit(50).execute().data or []
+    return {"connected": connected_push_providers(str(tenant_id)), "failed": failed}
+
+
 @router.get("/{tenant_id}/leads-export.csv")
-def export(tenant_id: UUID, order_id: Optional[UUID] = None, stage: Optional[str] = None, tier: Optional[str] = None, ctx: TenantContext = Depends(require_admin)):
+def export(tenant_id: UUID, order_id: Optional[UUID] = None, stage: Optional[str] = None, tier: Optional[str] = None,
+           layout: Literal["full", "hubspot", "instantly", "calls", "letters"] = "full", ctx: TenantContext = Depends(require_admin)):
     """Every matching lead, streamed 2,000 rows at a time, with no upper limit."""
     assert_tenant_match(ctx, tenant_id)
-    rows = _csv(str(tenant_id), p_order_id=str(order_id) if order_id else None, p_stage=stage or None, p_tier=tier or None)
-    return StreamingResponse(rows, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="leads.csv"'})
+
+    async def rows() -> AsyncIterator[str]:
+        yield "\ufeff"  # tells Excel the file is UTF-8, so names with accents open correctly
+        async for part in _csv(str(tenant_id), layout, p_order_id=str(order_id) if order_id else None, p_stage=stage or None, p_tier=tier or None):
+            yield part
+
+    return StreamingResponse(rows(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="leads.csv"'})

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Mapping, Protocol
 from urllib.parse import urljoin
 
@@ -172,9 +172,46 @@ def _external_id(response: Any, body: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _mapped_data(request: DeliveryRequest) -> dict[str, Any]:
+def _standard(provider: str, lead: Mapping[str, Any], object_name: str) -> dict[str, Any] | None:
+    """The field names each CRM really has. Sent without a saved field map; unknown names are refused by most CRMs."""
+    first, last = lead.get("first_name"), lead.get("last_name")
+    company = lead.get("company_name") or lead.get("name") or lead.get("domain")
+    person = " ".join(x for x in (first, last) if x) or company
+    email, website = lead.get("email"), lead.get("website")
+    phone = lead.get("phone") or lead.get("phone_e164")
+    street, city, state = lead.get("address"), lead.get("city"), lead.get("state")
+    postcode = lead.get("postal_code") or lead.get("postcode")
+    if provider == "hubspot":
+        data: dict[str, Any] = {"firstname": first, "lastname": last, "email": email, "phone": phone, "company": company,
+                                "website": website, "address": street, "city": city, "state": state, "zip": postcode}
+    elif provider == "gohighlevel":
+        data = {"firstName": first, "lastName": last, "name": person, "email": email, "phone": phone, "companyName": company,
+                "website": website, "address1": street, "city": city, "state": state, "postalCode": postcode, "source": "Acelune"}
+    elif provider == "pipedrive":
+        data = {"name": person, "email": email, "phone": phone}
+    elif provider == "close":
+        contact = {"name": person, "emails": [{"email": email, "type": "office"}] if email else [],
+                   "phones": [{"phone": phone, "type": "office"}] if phone else []}
+        place = {k: v for k, v in (("address_1", street), ("city", city), ("state", state), ("zipcode", postcode)) if v}
+        data = {"name": company, "url": website, "contacts": [contact], "addresses": [place] if place else None}
+    elif provider == "salesforce" and object_name.lower() == "lead":
+        data = {"FirstName": first, "LastName": last or first or company, "Company": company, "Email": email, "Phone": phone,
+                "Website": website, "Street": street, "City": city, "State": state, "PostalCode": postcode}
+    elif provider == "salesforce" and object_name.lower() == "contact":
+        data = {"FirstName": first if last else None, "LastName": last or first or company, "Email": email, "Phone": phone,
+                "Description": " | ".join(x for x in (company, website) if x),
+                "MailingStreet": street, "MailingCity": city, "MailingState": state, "MailingPostalCode": postcode}
+    else:
+        return None
+    return {k: v for k, v in data.items() if v not in (None, "", [])}
+
+
+def _mapped_data(request: DeliveryRequest, object_name: str = "") -> dict[str, Any]:
     source = dict(request.lead)
     if not request.mapping:
+        standard = _standard(request.provider, source, object_name)
+        if standard is not None:
+            return standard
         keys = ("name", "first_name", "last_name", "email", "phone", "phone_e164", "website", "company_name", "domain", "address", "city", "state", "postal_code")
         return {key: source.get(key) for key in keys if source.get(key) not in (None, "")}
     result: dict[str, Any] = {}
@@ -244,7 +281,7 @@ class SalesforceAdapter(_BaseAdapter):
         base = str(config["instance_url"]).rstrip("/") + "/"
         api_version = str(config.get("api_version") or "v60.0")
         object_name = str(config.get("object") or "Contact")
-        data = _mapped_data(request)
+        data = _mapped_data(request, object_name)
         external_id = config.get("external_record_id")
         external_field = config.get("external_id_field")
         if external_field:
@@ -270,7 +307,10 @@ class HubSpotAdapter(_BaseAdapter):
             properties[str(config["idempotency_property"])] = request.provider_operation_id
         url = f"{str(config.get('base_url') or 'https://api.hubapi.com').rstrip('/')}/crm/v3/objects/{object_name}"
         headers = {**_auth_headers(config), **self._idempotency_headers(request)}
-        return await self._request(request, config, client, "POST", url, headers=headers, json={"properties": properties})
+        result = await self._request(request, config, client, "POST", url, headers=headers, json={"properties": properties})
+        if result.status_code == 409:  # this email is already a contact there: nothing left to send
+            return replace(result, ok=True, retryable=False, safe_error_code=None, safe_error_detail=None)
+        return result
 
 
 class PipedriveAdapter(_BaseAdapter):

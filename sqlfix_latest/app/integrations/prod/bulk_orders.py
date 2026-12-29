@@ -112,9 +112,9 @@ def _has(lead: dict, contact: str) -> bool:
 
 
 # ---------------------------------------------------------------- jobs
-def _next(order: dict, kind: str, step: str, *, lane: int = 0, priority: int = 0) -> None:
+def _next(order: dict, kind: str, step: str, *, lane: int = 0, priority: int = 0, **more: Any) -> None:
     from app.integrations.prod import jobs
-    jobs.submit(kind, {"order_id": order["id"], "tenant_id": order["tenant_id"], "lane": lane}, tenant_id=order["tenant_id"],
+    jobs.submit(kind, {"order_id": order["id"], "tenant_id": order["tenant_id"], "lane": lane, **more}, tenant_id=order["tenant_id"],
                 idempotency_key=f"bulk:{order['id']}:{step}", operation_kind=kind, actor_scope=order["id"], priority=priority, created_by="bulk-order")
 
 
@@ -387,6 +387,12 @@ async def run(payload: dict) -> dict:
         await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_tidy", {"p_order_id": order["id"]}).execute())
     if order["status"] == "completed":  # the routes this order did not need still run, and fill the bank for the next one
         await asyncio.to_thread(_next, order, "bulk.sweep", "sweep:0", priority=-2)
+    # CRM, webhook and automations. Leads whose website is still to be read go out from ``fill``, with what was found.
+    if order["delivered"] and order["status"] in {"completed", "quota", "stopped"}:
+        done = order["delivered"]
+        await asyncio.to_thread(_next, order, "bulk.out", f"out:{done}", priority=-1, run=done, no_website=bool(order["fill_in"]))
+        if not order["fill_in"]:
+            await asyncio.to_thread(_next, order, "bulk.ready", f"ready:{done}")
     # Lanes that are still running also pick up leads delivered later.
     if order["fill_in"] and order["delivered"] and (order["fill_done"] or not order["fill_at"]) and order["status"] in {"completed", "quota", "stopped"}:
         await asyncio.to_thread(start_fill, order)
@@ -432,10 +438,13 @@ async def fill(payload: dict) -> dict:
         counts = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_receipt", {"p_order_id": order["id"]}).execute())).data
         if counts["filled_in"] >= counts["with_website"]:
             await asyncio.to_thread(_update, order["id"], fill_done=True)
+            await asyncio.to_thread(_next, order, "bulk.ready", f"ready:{order['delivered']}")
         return {"ok": True, "status": "done"}
     got = await enrich({"tenant_id": order["tenant_id"], "lead_ids": [r["lead_id"] for r in rows]})
     await asyncio.to_thread(lambda: _sb().table("bulk_order_items").update({"filled_at": _now()})
                             .eq("order_id", order["id"]).in_("source_id", [r["source_id"] for r in rows]).execute())
+    await asyncio.to_thread(_next, order, "bulk.out", f"out:fill:{rows[0]['seq']}:{rows[-1]['seq']}:{int(time.time())}", priority=-1,
+                            lead_ids=[r["lead_id"] for r in rows])
     await asyncio.to_thread(_update, order["id"], fill_at=_now())
     await asyncio.to_thread(_next, order, "bulk.fill", f"fill:{lane}:after:{rows[-1]['seq']}:{int(time.time())}", lane=lane, priority=-1)
     return {"ok": True, "status": "running", **{k: got.get(k) for k in ("enriched", "failed", "reused")}}
@@ -497,15 +506,21 @@ def get(tenant_id: str, order_id: str) -> Optional[dict]:
 
 
 def change(order: dict, action: str) -> dict:
-    """stop: deliver no more. resume: go on after a stop, a new plan or a new month. fill_on / fill_off: website reading."""
+    """stop: deliver no more. resume: go on after a stop, a new plan or a new month. fill_on / fill_off: website reading.
+    send: send the delivered leads to the connected CRM or webhook again (those already there are skipped)."""
+    from app.integrations.prod import order_delivery
     if action == "stop":
         _sb().table("bulk_orders").update({"status": "stopped"}).eq("id", order["id"]).in_("status", ["finding", "delivering", "quota"]).execute()
         _next(order, "bulk.run", f"run:stop:{int(time.time())}", priority=_priority(order))  # starts website reading for what was delivered
     elif action == "resume" and order["status"] in {"stopped", "quota", "failed"}:
         _update(order["id"], status="delivering", error=None)
         _next(order, "bulk.run", f"run:resume:{order['delivered']}:{int(time.time())}", priority=_priority(order))
+    elif action == "send" and order["delivered"]:
+        order_delivery.send_all(order)
     elif action == "fill_off":
         _update(order["id"], fill_in=False)
+        if order["delivered"]:  # the leads that were waiting for their website go out as they are
+            order_delivery.send_all(order)
     elif action == "fill_on":
         _update(order["id"], fill_in=True)
         if order["delivered"] and not order["fill_in"]:

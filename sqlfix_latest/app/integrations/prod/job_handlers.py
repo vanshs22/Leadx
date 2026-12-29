@@ -271,6 +271,20 @@ async def _bulk_sweep(payload: dict) -> dict:
     return await sweep(payload)
 
 
+@register("bulk.out")
+async def _bulk_out(payload: dict) -> dict:
+    from app.integrations.prod.order_delivery import run
+
+    return await run(payload)
+
+
+@register("bulk.ready")
+async def _bulk_ready(payload: dict) -> dict:
+    from app.integrations.prod.order_delivery import ready
+
+    return await ready(payload)
+
+
 @register("bulk.watch")
 async def _bulk_watch(payload: dict) -> dict:
     from app.integrations.prod.bulk_orders import watch

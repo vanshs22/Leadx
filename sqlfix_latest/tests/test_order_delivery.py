@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.integrations.prod import order_delivery
+from app.integrations.prod.crm_delivery import _mapped_data
+from app.integrations.prod.outbound_sync import _complete
+
+
+@pytest.fixture
+def db(fake_supabase, monkeypatch):
+    for module in ("order_delivery", "outbound_sync"):
+        monkeypatch.setattr(f"app.integrations.prod.{module}._sb", lambda: fake_supabase)
+    fake_supabase.store.update({
+        "workflow_definitions": [],
+        "integration_connections": [{"tenant_id": "t1", "provider": "webhook", "status": "connected"}],
+        "lead_assignments": [{"id": f"a{i}", "tenant_id": "t1", "lead_id": f"l{i}", "tier": "A"} for i in range(8)]
+        + [{"id": "other", "tenant_id": "t2", "lead_id": "l0"}],
+    })
+    return fake_supabase
+
+
+@pytest.fixture
+def pushed(monkeypatch):
+    calls: list[str] = []
+
+    async def push(tenant_id, assignment_id):
+        calls.append(assignment_id)
+    monkeypatch.setattr("app.integrations.prod.outbound_sync.push_assignment", push)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_lead_reaches_the_connected_destination_of_its_own_customer_only(db, pushed):
+    assert await order_delivery.send("t1", ["l0", "l1"]) == {"sent": 2, "failed": 0}
+    assert pushed == ["a0", "a1"]
+
+
+@pytest.mark.asyncio
+async def test_nothing_connected_means_nothing_sent(db, pushed):
+    db.store["integration_connections"].clear()
+    await order_delivery.send("t1", ["l0"])
+    assert pushed == []
+
+
+@pytest.mark.asyncio
+async def test_a_refusing_crm_is_left_alone_after_five_and_the_earlier_ones_are_retried(db, monkeypatch):
+    tried, queued = [], []
+
+    async def push(tenant_id, assignment_id):
+        tried.append(assignment_id)
+        raise RuntimeError("401")
+    monkeypatch.setattr("app.integrations.prod.outbound_sync.push_assignment", push)
+    monkeypatch.setattr("app.integrations.prod.jobs.enqueue", lambda kind, payload, **k: queued.append(payload["assignment_id"]))
+    got = await order_delivery.send("t1", [f"l{i}" for i in range(8)])
+    assert got["broken"] and len(tried) == 5 and queued == tried[:4]
+
+
+def test_the_crm_gets_the_owner_and_the_email_found_on_the_website():
+    lead = _complete({"id": "l1", "name": "Oak Dental", "email": None, "phone_e164": "+15124739500"},
+                     {"email": "a@oak.com", "owner_name": "Ada May Oak", "services": []})
+    assert (lead["email"], lead["phone"], lead["company_name"], lead["first_name"], lead["last_name"]) == (
+        "a@oak.com", "+15124739500", "Oak Dental", "Ada", "May Oak")
+
+
+@pytest.mark.parametrize("provider,company_field,phone_field", [("hubspot", "company", "phone"), ("gohighlevel", "companyName", "phone")])
+def test_a_push_without_a_field_map_uses_only_names_the_crm_has(provider, company_field, phone_field):
+    lead = {"name": "Oak Dental", "company_name": "Oak Dental", "phone": "+1512", "phone_e164": "+1512", "domain": "oak.com", "postal_code": "78701"}
+    data = _mapped_data(SimpleNamespace(provider=provider, lead=lead, mapping={}))
+    assert data[company_field] == "Oak Dental" and data[phone_field] == "+1512"
+    assert not {"company_name", "phone_e164", "domain", "postal_code"} & set(data)
+
+
+def test_a_saved_field_map_still_wins():
+    assert _mapped_data(SimpleNamespace(provider="hubspot", lead={"name": "Oak"}, mapping={"dealname": "name"})) == {"dealname": "Oak"}
+
+
+@pytest.mark.asyncio
+async def test_the_export_carries_every_contact_and_the_layouts_name_their_columns(fake_supabase, monkeypatch):
+    import csv
+    import io
+
+    from app.api.prod import bulk_orders_api
+
+    fake_supabase.store.update({
+        "lead_assignments": [{"id": "a1", "tenant_id": "t1", "lead_id": "l1"}],
+        "enrichment": [{"lead_id": "l1", "emails": ["a@oak.com", "front@oak.com"], "services": ["Whitening"], "social_links": {"facebook": "https://fb.com/oak"}}],
+    })
+    monkeypatch.setattr(bulk_orders_api.bulk_orders, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(bulk_orders_api, "opted_out_emails", lambda addresses: set())
+    fake_supabase.rpc = lambda name, args: SimpleNamespace(execute=lambda: SimpleNamespace(
+        data=[{"id": "a1", "company": "Oak", "owner": "Ada Oak", "email": "a@oak.com"}, {"id": "a2", "company": "No Mail"}]))
+
+    async def read(layout):
+        return list(csv.DictReader(io.StringIO("".join([p async for p in bulk_orders_api._csv("t1", layout)]))))
+    full = await read("full")
+    assert (full[0]["other_emails"], full[0]["services"], full[0]["social_links"]) == ("front@oak.com", "Whitening", "https://fb.com/oak")
+    assert [(r["email"], r["first_name"], r["last_name"]) for r in await read("instantly")] == [("a@oak.com", "Ada", "Oak")]
+
+
+@pytest.mark.asyncio
+async def test_one_gmail_customer_does_not_block_every_gmail_business(fake_supabase, monkeypatch):
+    from app.integrations.prod import suppression
+
+    monkeypatch.setattr(suppression, "_sb", lambda: fake_supabase)
+    await suppression.upload_suppression_rows("t1", [{"email": "bob@gmail.com"}, {"email": "amy@oak.com"}])
+    assert [r["domain"] for r in fake_supabase.store["suppression_list"]] == [None, "oak.com"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fill_in,expected", [(False, ["bulk.out", "bulk.ready"]), (True, ["bulk.out"])])
+async def test_a_finished_bulk_order_is_sent_on(monkeypatch, fill_in, expected):
+    from app.integrations.prod import bulk_orders
+
+    order = {"id": "o1", "tenant_id": "t1", "status": "quota", "delivered": 3, "scanned": 3, "fill_in": fill_in,
+             "fill_done": False, "fill_at": "2026-01-01"}
+    queued = []
+    monkeypatch.setattr(bulk_orders, "_load", lambda i: order)
+    monkeypatch.setattr(bulk_orders, "_next", lambda o, kind, step, **k: queued.append((kind, k)))
+    await bulk_orders.run({"order_id": "o1"})
+    assert [kind for kind, _ in queued] == expected
+    assert queued[0][1]["no_website"] is fill_in  # leads with a website go out once it has been read

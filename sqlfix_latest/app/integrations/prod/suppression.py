@@ -4,6 +4,7 @@ Filter BEFORE enrichment so suppressed businesses never cost a crawl.
 """
 from __future__ import annotations
 
+from app.integrations.prod.field_extract import _FREE_MAIL
 from app.services.aio import to_async
 import hashlib
 import logging
@@ -350,6 +351,8 @@ def upload_suppression_rows(
         domain = extract_domain(website) if website else (
             email.split("@")[-1] if email and "@" in email else None
         )
+        if domain in _FREE_MAIL:  # one gmail customer must not block every gmail business
+            domain = None
         fp = fingerprint(name, phone, website)
         batch.append({
             "tenant_id": tenant_id,

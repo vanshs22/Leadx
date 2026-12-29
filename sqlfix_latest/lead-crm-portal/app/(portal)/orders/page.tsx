@@ -30,6 +30,9 @@ export default function OrdersPage() {
   const [notice, setNotice] = useState("");
   const [orders, setOrders] = useState<BulkOrder[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
+  const [layout, setLayout] = useState("full");
+  const [dont, setDont] = useState("");
+  const [sends, setSends] = useState<Awaited<ReturnType<typeof crmOrders.deliveries>> | null>(null);
   const run = useRef(0);
   const key = useRef("");
 
@@ -37,6 +40,7 @@ export default function OrdersPage() {
     try {
       setOrders((await crmOrders.list(getTenantId())).orders);
       setListError(null);
+      setSends(await crmOrders.deliveries(getTenantId()).catch(() => null));  // admins only; others see no log
     } catch (caught) { setListError(caught); }
   }, []);
   useLiveLoader(load, 5_000, [], { deadlineMs: 0 });
@@ -76,16 +80,28 @@ export default function OrdersPage() {
     } catch (caught) { setError(caught); } finally { setBusy(""); }
   }
 
-  async function act(id: string, action: "stop" | "resume" | "fill_on" | "fill_off") {
+  async function block(event: React.FormEvent) {
+    event.preventDefault();
+    const lines = dont.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (!lines.length) return;
+    try {
+      const got = await crmOrders.dontSend(getTenantId(), lines.slice(0, 5000));
+      setDont(""); setError(null);
+      setNotice(`Added ${n(got.added)}. You will not be sent these.${got.skipped ? ` ${n(got.skipped)} lines were not a phone, email or website.` : ""}`);
+    } catch (caught) { setError(caught); }
+  }
+
+  async function act(id: string, action: "stop" | "resume" | "fill_on" | "fill_off" | "send") {
     if (action === "stop" && !window.confirm("Stop this order? You keep the leads already delivered.")) return;
     try {
       await crmOrders.change(getTenantId(), id, action);
+      if (action === "send") setNotice("Sending again. Leads already there are skipped.");
       await load();
     } catch (caught) { setError(caught); }
   }
 
   async function download(id: string) {
-    try { await crm.exportCsv(getTenantId(), { order_id: id }); } catch (caught) { setError(caught); }
+    try { await crm.exportCsv(getTenantId(), { order_id: id, layout }); } catch (caught) { setError(caught); }
   }
 
   const exist = count ? (contact === "any" ? count.total : count[contact as "phone" | "email" | "website"]) : 0;
@@ -149,13 +165,41 @@ export default function OrdersPage() {
         {listError ? <div className="p-5"><ErrorState error={listError} onRetry={() => void load()} /></div>
           : orders === null ? <LoadingRows rows={3} cols={4} />
           : orders.length === 0 ? <EmptyState title="No orders yet" hint="Count an industry above, then place your first order." />
-          : <ul className="divide-y divide-line">{orders.map((o) => <OrderRow key={o.id} order={o} act={act} download={download} pick={(part) => { change(part); window.scrollTo({ top: 0, behavior: "smooth" }); }} />)}</ul>}
+          : <ul className="divide-y divide-line">{orders.map((o) => <OrderRow key={o.id} order={o} act={act} download={download} canSend={!!sends?.connected.length} pick={(part) => { change(part); window.scrollTo({ top: 0, behavior: "smooth" }); }} />)}</ul>}
       </Panel>
+
+      <Panel title="Downloads and your own customers">
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div>
+            <label className="field-label" htmlFor="order-layout">CSV layout</label>
+            <select id="order-layout" className="select" value={layout} onChange={(e) => setLayout(e.target.value)}>
+              <option value="full">Everything</option><option value="hubspot">HubSpot import</option><option value="instantly">Instantly (leads with email)</option>
+              <option value="calls">Call list</option><option value="letters">Printed letters</option>
+            </select>
+          </div>
+          <form onSubmit={block} className="space-y-2">
+            <label className="field-label" htmlFor="order-dont">Don&apos;t send me these</label>
+            <textarea id="order-dont" className="input min-h-24 w-full" value={dont} onChange={(e) => setDont(e.target.value)} placeholder={"One phone, email or website per line"} />
+            <button type="submit" className="btn-secondary btn-sm" disabled={!dont.trim()}>Add to my block list</button>
+          </form>
+        </div>
+      </Panel>
+
+      {sends?.failed.length ? (
+        <Panel title="Sends that failed" description="Fix the connection, then press Send again on the order." bodyClassName="p-0">
+          <ul className="divide-y divide-line">{sends.failed.map((f) => (
+            <li key={`${f.assignment_id}-${f.provider}-${f.created_at}`} className="flex flex-wrap justify-between gap-2 px-5 py-2 text-xs">
+              <span className="capitalize text-ink">{f.provider}</span><span className="min-w-0 flex-1 truncate text-ink-muted">{f.error || "no reason given"}</span>
+              <span className="text-ink-faint">{new Date(f.created_at).toLocaleString()}</span>
+            </li>
+          ))}</ul>
+        </Panel>
+      ) : null}
     </div>
   );
 }
 
-function OrderRow({ order: o, act, download, pick }: { pick: (part: Partial<BulkSearch>) => void; order: BulkOrder; act: (id: string, action: "stop" | "resume" | "fill_on" | "fill_off") => Promise<void>; download: (id: string) => Promise<void> }) {
+function OrderRow({ order: o, act, download, canSend, pick }: { canSend: boolean; pick: (part: Partial<BulkSearch>) => void; order: BulkOrder; act: (id: string, action: "stop" | "resume" | "fill_on" | "fill_off" | "send") => Promise<void>; download: (id: string) => Promise<void> }) {
   const running = o.status === "finding" || o.status === "delivering";
   const place = [o.city, o.region, o.country].filter(Boolean).join(", ");
   const reasons = Object.entries(o.reasons || {}).sort((a, b) => b[1] - a[1]);
@@ -170,6 +214,7 @@ function OrderRow({ order: o, act, download, pick }: { pick: (part: Partial<Bulk
           {running ? <button type="button" className="btn-secondary btn-sm" onClick={() => void act(o.id, "stop")}>Stop</button> : null}
           {["stopped", "quota", "failed"].includes(o.status) ? <button type="button" className="btn-secondary btn-sm" onClick={() => void act(o.id, "resume")}>Resume</button> : null}
           {o.delivered > 0 ? <button type="button" className="btn-secondary btn-sm" onClick={() => void download(o.id)}><Icon name="download" size={14} />CSV</button> : null}
+          {o.delivered > 0 && canSend && !running ? <button type="button" className="btn-ghost btn-sm" onClick={() => void act(o.id, "send")}>Send again</button> : null}
           {o.delivered > 0 ? <Link href="/leads" className="btn-secondary btn-sm">Open leads</Link> : null}
         </div>
       </div>

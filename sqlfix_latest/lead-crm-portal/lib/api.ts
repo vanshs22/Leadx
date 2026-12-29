@@ -853,7 +853,7 @@ export const crm = {
   reports: (tenantId: string) => api<ReportsSummary>(`/crm/${tenantId}/reports/summary`),
 
   /** Every matching lead, streamed by the server, with no row limit. */
-  exportCsv: (tenantId: string, params: { tier?: string; stage?: string; order_id?: string } = {}) => {
+  exportCsv: (tenantId: string, params: { tier?: string; stage?: string; order_id?: string; layout?: string } = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => v && q.set(k, v));
     return downloadAuthed(`/crm/${tenantId}/leads-export.csv?${q}`, "leads.csv");
@@ -1305,7 +1305,11 @@ export const crmOrders = {
   create: (tenantId: string, body: BulkSearch & { require_contact: string; requested: number; fill_in: boolean; key: string }) =>
     api<BulkOrder>(`/crm/${tenantId}/bulk-orders`, { method: "POST", body: JSON.stringify(body) }),
   list: (tenantId: string) => api<{ orders: BulkOrder[] }>(`/crm/${tenantId}/bulk-orders`, { cache: "no-store" }),
-  change: (tenantId: string, id: string, action: "stop" | "resume" | "fill_on" | "fill_off") =>
+  dontSend: (tenantId: string, lines: string[]) =>
+    api<{ added: number; skipped: number }>(`/crm/${tenantId}/dont-send`, { method: "POST", body: JSON.stringify({ lines }) }),
+  deliveries: (tenantId: string) =>
+    api<{ connected: string[]; failed: { assignment_id: string; provider: string; error: string | null; created_at: string }[] }>(`/crm/${tenantId}/deliveries`, { cache: "no-store" }),
+  change: (tenantId: string, id: string, action: "stop" | "resume" | "fill_on" | "fill_off" | "send") =>
     api<BulkOrder>(`/crm/${tenantId}/bulk-orders/${id}/change`, { method: "POST", body: JSON.stringify({ action }) }),
 };
 
