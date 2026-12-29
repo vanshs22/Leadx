@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 import httpx
 
-from app.integrations.prod.local_signals import Observation, build_signals, detect_job_postings
+from app.integrations.prod.local_signals import Observation, build_signals, detect_job_postings, detect_site_gaps
 
 logger = logging.getLogger("lead_engine.buying_signals")
 
@@ -181,6 +181,12 @@ async def collect(lead: dict) -> list[dict]:
     if opened and (_age_days(opened) or 0) <= NEW_DAYS:
         observations.append(Observation("new_business", opened, "public_licence_record", None, 0.85))
     new_business = bool(observations)
+    site = raw.get("site") if isinstance(raw.get("site"), dict) else {}
+    if site:  # read from their live home page just now
+        observations += detect_site_gaps({**site, "has_website": True, "has_booking": bool(lead.get("has_booking") or lead.get("booking_platform")),
+                                          "url": lead.get("website")})
+    elif lead.get("website_searched") and not lead.get("website"):
+        observations += detect_site_gaps({"has_website": False, "website_searched": True})
     if hiring.get("tools"):
         observations.append(Observation("tools_in_use", hiring.get("seen_at"), "company_website", lead.get("website"), 0.8,
                                         {"tools": ", ".join(hiring["tools"][:4])}))

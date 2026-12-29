@@ -313,6 +313,8 @@ async def enrich(leads: list[dict], *, max_concurrent: int = 5,
                     if found:
                         row.update({"website": found["website"], "website_source": "domain_probe", "website_confidence": found["confidence"]})
                         row["website_domain"] = found["website"].split("//", 1)[-1].removeprefix("www.")
+                    else:
+                        row["website_searched"] = True  # looked and found none: that is a need for a website seller
                 except Exception as exc:
                     logger.debug("website finder skipped: %s", type(exc).__name__)
             from app.integrations.prod import fetch_telemetry

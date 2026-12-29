@@ -7,6 +7,7 @@ from app.services.aio import aexec, offload, to_async
 import logging
 import os
 import re
+import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Any, Optional
 
@@ -416,6 +417,10 @@ async def assign_lead(
     Returns {"assigned": bool, "reason": str}.
     """
     sb = get_supabase()
+    from app.integrations.prod import offers
+    needs = await asyncio.to_thread(offers.required_needs, icp_id, offer_category)
+    if needs and not await asyncio.to_thread(offers.proven, str(lead_id), needs):
+        return {"assigned": False, "reason": "need_not_proven"}  # checked before any quota is taken
     assignment_key = str(assignment_key or f"{run_id or 'direct'}:{lead_id}")[:240]
     existing_assignment_id: str | None = None
 

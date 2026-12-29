@@ -211,3 +211,40 @@ def test_the_fill_report_counts_by_source_and_by_step():
     got = {(r["kind"], r["name"]): r for r in _fill_rates(rows)}
     assert got[("source", "maps")] == {"kind": "source", "name": "maps", "leads": 2, "read_pct": 50, "email_pct": 50, "phone_pct": 0, "owner_pct": 50}
     assert got[("step", "crawl")]["leads"] == 2 and got[("step", "pdf")]["email_pct"] == 100
+
+
+def test_needs_come_from_the_live_home_page_and_unknown_is_never_a_need():
+    from app.integrations.prod.enricher import site_facts
+    from app.integrations.prod.local_signals import detect_site_gaps
+
+    page = "<html><head></head><body>" + "Family dentist. " * 40 + "<script src='https://www.googleadservices.com/x.js'></script></body></html>"
+    bare = site_facts(page)
+    types = {o.type for o in detect_site_gaps({**bare, "has_website": True, "has_booking": False})}
+    assert types == {"no_online_booking", "slow_or_broken_site", "missing_page_basics", "ads_without_capture"}
+
+    good = page.replace("<head></head>", '<head><meta name="viewport"><title>Oak</title><meta name="description" content="x"></head>') + "<form><input type='email'></form>"
+    assert not detect_site_gaps({**site_facts(good), "has_website": True, "has_booking": True})
+
+    assert site_facts("403 Forbidden") == {}  # could not check
+    assert not detect_site_gaps({"has_website": False})  # nobody searched
+    assert [o.type for o in detect_site_gaps({"has_website": False, "website_searched": True})] == ["no_website"]
+
+
+@pytest.mark.asyncio
+async def test_a_lead_without_the_need_is_not_assigned_and_takes_no_quota(fake_supabase, monkeypatch):
+    from app.integrations.prod import offers, quality
+
+    fake_supabase.store.update({"icp_profiles": [{"id": "i1", "offer_category": "booking"}],
+                                "lead_signals": [{"lead_id": "l2", "signal_type": "no_online_booking", "expires_at": "2999-01-01"},
+                                                 {"lead_id": "l1", "signal_type": "tools_in_use", "expires_at": "2999-01-01"},
+                                                 {"lead_id": "l3", "signal_type": "no_online_booking", "expires_at": "2001-01-01"}]})
+    monkeypatch.setattr(offers, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(quality, "get_supabase", lambda: fake_supabase)
+
+    assert offers.required_needs("i1") == ("no_online_booking", "hiring_front_desk")
+    assert offers.required_needs(None) == () and offers.required_needs("missing") == ()
+    assert offers.proven("l2", ("no_online_booking",))
+    for lead_id in ("l1", "l3"):  # wrong need, stale need
+        got = await quality.assign_lead(lead_id, "t1", "i1", "dentist", ["TX"])
+        assert got == {"assigned": False, "reason": "need_not_proven"}
+    assert not fake_supabase.rpc_calls and not fake_supabase.store.get("lead_assignments")

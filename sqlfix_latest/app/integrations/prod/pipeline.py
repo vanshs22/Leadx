@@ -509,9 +509,12 @@ async def run_pipeline_parallel_target(
             out[name] = {"n": len(v), "p50_s": round(v[len(v) // 2], 2), "p90_s": round(v[min(len(v) - 1, int(0.9 * len(v)))], 2), "total_s": round(sum(v), 1)}
         return out
 
+    from app.integrations.prod.offers import required_needs
+    must_prove = await asyncio.to_thread(required_needs, icp_id, offer_category)
+
     def _corroborated(lead: dict) -> bool:
         """>=2 independent discovery sources (not counting the free lane token), a website, and the contact the tenant needs."""
-        if os.getenv("LEADX_FAST_DELIVER", "1") != "1":
+        if must_prove or os.getenv("LEADX_FAST_DELIVER", "1") != "1":  # a need is proven only by reading the site first
             return False
         independent = {h for h in (lead.get("sources_hit") or []) if h not in ("osm", "osm_nominatim", "unknown")}
         if len(independent) < 2 or not lead.get("website"):

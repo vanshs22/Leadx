@@ -41,7 +41,11 @@ SIGNAL_CATALOG: dict[str, dict[str, Any]] = {
     "slow_or_broken_site": {"w": 0.60, "half_life": 90, "angle": "web_redesign",
                             "text": "Website is slow/not mobile friendly ({detail})"},
     "no_website": {"w": 0.70, "half_life": 180, "angle": "web_presence",
-                   "text": "No website listed despite strong reviews"},
+                   "text": "No website found"},
+    "missing_page_basics": {"w": 0.45, "half_life": 90, "angle": "web_presence",
+                            "text": "Home page has no {missing} for search engines"},
+    "ads_without_capture": {"w": 0.60, "half_life": 45, "angle": "conversion_optimisation",
+                            "text": "Pays for ads, but the home page has no form or online booking"},
     "running_ads": {"w": 0.55, "half_life": 30, "angle": "conversion_optimisation",
                     "text": "Actively running paid ads — every wasted click costs them"},
     "new_competitor_nearby": {"w": 0.50, "half_life": 60, "angle": "defend_market_share",
@@ -161,7 +165,8 @@ def detect_site_gaps(site: dict, now: Optional[datetime] = None) -> list[Observa
         return []
     when = site.get("checked_at") or (now or datetime.now(timezone.utc)).isoformat()
     obs: list[Observation] = []
-    if site.get("has_website") is False and (site.get("review_count") or 0) >= 20:
+    searched = site.get("website_searched") is True  # we looked for one ourselves and found none
+    if site.get("has_website") is False and (searched or (site.get("review_count") or 0) >= 20):
         obs.append(Observation("no_website", when, "site_check", confidence=0.85))
     elif site.get("has_website"):
         if site.get("has_booking") is False:
@@ -170,6 +175,11 @@ def detect_site_gaps(site: dict, now: Optional[datetime] = None) -> list[Observa
         if slow or site.get("mobile_friendly") is False:
             detail = "slow load" if slow else "not mobile friendly"
             obs.append(Observation("slow_or_broken_site", when, "site_check", site.get("url"), 0.7, {"detail": detail}))
+        missing = [label for key, label in (("has_title", "title"), ("has_description", "description")) if site.get(key) is False]
+        if missing:
+            obs.append(Observation("missing_page_basics", when, "site_check", site.get("url"), 0.8, {"missing": " and ".join(missing)}))
+        if site.get("runs_ads") is True and site.get("has_contact_form") is False and site.get("has_booking") is False:
+            obs.append(Observation("ads_without_capture", when, "site_check", site.get("url"), 0.7))
     return obs
 
 

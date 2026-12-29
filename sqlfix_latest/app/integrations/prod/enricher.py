@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+from datetime import datetime, timezone
 import time
 import html as html_lib
 import json
@@ -437,6 +438,24 @@ def _extract_structured_contacts(content: str) -> tuple[list[str], list[str]]:
                 stack.extend(item)
 
     return emails[:20], phones[:5]
+
+
+_AD_TAGS = ("googleadservices.com", "'aw-", '"aw-', "fbq(", "connect.facebook.net/en_us/fbevents", "ads-twitter.com", "snaptr(", "ttq.load")
+_FORM = re.compile(r"""<form\b(?:(?!</form>).){0,6000}?(?:type=["']?email|<textarea)""", re.S)
+_FORM_SERVICES = ("hsforms", "hbspt.forms", "typeform.com", "jotform", "wpcf7", "gform_", "wpforms", "formstack", "cognitoforms", "forms.gle")
+
+
+def site_facts(html: str) -> dict:
+    """What the live home page itself shows. Empty when we did not get the real page: unknown, never "broken"."""
+    low = html.lower()
+    if "<head" not in low or len(low) < 500:
+        return {}
+    return {"mobile_friendly": bool(re.search(r"""name=["']?viewport""", low)),
+            "has_contact_form": bool(_FORM.search(low)) or any(s in low for s in _FORM_SERVICES),
+            "has_title": bool(re.search(r"<title[^>]*>\s*[^<\s]", low)),
+            "has_description": bool(re.search(r"""(?:name|property)=["']?(?:og:)?description""", low)),
+            "runs_ads": any(t in low for t in _AD_TAGS),
+            "checked_at": datetime.now(timezone.utc).isoformat()}
 
 
 _LEADER = re.compile(r"(?i)\b(owner|founder|ceo|president|principal|proprietor|partner|director|manager)\b")
@@ -1004,6 +1023,8 @@ async def enrich_one(website: str, use_crawl4ai: bool = True, use_firecrawl: boo
     ) if x)
 
     parsed = _parse_content(content, website) if content else {}
+    if facts := site_facts(html):
+        parsed["site"] = facts
     firecrawl_calls = 0
     firecrawl_cost = 0.0
     site_ok = bool(content)
