@@ -301,6 +301,16 @@ async def _refresh_saved(order: dict) -> None:
             await asyncio.to_thread(lambda: _sb().table("leads_global").update({"last_verified_at": _now()}).in_("id", alive[n:n + 200]).execute())
 
 
+async def _town_routes(order: dict, cities: list, budget: Optional[float] = None) -> list[dict]:
+    """A whole-state order: the directories of the towns where most of these businesses are."""
+    if order["country"] != "US" or not order.get("region") or order.get("city"):
+        return []
+    named = Counter(str(c or "").strip().title() for c in cities)
+    named.pop("", None)
+    biggest = [town for town, _ in named.most_common(int(os.getenv("LEADX_DIRECTORY_TOWNS", "5")))]
+    return await routes.town_directories(order["vertical"], "US", order["region"], biggest, **({"budget": budget} if budget else {}))
+
+
 async def _find(order: dict) -> dict:
     """Saved businesses first, then the next page of the free sources, then Maps. A repeat after a crash reads the same page,
     and rows that exist are left alone."""
@@ -326,13 +336,7 @@ async def _find(order: dict) -> dict:
                                                        limit=size if order["scanned"] else max(size, MATCH_ROWS)))
 
     async def towns(budget: Optional[float] = None) -> list[dict]:
-        """A whole-state order: the directories of the towns where the map data has most of these businesses."""
-        if order["country"] != "US" or not order.get("region") or order.get("city"):
-            return []
-        named = Counter(str(r.get("city") or "").strip().title() for r in await mapped_read)
-        named.pop("", None)
-        biggest = [town for town, _ in named.most_common(int(os.getenv("LEADX_DIRECTORY_TOWNS", "5")))]
-        found = await routes.town_directories(order["vertical"], "US", order["region"], biggest, **({"budget": budget} if budget else {}))
+        found = await _town_routes(order, [r.get("city") for r in await mapped_read], budget)
         return [r for r in found if _inside(order, r)]
 
     # An order's first page asks every free route, not only the map data: what they know is joined onto the same business.
@@ -396,6 +400,9 @@ async def sweep(payload: dict) -> dict:
         return {"ok": True, "status": "missing"}
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
     await routes.free_routes(*where)
+    rows = await asyncio.to_thread(lambda: _sb().table("bulk_order_items").select("city:lead->>city").eq("order_id", order["id"])
+                                   .limit(1000).execute().data or [])
+    await _town_routes(order, [r.get("city") for r in rows])  # in full: the first delivery only waited a short time for them
     await routes.paid_connectors(*where)
     _, more = await routes.search_lanes(*where)
     if more:

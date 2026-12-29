@@ -160,3 +160,32 @@ def test_one_slow_website_does_not_hold_back_the_others(monkeypatch):
     monkeypatch.setattr(persistence_layer, "upsert_enrichment", upsert)
     got = asyncio.run(deferred_enrichment.run({"tenant_id": "t", "lead_ids": [x["id"] for x in leads]}))
     assert got["enriched"] == 20 and saved[-1] == "0"
+
+
+@pytest.mark.parametrize("city,read", [(None, [("CO", ["Denver", "Boulder"], {})]), ("Denver", [])])
+def test_the_background_search_reads_the_town_directories_in_full(monkeypatch, city, read):
+    from app.integrations.prod import bulk_orders, routes
+    asked = []
+
+    class Query:
+        def __getattr__(self, name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            return SimpleNamespace(data=[{"city": "denver"}, {"city": "Boulder"}, {"city": "Denver"}, {"city": None}])
+
+    async def nothing(*a, **k):
+        return []
+
+    async def towns(industry, country, region, names, **kw):
+        asked.append((region, names, kw))
+        return []
+
+    monkeypatch.setattr(bulk_orders, "_load", lambda _id: {"id": "1", "vertical": "dentist", "country": "US", "region": "CO", "city": city})
+    monkeypatch.setattr(bulk_orders, "_sb", lambda: SimpleNamespace(table=lambda *a: Query()))
+    for name in ("free_routes", "paid_connectors"):
+        monkeypatch.setattr(routes, name, nothing)
+    monkeypatch.setattr(routes, "town_directories", towns)
+    monkeypatch.setattr(routes, "search_lanes", lambda *a: asyncio.sleep(0, ([], False)))
+    asyncio.run(bulk_orders.sweep({"order_id": "1"}))
+    assert asked == read
