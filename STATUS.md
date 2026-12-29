@@ -16,6 +16,9 @@ Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other z
 - **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
 - **Database:** the latest two migrations are applied to the live project (Starter verified limit 300; owner title and team in exports).
 - **Deployment:** Oracle ARM setup script and guide (`sqlfix_latest/docs/DEPLOY.md`).
+- **Added by you, not used by the app yet:** waterfall planner, vertical packs, sample leads, research notes,
+  deliverability, cost transparency and CRM polish modules.
+- **Removed:** the free public proxy finder, its auto-start and the proxy pool that fed discovery.
 
 ## Tested
 
