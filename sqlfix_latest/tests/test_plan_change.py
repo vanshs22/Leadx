@@ -15,9 +15,9 @@ GROWTH = {"plan": "growth", "leads_per_month_limit": 1500, "list_leads_per_month
 
 def test_new_period_gives_the_full_plan_and_mid_period_upgrade_gives_the_rest_of_the_month():
     full = plan_change(GROWTH, "agency", "active", new_cycle=True)
-    assert (full["plan"], full["leads_per_month_limit"], full["list_leads_per_month_limit"]) == ("agency", 6000, 100000)
+    assert (full["plan"], full["leads_per_month_limit"], full["list_leads_per_month_limit"]) == ("agency", 4000, 50000)
     half = plan_change(GROWTH, "agency", "active", new_cycle=False, period_start=(NOW - timedelta(days=15)).isoformat(), period_end=(NOW + timedelta(days=15)).isoformat())
-    assert half["plan"] == "agency" and 3700 <= half["leads_per_month_limit"] <= 3800
+    assert half["plan"] == "agency" and 2700 <= half["leads_per_month_limit"] <= 2800
 
 
 def test_smaller_plan_waits_for_the_next_period():

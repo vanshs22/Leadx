@@ -136,3 +136,77 @@ for setting, blocked in ((None, False), ("shared", False), ("exclusive", True)):
     assert taken(other) is blocked, setting
     assert not taken(owner) and not taken(other, geo="Waco, TX") and not taken(other, offer="payroll"), setting
 print("exclusivity: not set means shared: ok")
+
+
+# 6. Proven leads: a third quota that behaves like the others, with one month of carry-over.
+from app.core.plans import PLANS  # noqa: E402  (the server's own numbers; the database must agree)
+
+for name, spec in PLANS.items():
+    assert rpc("leadx_plan_proven", p_plan=name) == spec["proven_leads_per_month"], name
+
+
+def reserve(tid, size, kind="proven"):
+    rid, res = str(uuid.uuid4()), str(uuid.uuid4())
+    add("discovery_requests", id=rid, tenant_id=tid, vertical="dentist", requested_leads=size, approved_leads=size, status="approved", reservation_id=res, settlement_key=f"k:{rid}")
+    return rid, res, rpc("leadx_reserve_discovery_quota", p_reservation_id=res, p_tenant_id=tid, p_request_id=rid, p_requested=size, p_settlement_key=f"k:{rid}", p_kind=kind)
+
+
+def usage(tid): return http.get(f"usage_log?tenant_id=eq.{tid}&order=period.desc").json()[0]
+
+
+t = tenant(50, 50, proven_leads_per_month_limit=10)
+with ThreadPoolExecutor(12) as pool:
+    won = [r for r in pool.map(lambda _: reserve(t, 3), range(12)) if r[2]["ok"]]
+assert len(won) == 3 and left(t, "proven") == 1 and left(t) == 50 and left(t, "list") == 50, (len(won), quota(t))
+with ThreadPoolExecutor(12) as pool:
+    assert sum(pool.map(lambda _: rpc("reserve_tenant_lead_slot", p_tenant_id=t, p_tier="A", p_kind="proven"), range(12))) == 1
+rid, res, _ = won[0]
+assert rpc("consume_tenant_discovery_slot", p_tenant_id=t, p_request_id=rid, p_tier="A") is True
+for _ in range(2):  # settling twice changes nothing
+    rpc("leadx_settle_discovery_reservation", p_reservation_id=res, p_tenant_id=t, p_settlement_key=f"done:{rid}", p_committed=1, p_released=2)
+q = quota(t)
+assert (q["proven"]["used"], q["proven"]["reserved"], q["proven"]["left"]) == (2, 6, 2) and q["verified"]["used"] == 0, q
+rid, res, _ = reserve(t, 2, "verified")
+assert rpc("consume_tenant_discovery_slot", p_tenant_id=t, p_request_id=rid, p_tier="A") and quota(t)["verified"]["used"] == 1 and quota(t)["proven"]["used"] == 2
+lead = add("leads_global", name="Proven Dental", fingerprint=str(uuid.uuid4()))["id"]
+a = add("lead_assignments", tenant_id=t, lead_id=lead, vertical="dentist", status="new", quota_kind="proven", delivered_at=datetime.now(timezone.utc).isoformat())["id"]
+for _ in range(2):
+    rpc("leadx_credit_lead", p_tenant_id=t, p_assignment_id=a, p_type="dead_phone")
+assert left(t, "proven") == 3 and quota(t)["verified"]["used"] == 1, quota(t)
+before = quota(t)
+assert [rpc("leadx_add_lead_pack", p_tenant_id=t, p_payment_ref=f"pack:{t}", p_kind="proven", p_leads=100, p_amount=9900, p_currency="USD") for _ in range(2)] == [True, False]
+after = quota(t)
+assert after["proven"]["left"] == before["proven"]["left"] + 100 and after["verified"] == before["verified"] and after["list"] == before["list"]
+print("proven: own quota, no overselling, settled and credited and topped up once: ok")
+
+month = datetime.now(timezone.utc).date().replace(day=1)
+last = (month - timedelta(days=1)).replace(day=1)
+older = (last - timedelta(days=1)).replace(day=1)
+
+
+def with_last_month(since, **row):
+    tid = tenant(10, 10, plan="proven", proven_since=str(since))
+    if row:
+        add("usage_log", tenant_id=tid, period=str(last), **row)
+    return tid
+
+
+for what, since, row, expected in (
+        ("unused part", older, {"proven_delivered": 150}, 400 + 250), ("nothing used, no row", older, {}, 800), ("never more than one month", older, {"proven_carried": 400}, 800),
+        ("carried leads are used first", older, {"proven_carried": 400, "proven_delivered": 500}, 700), ("all used", older, {"proven_delivered": 400}, 400),
+        ("month before the migration", month, {"leads_delivered": 5}, 400), ("pack stays, plan part used", older, {"proven_extra": 100, "proven_extra_used": 30, "proven_delivered": 430}, 470)):
+    tid = with_last_month(since, **row)
+    assert left(tid, "proven") == expected, (what, quota(tid))
+    assert rpc("reserve_tenant_lead_slot", p_tenant_id=tid, p_tier="A", p_kind="proven") and left(tid, "proven") == expected - 1, (what, quota(tid))
+poor = tenant(10, 10, plan="free", proven_since=str(older))
+http.patch(f"tenants?id=eq.{poor}", json={"plan": "proven"})
+assert left(poor, "proven") == 400 + 3, quota(poor)  # an upgrade does not make last month bigger
+print("proven carry-over: ok")
+
+agency = tenant(100, 100, plan="agency", proven_leads_per_month_limit=20)
+kids = [tenant(0, 0, plan="starter", parent_tenant_id=agency) for _ in range(2)]
+assert left(kids[0], "proven") == 0, quota(kids[0])
+with ThreadPoolExecutor(2) as pool:
+    given = list(pool.map(lambda k: rpc("leadx_set_client_quota", p_parent=agency, p_client=k, p_verified=0, p_list=0, p_proven=15), kids))
+assert sorted(g["ok"] for g in given) == [False, True] and left(agency, "proven") == 5, (given, quota(agency))
+print("proven: an agency cannot give the same leads twice: ok")

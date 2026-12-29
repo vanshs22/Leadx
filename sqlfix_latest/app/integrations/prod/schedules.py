@@ -130,9 +130,10 @@ def _month_end(now: datetime) -> datetime:
 def run_for_customer(s: dict) -> dict:
     """One round of a customer's automatic leads: a normal request or order, so quota, holds and receipts are the same as for a click."""
     from app.integrations.prod import bulk_orders, discovery_requests as dr
-    from app.integrations.prod.quota import quota
+    from app.integrations.prod.quota import quota, request_kind
     sb, tenant_id, params = _sb(), str(s["tenant_id"]), s.get("params") or {}
-    amount = min(int(s["target_new_leads"]), quota(sb, tenant_id)[s["kind"]]["left"])
+    pays = request_kind(sb, tenant_id, s.get("icp_id"), (s.get("params") or {}).get("offer")) if s["kind"] == "verified" else "list"
+    amount = min(int(s["target_new_leads"]), quota(sb, tenant_id)[pays]["left"])
     if amount <= 0:
         return {"status": "quota"}
     if s["kind"] == "list":

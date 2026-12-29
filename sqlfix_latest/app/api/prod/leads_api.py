@@ -968,7 +968,7 @@ def list_icps(tenant_id: Optional[str] = None, active: Optional[bool] = None, ic
 
     cols = "id, tenant_id, name, vertical, geo, keywords, exclusivity, active"
     try:
-        return {"icps": _read("*", True)}
+        return {"icps": _read(cols + ", require_need, created_at", True)}
     except Exception:
         # Older deployments may lack created_at; retry the same scoped read without it.
         return {"icps": _read(cols, False)}
