@@ -511,6 +511,8 @@ async def list_leads(
         from app.integrations.prod.contact_state import contact_readiness
         for _row in rows:  # one definition of "can I email this lead": the one the send gate enforces
             _row["contact_readiness"] = contact_readiness(_row)
+        from app.integrations.prod.offers import add_proof
+        add_proof(rows, tid)
         next_cursor = None
         if cursor and rows or (sort_field == "delivered_at" and len(rows) == limit):
             last = rows[-1] if rows else None
@@ -890,6 +892,8 @@ def lead_detail(tenant_id: UUID, assignment_id: UUID):
         except Exception as exc:
             logger.warning("lead facts unavailable assignment=%s: %s", aid, type(exc).__name__)
 
+    from app.integrations.prod.offers import add_proof
+    card = add_proof([dict(card)], str(tenant_id))[0]
     return {"lead": card, "activities": activities, "tasks": tasks, "why_this_lead": why_this_lead, "facts": facts}
 
 

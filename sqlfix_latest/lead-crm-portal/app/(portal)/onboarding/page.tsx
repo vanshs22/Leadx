@@ -54,7 +54,7 @@ export default function OnboardingPage() {
 
   async function deliver() {
     setBusy("order"); setError(null);
-    try { setOrder(await crmOrders.create(getTenantId(), { ...search, require_contact: "any", requested: amount, fill_in: true, key: key.current })); }
+    try { setOrder(await crmOrders.create(getTenantId(), { ...search, require_contact: "any", requested: amount, fill_in: true, offer_category: offer && offer !== "other" ? offer : undefined, key: key.current })); }
     catch (caught) { setError(caught); } finally { setBusy(""); }
   }
 

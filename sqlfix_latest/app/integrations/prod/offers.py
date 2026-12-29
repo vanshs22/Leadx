@@ -50,3 +50,28 @@ def proven(lead_id: str, needs: tuple[str, ...]) -> bool:
     rows = _sb().table("lead_signals").select("expires_at").eq("lead_id", str(lead_id)).in_("signal_type", list(needs)).limit(20).execute().data or []
     now = datetime.now(timezone.utc).isoformat()
     return any(str(r.get("expires_at") or now) >= now for r in rows)
+
+
+def add_proof(rows: list[dict], tenant_id: str) -> list[dict]:
+    """Put on each CRM row why this business is worth contacting (dated, with where we saw it) and until when it is held."""
+    ids = list({str(r["lead_id"]) for r in rows if r.get("lead_id")})
+    mine = [str(r["assignment_id"]) for r in rows if r.get("assignment_id")]
+    if not ids:
+        return rows
+    try:
+        signals = _sb().table("lead_signals").select("lead_id,tenant_id,signal_type,strength,text,evidence,observed_at,expires_at").in_("lead_id", ids).limit(2000).execute().data or []
+        held = _sb().table("lead_assignments").select("id,exclusive_until").eq("tenant_id", tenant_id).in_("id", mine).execute().data or [] if mine else []
+    except Exception as exc:
+        logger.warning("proof unreadable: %s", type(exc).__name__)
+        return rows
+    now = datetime.now(timezone.utc).isoformat()
+    until = {str(h["id"]): h.get("exclusive_until") for h in held}
+    found: dict[str, list[dict]] = {}
+    for s in sorted(signals, key=lambda x: -float(x.get("strength") or 0)):
+        if s.get("text") and str(s.get("expires_at") or now) >= now and str(s.get("tenant_id") or tenant_id) == tenant_id and s.get("signal_type") != "seasonal_peak":
+            found.setdefault(str(s["lead_id"]), []).append({"text": s["text"], "seen": s.get("observed_at"), "url": (s.get("evidence") or {}).get("source_url")})
+    for r in rows:
+        r["needs"] = found.get(str(r.get("lead_id")), [])[:4]
+        end = str(until.get(str(r.get("assignment_id"))) or "")
+        r["held_until"] = end if end >= now else None
+    return rows

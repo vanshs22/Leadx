@@ -297,6 +297,23 @@ export default function LeadDetailPage() {
       <div className="grid gap-4 lg:grid-cols-3">
         {/* ---------------- Main column ---------------- */}
         <div className="min-w-0 space-y-4 lg:col-span-2">
+          {(l.needs?.length > 0 || l.held_until) && (
+            <Panel title="Why contact them" description="What we saw, where and when." id="lead-need">
+              <ul className="space-y-2">
+                {(l.needs || []).map((n: { text: string; seen?: string; url?: string }) => (
+                  <li key={n.text} className="text-[0.8125rem] leading-5 text-ink">
+                    {n.text}
+                    <span className="ml-2 text-xs text-ink-faint">
+                      {n.seen ? `seen ${new Date(n.seen).toLocaleDateString()}` : ""}
+                      {n.url?.startsWith("http") ? <> · <a className="link" href={n.url} target="_blank" rel="noopener noreferrer">proof</a></> : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {l.held_until ? <p className="mt-3 text-xs text-ink-faint">Held for you until {new Date(l.held_until).toLocaleDateString()}: no rival seller gets this lead before then.</p> : null}
+            </Panel>
+          )}
+
           {(l.pitch_line || l.talking_points || why?.bullets?.length > 0) && (
             <Panel title="Why this lead" description="Score transparency and the talk track to open with." id="lead-why">
               <div className="space-y-4">

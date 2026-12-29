@@ -248,3 +248,19 @@ async def test_a_lead_without_the_need_is_not_assigned_and_takes_no_quota(fake_s
         got = await quality.assign_lead(lead_id, "t1", "i1", "dentist", ["TX"])
         assert got == {"assigned": False, "reason": "need_not_proven"}
     assert not fake_supabase.rpc_calls and not fake_supabase.store.get("lead_assignments")
+
+
+def test_a_crm_row_carries_its_proof_and_hold_and_nothing_stale_or_of_another_customer(fake_supabase, monkeypatch):
+    from app.integrations.prod import offers
+
+    def signal(text, **more):
+        return {"lead_id": "l1", "signal_type": "no_online_booking", "strength": 0.5, "text": text, "evidence": {"source_url": "https://oak.example"},
+                "observed_at": "2026-01-02", "expires_at": "2999-01-01", "tenant_id": None, **more}
+
+    fake_supabase.store.update({"lead_signals": [signal("No online booking"), signal("Old", expires_at="2001-01-01"), signal("Theirs", tenant_id="t2"),
+                                                 signal("Season", signal_type="seasonal_peak")],
+                                "lead_assignments": [{"id": "a1", "tenant_id": "t1", "exclusive_until": "2999-03-01"}]})
+    monkeypatch.setattr(offers, "_sb", lambda: fake_supabase)
+    row = offers.add_proof([{"assignment_id": "a1", "lead_id": "l1"}], "t1")[0]
+    assert row["needs"] == [{"text": "No online booking", "seen": "2026-01-02", "url": "https://oak.example"}]
+    assert row["held_until"] == "2999-03-01"

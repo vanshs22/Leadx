@@ -82,6 +82,7 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
             {!lead.city && !provider ? <span>Location and provider unavailable</span> : null}
             {updated ? <span className="shrink-0 tabular-nums" title={`Updated ${updated}`}>· {updated}</span> : null}
           </div>
+          {lead.needs?.[0] ? <p className="mt-1 truncate text-xs text-ink-muted" title={lead.needs[0].text}><span className="font-medium text-emerald-700 dark:text-emerald-300">Need: </span>{lead.needs[0].text}{lead.held_until ? ` · held until ${new Date(lead.held_until).toLocaleDateString()}` : ""}</p> : null}
           {why ? <p className="mt-1 truncate text-xs text-ink-muted" title={why}><span className="font-medium text-signal-700 dark:text-signal-300">Why: </span>{why}</p> : null}
         </div>
       </td>
