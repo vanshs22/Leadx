@@ -52,6 +52,7 @@ if sys.argv[1:] == ["worker"]:
     from app.integrations.prod import bulk_orders as bo, verify
     from app.layers import enrichment_layer
     bo.country_places, bo.register_places, enrichment_layer.enrich, verify.email_has_mx = source, none, read, has_mail
+    bo.routes.free_routes = bo.routes.town_directories = none  # the background search must not ask real sites
     sys.argv = ["worker", "--concurrency", "4"]
     from app import worker
     getattr(worker, "main")()
