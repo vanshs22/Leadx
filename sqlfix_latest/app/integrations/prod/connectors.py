@@ -217,7 +217,8 @@ async def test_connection(row: dict) -> dict:
             elif provider == "google_drive":
                 r = await c.get("https://www.googleapis.com/drive/v3/about?fields=user", headers={"Authorization": f"Bearer {auth}"})
             elif provider == "google_sheets":
-                r = await c.get("https://sheets.googleapis.com/v4/spreadsheets", headers={"Authorization": f"Bearer {auth}"})
+                # The API has no list of spreadsheets; ask Google whether the token is good instead.
+                r = await c.post("https://oauth2.googleapis.com/tokeninfo", data={"access_token": auth})
             elif provider in ("outlook", "microsoft_calendar", "microsoft_teams"):
                 endpoint = {"outlook":"https://graph.microsoft.com/v1.0/me", "microsoft_calendar":"https://graph.microsoft.com/v1.0/me/calendar", "microsoft_teams":"https://graph.microsoft.com/v1.0/me/joinedTeams"}[provider]
                 r = await c.get(endpoint, headers={"Authorization": f"Bearer {auth}"})

@@ -38,7 +38,8 @@ def _link_after_push(tenant_id, assignment_id, lead_id, provider, account_id, re
     except Exception as exc:
         logger.warning("sync link after push failed: %s",exc)
 
-PUSH_PROVIDERS = ("salesforce", "hubspot", "pipedrive", "close", "gohighlevel", "webhook", "generic_http", "zapier", "make", "n8n")
+PUSH_PROVIDERS = ("salesforce", "hubspot", "pipedrive", "close", "gohighlevel", "webhook", "generic_http", "zapier", "make", "n8n",
+                  "google_sheets")
 
 
 def connected_push_providers(tenant_id: str) -> list[str]:
@@ -70,12 +71,45 @@ def _complete(lead: dict, facts: dict) -> dict:
         out["first_name"], out["last_name"] = first, last
     return {k: v for k, v in out.items() if v not in (None, "")}
 
+async def _facts(tenant_id: str, lead_ids: list[str]) -> dict[str, dict]:
+    """The complete lead by id, as it is handed to another system."""
+    leads = (await aexec(_sb().table("leads_global").select("*").in_("id", lead_ids))).data or []
+    found = (await aexec(_sb().table("enrichment").select("lead_id,email,phone_from_web,owner_name,emails,services,social_links,booking_platform")
+                         .in_("lead_id", lead_ids))).data or []
+    facts = {str(f["lead_id"]): f for f in found}
+    return {str(x["id"]): _complete(x, facts.get(str(x["id"]), {})) for x in leads}
+
+
+async def push_rows(tenant_id: str, assignments: list[dict]) -> None:
+    """Google Sheets takes a whole group in one write. ``push_assignment`` then sees these as delivered and skips them."""
+    from app.integrations.prod import google_sheets
+    from app.integrations.prod.connectors import _config, select_connection
+    selected = await offload(select_connection, tenant_id, "google_sheets")
+    if not selected or not assignments:
+        return
+    sent = (await aexec(_sb().table("integration_deliveries").select("assignment_id").eq("tenant_id", tenant_id).eq("provider", "google_sheets")
+                        .eq("status", "delivered").in_("assignment_id", [str(a["id"]) for a in assignments]))).data or []
+    done = {str(r["assignment_id"]) for r in sent}
+    todo = [a for a in assignments if str(a["id"]) not in done]
+    if not todo:
+        return
+    leads = await _facts(tenant_id, [str(a["lead_id"]) for a in todo])
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+        r = await google_sheets.append(client, selected, _config(selected), [google_sheets.row(leads.get(str(a["lead_id"]), {}), a) for a in todo])
+    ok = r.status_code < 400
+    for a in todo:
+        await offload(_delivery, {"tenant_id": tenant_id, "assignment_id": str(a["id"]), "provider": "google_sheets", "attempt": 1,
+                                  "status": "delivered" if ok else "failed", "http_code": r.status_code, "error": None if ok else r.text[:500],
+                                  "payload": {"lead_id": a["lead_id"]}})
+    if not ok:
+        raise RuntimeError(f"google_sheets delivery returned HTTP {r.status_code}")
+
+
 async def push_assignment(tenant_id:str, assignment_id:str)->dict:
     rows=(await aexec(_sb().table("lead_assignments").select("id,lead_id,tier,stage_id").eq("id",assignment_id).eq("tenant_id",tenant_id).limit(1))).data or []
     if not rows: return {"ok":False,"error":"assignment_not_found"}
-    a=rows[0]; leads=(await aexec(_sb().table("leads_global").select("*").eq("id",a["lead_id"]).limit(1))).data or []
-    facts=(await aexec(_sb().table("enrichment").select("email,phone_from_web,owner_name,emails,services,social_links,booking_platform").eq("lead_id",a["lead_id"]).limit(1))).data or []
-    lead=_complete(leads[0] if leads else {}, facts[0] if facts else {})
+    a=rows[0]
+    lead=(await _facts(tenant_id, [str(a["lead_id"])])).get(str(a["lead_id"]), {})
     saved=(await aexec(_sb().table("integration_field_maps").select("provider,mapping,stage_mapping,auto_push").eq("tenant_id",tenant_id))).data or []
     by_provider={m["provider"]:m for m in saved}
     # A connected CRM or webhook pushes every new lead by default; a saved field map with auto_push=false opts that provider out.
@@ -152,6 +186,9 @@ async def push_assignment(tenant_id:str, assignment_id:str)->dict:
                     headers={"content-type":"application/json","x-leadx-timestamp":str(payload["timestamp"])}
                     if sig: headers["x-leadx-signature"]=sig
                     r=await c.post(url,content=body,headers=headers)
+                elif p == "google_sheets":
+                    from app.integrations.prod import google_sheets
+                    r = await google_sheets.append(c, selected, cfg, [google_sheets.row(lead, a)])
                 else:
                     continue
             ok=r.status_code<400

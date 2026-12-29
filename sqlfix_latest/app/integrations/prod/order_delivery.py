@@ -42,9 +42,15 @@ async def send(tenant_id: str, lead_ids: list[str]) -> dict[str, Any]:
         return out
     from app.integrations.prod import jobs
     from app.integrations.prod.automation_engine import try_enqueue
-    from app.integrations.prod.outbound_sync import push_assignment
+    from app.integrations.prod.outbound_sync import push_assignment, push_rows
+    assignments = await asyncio.to_thread(_assignments, tenant_id, lead_ids)
+    if push:
+        try:
+            await push_rows(tenant_id, assignments)  # Google Sheets, one write for the group
+        except Exception as exc:  # each lead is tried again below and written to the delivery log
+            logger.warning("sheet write failed: %s", type(exc).__name__)
     in_a_row = 0
-    for a in await asyncio.to_thread(_assignments, tenant_id, lead_ids):
+    for a in assignments:
         aid = str(a["id"])
         if events:
             await asyncio.to_thread(try_enqueue, tenant_id, "lead.assigned", "assignment", aid,

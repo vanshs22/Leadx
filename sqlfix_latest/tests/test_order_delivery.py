@@ -122,3 +122,36 @@ async def test_a_finished_bulk_order_is_sent_on(monkeypatch, fill_in, expected):
     await bulk_orders.run({"order_id": "o1"})
     assert [kind for kind, _ in queued] == expected
     assert queued[0][1]["no_website"] is fill_in  # leads with a website go out once it has been read
+
+
+@pytest.mark.asyncio
+async def test_google_sheets_gets_one_write_for_a_group_and_nothing_twice(db, monkeypatch):
+    import json
+
+    import httpx
+
+    from app.integrations.prod import outbound_sync
+
+    writes: list[tuple[str, list]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/spreadsheets"):
+            return httpx.Response(200, json={"spreadsheetId": "s1"})
+        writes.append((str(request.url), json.loads(request.content)["values"]))
+        return httpx.Response(200, json={})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr("app.integrations.prod.connectors.select_connection", lambda t, p: {"id": "c1"})
+    monkeypatch.setattr("app.integrations.prod.connectors._config", lambda row: {"access_token": "tok"})
+    monkeypatch.setattr("app.integrations.prod.google_sheets._saved", lambda connection: {})
+    monkeypatch.setattr("app.integrations.prod.google_sheets._remember", lambda connection, cfg: None)
+    db.store.update({"leads_global": [{"id": "l0", "name": "=Oak"}, {"id": "l1", "name": "Elm"}], "enrichment": [], "integration_deliveries": []})
+    group = db.store["lead_assignments"][:2]
+
+    await outbound_sync.push_rows("t1", group)
+    await outbound_sync.push_rows("t1", group)
+
+    assert len(writes) == 1 and "valueInputOption=RAW" in writes[0][0]
+    assert [r[0] for r in writes[0][1]] == ["Company", "=Oak", "Elm"]
+    assert [d["status"] for d in db.store["integration_deliveries"]] == ["delivered", "delivered"]
