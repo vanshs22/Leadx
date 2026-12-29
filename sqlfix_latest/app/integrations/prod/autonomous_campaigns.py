@@ -49,7 +49,20 @@ def _validate_campaign_fields(fields: dict[str, Any], *, existing: Optional[dict
     # to downgrade this safety invariant.
     merged["require_verified_email"] = True
     _validate_sequence_binding(tenant_id, merged.get("sequence_id"))
+    if status == "active":
+        _audience(tenant_id, merged.get("icp_id"))
     return merged
+
+
+def _audience(tenant_id: str, icp_id: Optional[str]) -> dict:
+    """Who the campaign writes to. Without it the search used to look for businesses like the sender, not like their buyers."""
+    from app.integrations.prod.offers import needs_of
+    rows = _sb().table("icp_profiles").select("*").eq("id", str(icp_id)).eq("tenant_id", tenant_id).limit(1).execute().data if icp_id else []
+    if not rows or not str(rows[0].get("vertical") or "").strip():
+        raise CampaignValidationError("audience_required")
+    if not needs_of(rows[0].get("offer_category")) or rows[0].get("require_need") is False:
+        raise CampaignValidationError("audience_needs_what_you_sell")  # we only write to a business with a proven need
+    return rows[0]
 
 
 def _sb(): return get_supabase()
@@ -138,6 +151,7 @@ async def run(campaign_id: str, *, execution_context: dict | None = None) -> dic
         return {"ok": False, "error": "campaign_not_active"}
     try:
         _validate_campaign_fields(c)
+        audience = await offload(_audience, str(c["tenant_id"]), c.get("icp_id"))
     except CampaignValidationError as exc:
         return {"ok": False, "error": exc.code}
     stats = (await offload(daily_stats, campaign_id))
@@ -156,8 +170,8 @@ async def run(campaign_id: str, *, execution_context: dict | None = None) -> dic
         from app.integrations.prod.pipeline import run_pipeline
         result = await run_pipeline(
             tenant_id=c["tenant_id"], icp_id=c.get("icp_id"),
-            industry=(c.get("offer") or "local business").strip() or "local business",
-            locations=c.get("locations") or None, queries=c.get("queries") or None,
+            industry=audience["vertical"].strip(),
+            locations=c.get("locations") or audience.get("geo") or None, queries=c.get("queries") or audience.get("keywords") or None,
             allow_tier_b=True, deliver=False, exhaustive_discovery=False,
             campaign_mode="quality_campaign",
             target_new_leads=remaining, max_assignments=remaining, min_score=int(c.get("score_threshold") or 0),

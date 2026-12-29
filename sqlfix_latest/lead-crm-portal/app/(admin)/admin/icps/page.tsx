@@ -1,5 +1,6 @@
 "use client";
 
+import { OFFERS } from "@/lib/offers";
 import { useEffect, useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { admin } from "@/lib/admin";
@@ -12,7 +13,7 @@ function IcpsInner() {
   const preTenant = params.get("tenant") || "";
   const [tenants, setTenants] = useState<any[]>([]);
   const [icps, setIcps] = useState<any[]>([]);
-  const [form, setForm] = useState({ tenant_id: preTenant, name: "default", vertical: "medspa", geo: "Hoboken NJ", keywords: "med spa, medical spa", exclusivity: "exclusive" });
+  const [form, setForm] = useState({ tenant_id: preTenant, name: "default", vertical: "medspa", geo: "Hoboken NJ", keywords: "med spa, medical spa", offer_category: "websites", exclusivity: "exclusive" });
   const [msg, setMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -29,7 +30,7 @@ function IcpsInner() {
 
   async function create() {
     try {
-      await admin.createIcp({ tenant_id: form.tenant_id, name: form.name, vertical: form.vertical, geo: form.geo.split(",").map((s) => s.trim()).filter(Boolean), keywords: form.keywords.split(",").map((s) => s.trim()).filter(Boolean), exclusivity: form.exclusivity });
+      await admin.createIcp({ tenant_id: form.tenant_id, name: form.name, vertical: form.vertical, geo: form.geo.split(",").map((s) => s.trim()).filter(Boolean), keywords: form.keywords.split(",").map((s) => s.trim()).filter(Boolean), offer_category: form.offer_category, exclusivity: form.exclusivity });
       setMsg("ICP created");
       void load();
     } catch (caught: any) { setMsg(caught.message || "Could not create ICP"); }
@@ -51,6 +52,7 @@ function IcpsInner() {
       <input placeholder="Vertical (medspa)" className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={form.vertical} onChange={(e) => setForm({ ...form, vertical: e.target.value })} />
       <input placeholder="Geo cities (comma-separated)" className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={form.geo} onChange={(e) => setForm({ ...form, geo: e.target.value })} />
       <input placeholder="Keywords" className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} />
+      <select aria-label="What they sell" className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={form.offer_category} onChange={(e) => setForm({ ...form, offer_category: e.target.value })}>{OFFERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
       <select className="rounded-lg border border-line bg-surface px-3 py-2 text-sm" value={form.exclusivity} onChange={(e) => setForm({ ...form, exclusivity: e.target.value })}><option value="exclusive">Exclusive</option><option value="shared">Shared</option></select>
       <button aria-label="Create ICP" onClick={create} disabled={!form.tenant_id || !form.vertical} className="rounded-lg bg-brand-600 px-4 py-2 text-sm text-white disabled:opacity-50">Create ICP</button>
     </div>
