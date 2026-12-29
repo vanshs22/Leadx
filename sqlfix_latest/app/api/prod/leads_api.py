@@ -97,6 +97,7 @@ class CreateTenantRequest(BaseModel):
     plan: str = "starter"
     leads_per_month_limit: int = Field(PLAN_LIMITS["starter"], ge=0)
     list_leads_per_month_limit: Optional[int] = Field(None, ge=0)  # None: what the plan gives
+    proven_leads_per_month_limit: Optional[int] = Field(None, ge=0)  # None: what the plan gives
     allow_tier_b: bool = False
     delivery_channel: str = "telegram"
     delivery_config: dict = Field(default_factory=dict)
@@ -109,6 +110,7 @@ class CreateICPRequest(BaseModel):
     geo: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
     offer_category: Optional[str] = Field(default=None, max_length=40)  # what the tenant sells; offers.py maps it to the needs to prove
+    require_need: Optional[bool] = None  # True: proven leads. None: what the plan is for
     exclusivity: str = "shared"
 
 
@@ -464,6 +466,7 @@ def create_tenant(req: CreateTenantRequest):
         "plan": req.plan,
         "leads_per_month_limit": req.leads_per_month_limit,
         "list_leads_per_month_limit": list_limit(req.plan) if req.list_leads_per_month_limit is None else req.list_leads_per_month_limit,
+        **({} if req.proven_leads_per_month_limit is None else {"proven_leads_per_month_limit": req.proven_leads_per_month_limit}),
         "allow_tier_b": req.allow_tier_b,
         "delivery_channel": req.delivery_channel,
         "delivery_config": {},  # never store secrets plaintext
@@ -496,7 +499,10 @@ def create_icp(req: CreateICPRequest):
         tenant = sb.table("tenants").select("plan,settings").eq("id", req.tenant_id).limit(1).execute().data or []
         if not tenant or not exclusive_leads_entitled(tenant[0].get("plan"), tenant[0].get("settings")):
             raise HTTPException(403, "Exclusive lead delivery is not enabled for this plan")
-    r = sb.table("icp_profiles").insert({
+    from app.core.plans import wants_proof
+    from app.integrations.prod.discovery_requests import insert_icp
+    plan = (sb.table("tenants").select("plan").eq("id", req.tenant_id).limit(1).execute().data or [{}])[0].get("plan")
+    created = insert_icp(sb, {
         "tenant_id": req.tenant_id,
         "name": req.name,
         "vertical": req.vertical,
@@ -504,8 +510,8 @@ def create_icp(req: CreateICPRequest):
         "keywords": req.keywords,
         "exclusivity": exclusivity,
         **({"offer_category": req.offer_category} if req.offer_category else {}),
-    }).execute()
-    return (r.data or [None])[0]
+    }, wants_proof(plan, req.require_need))
+    return (created or [None])[0]
 
 
 @router.post("/suppression/upload")
@@ -772,7 +778,7 @@ def list_tenants(status: Optional[str] = None, limit: int = 100):
 
     limit = min(max(int(limit or 100), 1), 500)
     selects = [
-        "id, name, plan, status, leads_per_month_limit, list_leads_per_month_limit, allow_tier_b, "
+        "id, name, plan, status, leads_per_month_limit, list_leads_per_month_limit, proven_leads_per_month_limit, allow_tier_b, "
         "delivery_channel, stripe_customer_id, brand_name, created_at, updated_at",
         "id, name, plan, status, leads_per_month_limit, allow_tier_b, "
         "delivery_channel, created_at, updated_at",
@@ -845,6 +851,7 @@ class UpdateTenantRequest(BaseModel):
     status: Optional[str] = None
     leads_per_month_limit: Optional[int] = Field(None, ge=0)
     list_leads_per_month_limit: Optional[int] = Field(None, ge=0)
+    proven_leads_per_month_limit: Optional[int] = Field(None, ge=0)
     allow_tier_b: Optional[bool] = None
     delivery_channel: Optional[str] = None
     delivery_config: Optional[dict] = None
@@ -961,7 +968,7 @@ def list_icps(tenant_id: Optional[str] = None, active: Optional[bool] = None, ic
 
     cols = "id, tenant_id, name, vertical, geo, keywords, exclusivity, active"
     try:
-        return {"icps": _read(cols + ", created_at", True)}
+        return {"icps": _read("*", True)}
     except Exception:
         # Older deployments may lack created_at; retry the same scoped read without it.
         return {"icps": _read(cols, False)}
@@ -974,6 +981,7 @@ class UpdateICPRequest(BaseModel):
     keywords: Optional[list[str]] = None
     exclusivity: Optional[str] = None
     active: Optional[bool] = None
+    require_need: Optional[bool] = None  # a request keeps the quota it reserved; new requests follow this
 
 
 @router.patch("/admin/icps/{icp_id}")
@@ -1718,7 +1726,7 @@ def list_usage(period: Optional[str] = None):
     sb = get_supabase()
     rows = (
         sb.table("usage_log")
-        .select("tenant_id, period, leads_delivered, leads_credited, stripe_reported_qty, stripe_reported_at")
+        .select("*")
         .eq("period", period)
         .execute()
         .data

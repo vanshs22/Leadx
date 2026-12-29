@@ -3,6 +3,8 @@
 -- NULL in proven_leads_per_month_limit means "what the plan gives", so a plan change needs no extra write.
 
 ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_leads_per_month_limit integer CHECK (proven_leads_per_month_limit >= 0);
+-- The first month that counts proven leads: the month of this migration, or of the sign-up. Nothing carries over from a month before it.
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_since date NOT NULL DEFAULT date_trunc('month', now())::date;
 ALTER TABLE public.usage_log
   ADD COLUMN IF NOT EXISTS proven_delivered integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS proven_reserved integer NOT NULL DEFAULT 0,
@@ -87,7 +89,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.leadx_unused_proven(p_tenant_id uuid)
 RETURNS TABLE (extra integer, carried integer) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT GREATEST(COALESCE(u.proven_extra - u.proven_extra_used, 0), 0),
-         CASE WHEN t.created_at >= date_trunc('month', now()) THEN 0
+         CASE WHEN t.proven_since >= date_trunc('month', now())::date THEN 0
               WHEN u.period = (date_trunc('month', now()) - interval '1 month')::date
                 THEN LEAST(l.n, GREATEST(l.n + u.proven_carried + u.proven_extra_used - u.proven_delivered - u.proven_reserved, 0))
               ELSE l.n END

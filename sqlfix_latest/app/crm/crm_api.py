@@ -393,6 +393,7 @@ async def dashboard(tenant_id: UUID):
         "quota_used": quotas["verified"]["used"],
         "quota_remaining": quotas["verified"]["left"],
         "list_quota": quotas["list"],
+        "proven_quota": quotas.get("proven"),
         "tasks_due": tasks or [],
         "recent_activity": activities or [],
         "trend": trend,
@@ -2065,6 +2066,7 @@ class DiscoveryRequestBody(BaseModel):
     requested_leads: int = Field(default=100, ge=1, le=MAX_LEADS_PER_RUN)
     name: Optional[str] = None
     save_icp: bool = True
+    require_need: Optional[bool] = None  # True: proven leads. None: what the plan is for
 
 
 @router.get("/{tenant_id}/discovery-requests")
@@ -2235,16 +2237,19 @@ def create_discovery_request(tenant_id: UUID, body: DiscoveryRequestBody, ctx: T
     keywords = [x.strip() for x in body.keywords if x and x.strip()]
     offer = (body.offer_category or "lead_gen_service").strip().lower().replace(" ", "_")
     sb = _sb()
-    from app.core.plans import exclusive_leads_entitled
+    from app.core.plans import exclusive_leads_entitled, wants_proof
+    from app.integrations.prod.offers import needs_of
     tenant_row = (sb.table("tenants").select("plan, settings").eq("id", str(tenant_id)).limit(1).execute().data or [{}])[0]
     requested_exclusivity = body.exclusivity.strip().lower()
     if requested_exclusivity == "exclusive" and not exclusive_leads_entitled(tenant_row.get("plan"), tenant_row.get("settings")):
-        raise HTTPException(402, "Exclusive delivery is part of the Growth plan and higher. Choose shared delivery, or upgrade your plan.")
-    left = quota(sb, str(tenant_id))["verified"]["left"]
+        raise HTTPException(402, "Exclusive delivery is part of the Enriched plan and higher. Choose shared delivery, or upgrade your plan.")
+    prove = wants_proof(tenant_row.get("plan"), body.require_need)
+    quotas = quota(sb, str(tenant_id))
+    left = quotas["proven" if prove and body.save_icp and needs_of(offer) and "proven" in quotas else "verified"]["left"]
     if body.requested_leads > left:
         # 402 and no word that telemetry.public_error blanks: the portal shows this text to the customer
         raise HTTPException(402, f"Your plan has {max(0, left)} left this month. Ask for that many or fewer, or upgrade your plan.")
-    icp_id = find_or_create_icp(sb, str(tenant_id), vertical=vertical, geos=geos, keywords=keywords, offer=offer, exclusivity=requested_exclusivity, name=body.name) if body.save_icp else None
+    icp_id = find_or_create_icp(sb, str(tenant_id), vertical=vertical, geos=geos, keywords=keywords, offer=offer, exclusivity=requested_exclusivity, name=body.name, require_need=prove) if body.save_icp else None
     try:
         started = start(sb, str(tenant_id), tenant_row.get("plan"), actor=ctx.user_id, amount=body.requested_leads, vertical=vertical, locations=geos, keywords=keywords, offer_category=offer, icp_id=icp_id)
     except QuotaExhausted as e:  # another request took the last leads between the check and the reservation
@@ -2281,13 +2286,14 @@ class SearchRunBody(BaseModel):
     allow_tier_b: bool = True
     deliver: bool = True
     save_icp: bool = True
+    require_need: Optional[bool] = None
 
 
 @router.post("/{tenant_id}/search-run")
 def crm_search_run(tenant_id: UUID, body: SearchRunBody, ctx: TenantContext = Depends(require_tenant)):
     """Older address of the same request; it follows the same rules."""
     result = create_discovery_request(tenant_id, DiscoveryRequestBody(
-        vertical=body.vertical, geo=body.geo, keywords=body.keywords, offer_category=body.offer_category, name=body.name, save_icp=body.save_icp,
+        vertical=body.vertical, geo=body.geo, keywords=body.keywords, offer_category=body.offer_category, name=body.name, save_icp=body.save_icp, require_need=body.require_need,
         requested_leads=body.target_new_leads or body.limit_per_location), ctx)
     return {"count": 0, "leads": [], "run": None, **result}
 
@@ -2370,7 +2376,7 @@ async def crm_territory(
 
 @router.get("/{tenant_id}/search-quota")
 def crm_search_quota(tenant_id: UUID, requested: int = Query(0, ge=0, le=MAX_LEADS_PER_RUN)):
-    """What is left this month. The flat fields are verified leads; ``list`` is the bulk order quota."""
+    """What is left this month. The flat fields are verified leads; ``list`` is the bulk order quota, ``proven`` the leads with a proven need."""
     sb = _sb(); tid = str(tenant_id)
     tenant = sb.table("tenants").select("plan").eq("id", tid).limit(1).execute().data or [{}]
     quotas = quota(sb, tid); v = quotas["verified"]
@@ -2378,7 +2384,7 @@ def crm_search_quota(tenant_id: UUID, requested: int = Query(0, ge=0, le=MAX_LEA
         "ok": True, "period_start": datetime.now(timezone.utc).replace(day=1).date().isoformat(), "plan": tenant[0].get("plan"),
         "limit": v["limit"], "monthly_limit": v["limit"], "used": v["used"], "reserved": v["reserved"],
         "rollover": v["extra"], "remaining": v["left"], "requested": requested,
-        "available": max(v["left"] - requested, 0), "list": quotas["list"],
+        "available": max(v["left"] - requested, 0), "list": quotas["list"], "proven": quotas.get("proven"),
     }
 
 

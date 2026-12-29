@@ -124,7 +124,7 @@ def sync_subscription(subscription_id: str) -> str:
     sub = _call("GET", f"subscriptions/{subscription_id}")
     status = STATUS.get(str(sub.get("status") or ""))
     sb = get_supabase()
-    columns = "id,plan,billing_status,billing_interval,leads_per_month_limit,list_leads_per_month_limit,billing_grace_until,stripe_current_period_start,razorpay_subscription_id,crypto_paid_until"
+    columns = "*"  # plan_change needs every limit; a database without the newest column still answers
     rows = sb.table("tenants").select(columns).eq("razorpay_subscription_id", subscription_id).limit(1).execute().data or []
     adopted = not rows
     if adopted:

@@ -123,6 +123,11 @@ def needs_proof_by_default(value: str | None) -> bool:
     return proven_limit(value) >= 100
 
 
+def wants_proof(value: str | None, chosen: bool | None) -> bool:
+    """The customer's choice, else what the plan is for."""
+    return needs_proof_by_default(value) if chosen is None else chosen
+
+
 def plan_rank(value: str | None) -> int:
     return PLAN_RANK[normalize_plan(value)]
 

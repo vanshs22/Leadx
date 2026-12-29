@@ -35,7 +35,7 @@ class FakeDB:
             if name == "leadx_quota":
                 t = next((r for r in self.rows.get("tenants", []) if r["id"] == params.get("p_tenant_id")), None)
                 left = max(0, (t or {}).get("leads_per_month_limit", 0) - sum(r.get("leads_delivered", 0) or 0 for r in self.rows.get("usage_log", []) if r.get("tenant_id") == params.get("p_tenant_id")))
-                return Result({k: {"limit": (t or {}).get("leads_per_month_limit", 0), "extra": 0, "used": 0, "reserved": 0, "left": left} for k in ("verified", "list")})
+                return Result({k: {"limit": (t or {}).get("leads_per_month_limit", 0), "extra": 0, "used": 0, "reserved": 0, "left": left} for k in ("verified", "list", "proven")})
             if name == "claim_pipeline_run_slot":
                 self.slots = getattr(self, "slots", {}); k = params["p_run_id"]
                 if self.slots.get(k, 0) >= params["p_target"]: return Result(False)

@@ -104,7 +104,7 @@ def report_usage_for_period(
     if not usage:
         return {"ok": True, "reported": 0, "note": "no_usage_row"}
 
-    quantity = int(usage[0].get("leads_delivered") or 0)
+    quantity = int(usage[0].get("leads_delivered") or 0) + int(usage[0].get("proven_delivered") or 0)
     if quantity <= 0:
         return {"ok": True, "reported": 0}
 

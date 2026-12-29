@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.api.prod.engine_api import require_writer
 from app.core.runtime_config import MAX_LEADS_PER_RUN
 from app.integrations.prod import bulk_orders, schedules
+from app.core.plans import wants_proof
 from app.integrations.prod.discovery_requests import find_or_create_icp
 from app.integrations.prod.open_data import taxonomy_terms
 from app.middleware.auth import TenantContext, assert_tenant_match, require_tenant
@@ -29,6 +30,7 @@ class New(BaseModel):
     require_contact: Literal["any", "phone", "email", "website"] = "any"
     amount: int = Field(ge=1, le=50_000)
     every_hours: Every = 168
+    require_need: Optional[bool] = None  # True: proven leads. None: what the plan is for
 
 
 class Edit(BaseModel):
@@ -84,7 +86,11 @@ def create_auto(tenant_id: UUID, body: New, ctx: TenantContext = Depends(require
         raise HTTPException(422, "You already have this one. Change its amount instead.")
     offer = "_".join(body.offer.lower().split()) or "lead_gen_service"
     locations = [", ".join(x for x in (city, region or (body.country if body.country != "US" else "")) if x)] if city or region else []
-    icp_id = find_or_create_icp(schedules._sb(), tid, vertical=vertical, geos=locations, keywords=[], offer=offer) if body.kind == "verified" else None
+    icp_id = None
+    if body.kind == "verified":
+        sb = schedules._sb()
+        plan = (sb.table("tenants").select("plan").eq("id", tid).limit(1).execute().data or [{}])[0].get("plan")
+        icp_id = find_or_create_icp(sb, tid, vertical=vertical, geos=locations, keywords=[], offer=offer, require_need=wants_proof(plan, body.require_need))
     row = schedules.create_schedule(tenant_id=tid, name=f"{vertical} {locations[0] if locations else body.country}"[:120], kind=body.kind, icp_id=icp_id, industry=vertical, locations=locations,
                                     params={"country": body.country, "region": region or None, "city": city or None, "offer": offer, "require_contact": body.require_contact},
                                     target_new_leads=body.amount, interval_hours=body.every_hours, created_by=f"customer:{ctx.user_id}")

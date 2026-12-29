@@ -254,7 +254,7 @@ class LocalStore:
         """Emulate the few RPCs the app calls; unknown ones return empty."""
         params = params or {}
         if fn == "leadx_quota":
-            return _Result({k: {"limit": 999, "extra": 0, "used": 0, "reserved": 0, "left": 999} for k in ("verified", "list")})
+            return _Result({k: {"limit": 999, "extra": 0, "used": 0, "reserved": 0, "left": 999} for k in ("verified", "list", "proven")})
         if fn == "seed_default_stages":
             self._seed_stages(params.get("p_tenant_id"))
             return _Result([])

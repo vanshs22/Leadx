@@ -1562,7 +1562,7 @@ async def run_pipeline_parallel_target(
         "streaming": True,
         "enrichment_workers": enrich_workers_n,
         "assignment_workers": assign_workers_n,
-        "quota_remaining_after": await quota_remaining(tenant_id),
+        "quota_remaining_after": await quota_remaining(tenant_id, icp_id, offer_category),
         "assignment_blockers": assignment_blockers,
         "selection_decision": selection_decision,
     }
@@ -1960,7 +1960,7 @@ async def run_pipeline(
         except Exception:
             remaining = 0
     else:
-        remaining = await quota_remaining(tenant_id)
+        remaining = await quota_remaining(tenant_id, icp_id, offer_category)
     if max_assignments is not None:
         remaining = min(remaining, max(0, int(max_assignments)))
     if remaining <= 0:
@@ -2679,7 +2679,7 @@ async def run_pipeline(
             "delivery": delivery_result,
             "elapsed_seconds": elapsed,
             "top_leads": top,
-            "quota_remaining_after": await quota_remaining(tenant_id),
+            "quota_remaining_after": await quota_remaining(tenant_id, icp_id, offer_category),
             # Target-driven mode fields (UI "Total leads this run")
             "target_assignments": int(target_assign or 0) if target_mode else None,
             "shortfall": shortfall if target_mode else None,
