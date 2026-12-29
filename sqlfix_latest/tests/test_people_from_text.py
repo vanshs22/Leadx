@@ -2,7 +2,7 @@
 import pytest
 
 from app.integrations.prod.enricher import _pick_owner
-from app.integrations.prod.field_extract import extract_all, people_from_text
+from app.integrations.prod.field_extract import extract_all, people_from_cards, people_from_text
 
 
 @pytest.mark.parametrize("html,expected", [
@@ -113,3 +113,23 @@ def test_sentence_words_never_become_part_of_a_name():
 def test_titles_and_form_words_are_not_owner_names():
     assert _names("<div>Chief Executive Officer</div><div>Owner</div><div>Select One</div><div>Doctor</div>", "https://a.com/") == []
     assert sorted(_names("<p>Meet Dr. Kevin Delles Comprehensive</p><p>led by Help Alyssa Berman, DVM</p><p>Chuck Harbaugh President, Owner</p>", "https://a.com/")) == ["Alyssa Berman", "Chuck Harbaugh", "Kevin Delles"]
+
+
+@pytest.mark.parametrize("name,title", [
+    ("Claire Thornton", "Managing Partner, Thornton & Associates Solicitors"), ("Daniel Brooks", "Founder, Kitchenware Brand"),
+    ("Ibrahim Caliskan", "Owner, Kitchen Cabinet Design — Orland Park, IL"), ("Ibrahim Buainain", "President and CEO , Aramco Trading Company"),
+    ("Rob Neville", "President and CEO, Goodwill Central Texas"), ("Helen Ball", "Partner and Specialist Pensions Lawyer at Sackers"),
+    ("Programme Head", "CEO"), ("Did You Hear", "Vendor or Partner"), ("Bicoastal Properties", "President")])
+def test_a_quoted_customer_or_a_phrase_is_not_taken_for_this_business(name, title):
+    assert people_from_cards([name, title], "www.brightagency.com") == []
+
+
+@pytest.mark.parametrize("title", ["Founder & CEO", "Vice President / Owner", "President, Central and Southern Regions", "Managing Director, India",
+                                   "Owner, Bright Agency", "Partner & Chief Brand Officer", "Founder at Bright Agency", "CEO and Founder"])
+def test_the_business_own_people_are_still_named(title):
+    assert [p["name"] for p in people_from_cards(["Mike Morgan", title], "www.brightagency.com")] == ["Mike Morgan"]
+
+
+def test_a_customer_quote_in_prose_is_not_taken_for_this_business():
+    assert people_from_text("Daniel Brooks, Founder, Kitchenware Brand", "www.brightagency.com") == []
+    assert [p["name"] for p in people_from_text("Tom Reed, Owner, serving Austin since 1998.", "www.reedplumbing.com")] == ["Tom Reed"]

@@ -307,7 +307,7 @@ _UP, _LOW = "A-ZÀ-ÖØ-ÞŁŚŻŽŠČ", "a-zß-öø-ÿāăąćčďđēęěğī�
 _NAME_WORD = rf"(?:Mc|Mac|De|Di|O['’]|D['’])?[{_UP}][{_LOW}]+(?:[-'’][{_UP}][{_LOW}]+)?"
 _NAME = rf"(?:(?:Dr|Mr|Mrs|Ms)\.?\s+)?{_NAME_WORD}(?:\s+[A-Z]\.)?(?:\s+{_NAME_WORD}){{0,2}}(?![\w'’])"
 _NOT_NAME = {
-    "with", "university", "school", "chiropractic", "award-winning",
+    "with", "university", "school", "chiropractic", "award-winning", "you", "did", "programme", "properties", "vendor",
     "pay", "online", "national", "reputation", "individual",
     "family", "dental", "dentistry", "care", "services", "service", "group", "team", "staff", "company", "inc", "llc", "ltd", "corp",
     "center", "centre", "clinic", "heating", "cooling", "plumbing", "roofing", "air", "home", "homes", "the", "our", "your", "about",
@@ -406,6 +406,20 @@ def _other_company(after: str, site: str) -> bool:
     return bool(org or not m.group(1).strip()) and not any(w in label for w in re.findall(r"[a-z0-9]{4,}", (org.group(0) if org else "").lower()))
 
 
+def _quoted_from_elsewhere(title: str, site: str) -> bool:
+    """A customer quoted on the page: after the job, the title names an organisation that is not this site's.
+    "Founder, Kitchenware Brand" or "Partner at Sackers"; "Director, India" and "Owner, Head Chef" stay."""
+    label = re.sub(r"[^a-z0-9]", "", (site or "").rsplit(".", 1)[0].lower())
+    for joint, rest in re.findall(r"(,|\bat\b)[ \t]*([^,\n]+)", title):
+        run = re.match(rf"(?:(?:[{_UP}][\w'’.-]*|&)[ \t]*)+", rest)
+        org = [w for w in (run.group(0).split() if run else []) if w != "&"]
+        if len(org) < (2 if joint == "," else 1) or re.search(rf"(?i)\b(?:{_CARD_JOB}|officer|chair\w*)\b", " ".join(org)):
+            continue
+        if not any(w in label for w in re.findall(r"[a-z0-9]{4,}", " ".join(org).lower())):
+            return True
+    return False
+
+
 def _long_gone(person: dict, text: str) -> bool:
     """A founder named beside a year before 1950 is the firm's history, not someone to write to."""
     if not re.search(r"(?i)found", str(person.get("title") or "")):
@@ -429,7 +443,8 @@ def people_from_text(text: str, site: str = "") -> list[dict]:
                 role = "Doctor"
             if title == "Owner" and not re.match(r"(?i)owned|operated", m.group(0)):
                 role = "Director"  # "our Seattle office is led by ..." names a leader, not the owner
-            if title == "title" and _other_company(text[m.end():m.end() + 80], site):
+            after = text[m.end():m.end() + 80]
+            if title == "title" and (_other_company(after, site) or (after.startswith(",") and _quoted_from_elsewhere(after, site))):
                 continue
             if title == "title":
                 name_raw, role = groups[0], groups[1]
@@ -463,7 +478,8 @@ def people_from_cards(blocks: list[str], site: str = "") -> list[dict]:
             continue
         title = next((t for t in (parts[i + 1] if i + 1 < len(parts) else "", parts[i - 1] if i else "") if len(t.split()) <= 8 and _CARD_TITLE.search(t) and not _VENDOR_PARTNER.search(t)), None)
         job = _CARD_TITLE.search(title) if title else None
-        if job and not (re.search(r"(?i)owner|founder|ceo|president", title) and (_other_company(title[job.end():] + " ", site) or re.search(r"(?i)\b(of|at)\s*$", title))):
+        if job and not _quoted_from_elsewhere(title, site) and not (
+                re.search(r"(?i)owner|founder|ceo|president", title) and (_other_company(title[job.end():] + " ", site) or re.search(r"(?i)\b(of|at)\s*$", title))):
             found.append({"name": name, "title": title[:80], "source": "text"})
     return found
 
