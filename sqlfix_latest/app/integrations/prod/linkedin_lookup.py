@@ -1,17 +1,17 @@
 """
-Active LinkedIn company + decision-maker lookup via Serper.
-Not passive HTML regex — searches LinkedIn when site has no company link.
+Owner and company details from LinkedIn pages, as public search results show them.
+
+LinkedIn itself is never requested: it forbids automated reading, so only the title and snippet a search engine
+returns are used. Needs a search service (SEARXNG_URL or a Serper key).
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any, Optional
-from urllib.parse import quote_plus
 
-import httpx
-
-from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
+from app.integrations.prod.field_extract import is_plausible_person
 
 logger = logging.getLogger("lead_engine.linkedin")
 
@@ -19,65 +19,57 @@ LINKEDIN_COMPANY_RE = re.compile(
     r"https?://(?:www\.)?linkedin\.com/company/([a-zA-Z0-9\-_%]+)/?",
     re.I,
 )
-# People titles that often = decision makers for local service businesses
-DM_TITLE_HINTS = re.compile(
-    r"\b(owner|founder|co-?founder|ceo|president|director|manager|"
-    r"practice\s+manager|marketing\s+manager|spa\s+director|"
-    r"clinic\s+manager|general\s+manager)\b",
-    re.I,
-)
+_OWNS = r"owner|co-?founder|founder|ceo|managing director|managing partner|president|principal|proprietor"
+_RUNS = r"general manager|practice manager|clinic manager|spa director|director|manager"
+# a company name as written, legal form aside, and nothing after it that would make it a longer name
+_AFTER = r"(?:[\s,]+(?:ltd|llc|llp|inc|plc|limited)\b)?\.?(?=\s*(?:$|[|·,.;:()\u2013\u2014-]|\s(?:in|and|for|since)\b))"
 
 
-async def _serper_search(query: str, num: int = 5) -> list[dict]:
-    """Per-lead lookup: one SearXNG page (Serper only if SearXNG is empty)."""
+def _named(company: str) -> str:
+    words = re.findall(r"[^\W_]+", company or "")
+    while words and words[-1].lower() in {"ltd", "llc", "llp", "inc", "plc", "limited", "co"}:
+        words.pop()
+    return r"\b" + r"[\W_]+".join(map(re.escape, words)) if words else ""
+
+
+async def _search(query: str, num: int = 5) -> list[dict]:
+    """One SearXNG page (Serper only if SearXNG is empty)."""
     from app.integrations.prod.web_search import web_search
     return await web_search(query, max_pages=1)
 
 
-def _extract_company_url(results: list[dict], company_name: str) -> Optional[str]:
-    name_l = (company_name or "").lower()
-    tokens = [t for t in re.split(r"\W+", name_l) if len(t) > 2]
-    best = None
-    best_score = 0
+def _extract_company(results: list[dict], company_name: str) -> Optional[dict]:
+    """The company page whose own title carries this business's name."""
+    name = _named(company_name)
     for item in results:
         link = item.get("link") or ""
-        m = LINKEDIN_COMPANY_RE.search(link)
-        if not m:
-            continue
-        title = (item.get("title") or "").lower()
-        snippet = (item.get("snippet") or "").lower()
-        score = sum(1 for t in tokens if t in title or t in snippet)
-        if "linkedin" in title:
-            score += 1
-        if score > best_score:
-            best_score = score
-            best = link.split("?")[0].rstrip("/")
-    return best
+        if name and LINKEDIN_COMPANY_RE.search(link) and re.search(name, item.get("title") or "", re.I):
+            size = re.search(r"\b(\d[\d,]*\s*(?:-|\u2013|to)\s*\d[\d,]*|\d[\d,]*\+)\s+employees", item.get("snippet") or "", re.I)
+            return {"company_url": link.split("?")[0].rstrip("/"), "employees": size.group(1) if size else None}
+    return None
 
 
 def _extract_people(results: list[dict], company_name: str) -> list[dict]:
-    """From people search results, keep likely decision-makers."""
+    """People whose headline gives a role at this business. A role at another business, or a past one, is not enough."""
+    name = _named(company_name)
+    if not name:
+        return []
+    at = re.compile(rf"(?<!former )(?<!ex-)(?<!ex )(?<!vice )(?<!vice-)\b({_OWNS}|{_RUNS})\s*(?:at\b|of\b|@|[-\u2013\u2014|,\u00b7:])?\s*{name}{_AFTER}", re.I)
     people = []
     for item in results:
         link = item.get("link") or ""
-        if "/in/" not in link:
-            continue
         title = item.get("title") or ""
-        snippet = item.get("snippet") or ""
-        blob = f"{title} {snippet}"
-        if not DM_TITLE_HINTS.search(blob):
+        if "linkedin.com/in/" not in link:
             continue
-        # Parse "Name - Title - Company | LinkedIn"
-        name = title.split("-")[0].split("|")[0].strip()
-        people.append({
-            "name": name[:120],
-            "title": title[:200],
-            "linkedin_url": link.split("?")[0],
-            "snippet": snippet[:300],
-        })
+        role = at.search(title) or at.search(item.get("snippet") or "")
+        person = re.split(r"\s+[-\u2013\u2014|]\s+", title)[0].strip()
+        if not role or not is_plausible_person(person) or re.fullmatch(name + _AFTER, person, re.I):
+            continue
+        people.append({"name": person[:120], "role": role.group(1), "owner": bool(re.fullmatch(_OWNS, role.group(1), re.I)),
+                       "title": title[:200], "linkedin_url": link.split("?")[0].rstrip("/")})
         if len(people) >= 5:
             break
-    return people
+    return sorted(people, key=lambda p: not p["owner"])
 
 
 async def lookup_linkedin_company(
@@ -96,6 +88,7 @@ async def lookup_linkedin_company(
         "linkedin_url": None,
         "linkedin_company_id": None,
         "decision_makers": [],
+        "employees": None,
         "source": None,
     }
 
@@ -110,66 +103,54 @@ async def lookup_linkedin_company(
         q = f'site:linkedin.com/company "{company_name}"'
         if loc:
             q += f" {loc}"
-        results = await _serper_search(q, num=8)
-        url = _extract_company_url(results, company_name)
-        if not url and website:
-            # try domain brand
-            domain = re.sub(r"^www\.", "", re.sub(r"^https?://", "", website)).split("/")[0]
-            brand = domain.split(".")[0] if domain else ""
-            if brand and len(brand) > 2:
-                results2 = await _serper_search(
-                    f'site:linkedin.com/company {brand} {loc}'.strip(), num=5
-                )
-                url = _extract_company_url(results2, company_name or brand)
-        if url:
-            m = LINKEDIN_COMPANY_RE.search(url)
-            out["linkedin_url"] = url
-            out["linkedin_company_id"] = m.group(1) if m else None
-            out["source"] = "serper_company"
+        found = _extract_company(await _search(q, num=8), company_name)
+        if found:
+            url = found["company_url"]
+            out.update(linkedin_url=url, linkedin_company_id=LINKEDIN_COMPANY_RE.search(url).group(1),
+                       employees=found["employees"], source="search_company")
 
     # Decision-maker people search
     loc = city or ""
     people_q = f'"{company_name}" ({loc}) (owner OR founder OR "practice manager" OR director) site:linkedin.com/in'
-    people_results = await _serper_search(people_q, num=10)
+    people_results = await _search(people_q, num=10)
     out["decision_makers"] = _extract_people(people_results, company_name)
 
     return out
 
 
 async def enrich_lead_linkedin(lead: dict) -> dict:
-    """Attach LinkedIn fields onto a lead dict. Safe to call always."""
+    """Add the company page, its size and the people who run the business. Safe to call always."""
     name = lead.get("name") or lead.get("company_name") or ""
-    if not name:
+    if not name or (os.getenv("LEADX_LINKEDIN_LOOKUP") or "1") == "0":
         return lead
     # Skip if we already have fresh decision makers
     if lead.get("decision_makers") and lead.get("linkedin_url"):
         return lead
     try:
+        social = lead.get("social_links") if isinstance(lead.get("social_links"), dict) else {}
         data = await lookup_linkedin_company(
             company_name=name,
             city=lead.get("city"),
             website=lead.get("website"),
-            existing_linkedin=(lead.get("social_links") or {}).get("linkedin")
-            if isinstance(lead.get("social_links"), dict)
-            else lead.get("linkedin_url"),
+            existing_linkedin=social.get("linkedin") or lead.get("linkedin_url"),
         )
+        raw = dict(lead.get("raw_extraction") or {})
         if data.get("linkedin_url"):
             lead["linkedin_url"] = data["linkedin_url"]
             lead["linkedin_company_id"] = data.get("linkedin_company_id")
-            # merge into social_links
-            social = lead.get("social_links") or {}
-            if isinstance(social, dict):
-                social["linkedin"] = data["linkedin_url"]
-                lead["social_links"] = social
-        if data.get("decision_makers"):
-            lead["decision_makers"] = data["decision_makers"]
-            # First owner-like name as owner_name if missing
-            if not lead.get("owner_name"):
-                for dm in data["decision_makers"]:
-                    if DM_TITLE_HINTS.search(dm.get("title") or ""):
-                        lead["owner_name"] = dm.get("name")
-                        break
+            lead["social_links"] = {**social, "linkedin": data["linkedin_url"]}
+            raw["linkedin"] = {"company_url": data["linkedin_url"], "employees": data.get("employees")}
+        people = data.get("decision_makers") or []
+        if people:
+            lead["decision_makers"] = people
+            # exports and the CRM take each person's title from raw_extraction["people"]
+            raw["people"] = [*(raw.get("people") or []), *({"name": p["name"], "title": p["role"], "source": "linkedin_search",
+                                                              "linkedin_url": p["linkedin_url"]} for p in people)]
+            if not lead.get("owner_name") and people[0]["owner"]:
+                lead["owner_name"] = people[0]["name"]
+        if raw:
+            lead["raw_extraction"] = raw
         lead["linkedin_source"] = data.get("source")
     except Exception as e:
-        logger.warning("LinkedIn enrich failed for %s: %s", name, e)
+        logger.warning("LinkedIn lookup failed: %s", type(e).__name__)
     return lead
