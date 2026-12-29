@@ -10,6 +10,7 @@ Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other z
 - **Enrichment:** one waterfall for email, phone, owner name, title and team. Duplicate checks and scoring.
 - **Discovery without a search key:** directory town pages (Superpages, Dexknows, Yellow Pages, Hotfrog) for US orders
   that name a city; whole-state orders read the 5 biggest towns. Only pages the sites' `robots.txt` allows.
+- **Optional paid proxy** for directory pages: your gateway URL (`LEADX_DIRECTORY_PROXY`) or a Geonix key (`GEONIX_API_KEY`).
 - **SearXNG** is part of the production setup, with the Google-backed engines removed.
 - **Payments:** Stripe, Razorpay and NOWPayments crypto. Prices: Starter $29, Growth $99, Agency $299, Managed $699 a month.
 - **Product:** dark theme redesign, Acelune name and logo, bulk order screen, CRM, email, agency and admin pages.
@@ -53,6 +54,8 @@ filled these large state orders. They made US orders slower to deliver.
 
 ## Known limits
 
+- The Geonix connection has not been run with a real key. Its username format, host and port are not in its public
+  docs: compare them with your Geonix dashboard.
 - SearXNG is a free extra, not something to rely on: DuckDuckGo is its only working engine and it showed a CAPTCHA
   after a few dozen test searches. Without a paid search key the site lanes find little.
 - SearXNG has not been run on the real server yet.
