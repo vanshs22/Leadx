@@ -266,12 +266,14 @@ async def test_daily_target_loop_reticks_until_met(fake_supabase, monkeypatch):
     from app.integrations.prod import autonomous_campaigns as ac
     monkeypatch.setattr(ac, "get_supabase", lambda: fake_supabase)
     fake_supabase.store.update({
-        "autonomous_campaigns": [{"id": "c1", "tenant_id": "t1", "status": "active", "daily_new_lead_limit": 50, "daily_email_limit": 50}],
+        "autonomous_campaigns": [{"id": "c1", "tenant_id": "t1", "status": "active", "daily_new_lead_limit": 50, "daily_email_limit": 50, "icp_id": "i1"}],
+        "icp_profiles": [{"id": "i1", "tenant_id": "t1", "vertical": "dentist", "offer_category": "websites"}],
         "autonomous_campaign_daily": [], "email_sequence_enrollments": [], "lead_assignments": [],
     })
     asked: list = []
 
     async def fake_pipeline(**kw):
+        assert kw["industry"] == "dentist" and kw["icp_id"] == "i1"  # who we write to, never what we sell
         asked.append(kw["target_new_leads"])
         n = min(kw["target_new_leads"], 30)
         return {"assigned": n, "assignment_ids": []}
@@ -293,7 +295,8 @@ async def test_campaign_run_records_outreach_lane_in_one_insert_and_survives_fai
     from app.integrations.prod import agent_run_evidence, autonomous_campaigns as ac
     monkeypatch.setattr(ac, "get_supabase", lambda: fake_supabase)
     fake_supabase.store.update({
-        "autonomous_campaigns": [{"id": "c1", "tenant_id": "t1", "status": "active", "daily_new_lead_limit": 50, "generate_ai_copy": True, "sequence_id": "s1"}],
+        "autonomous_campaigns": [{"id": "c1", "tenant_id": "t1", "status": "active", "daily_new_lead_limit": 50, "generate_ai_copy": True, "sequence_id": "s1", "icp_id": "i1"}],
+        "icp_profiles": [{"id": "i1", "tenant_id": "t1", "vertical": "dentist", "offer_category": "websites"}],
         "email_sequences": [{"id": "s1", "tenant_id": "t1", "status": "active"}],
         "autonomous_campaign_daily": [], "email_sequence_enrollments": [], "lead_assignments": [],
     })
@@ -316,6 +319,18 @@ async def test_campaign_run_records_outreach_lane_in_one_insert_and_survives_fai
     async def boom(*a, **k): raise RuntimeError("db down")
     monkeypatch.setattr(agent_run_evidence, "record_outcomes", boom)
     assert (await ac.run("c1"))["campaign_id"] == "c1" and out["campaign_id"] == "c1"
+
+
+@pytest.mark.parametrize("icp,code", [(None, "audience_required"), ({"vertical": "dentist", "offer_category": "other"}, "audience_needs_what_you_sell"),
+                                      ({"vertical": "dentist", "offer_category": "websites", "require_need": False}, "audience_needs_what_you_sell")])
+def test_a_campaign_cannot_start_without_an_audience_and_a_need(fake_supabase, monkeypatch, icp, code):
+    from app.integrations.prod import autonomous_campaigns as ac
+    monkeypatch.setattr(ac, "get_supabase", lambda: fake_supabase)
+    fake_supabase.store["icp_profiles"] = [{"id": "i1", "tenant_id": "t1", **icp}] if icp else []
+    fields = {"tenant_id": "t1", "status": "active", "icp_id": "i1", "offer": "websites for dentists"}
+    with pytest.raises(ac.CampaignValidationError, match=code):
+        ac._validate_campaign_fields(fields)
+    assert ac._validate_campaign_fields({**fields, "status": "draft"})  # a draft may wait for its audience
 
 
 # ---- IMAP replies -------------------------------------------------------------------------------

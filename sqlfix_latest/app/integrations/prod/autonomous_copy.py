@@ -38,6 +38,24 @@ def _record_ai_cost(tenant_id, campaign_id, assignment_id, step_number, result) 
 def _sb(): return get_supabase()
 
 
+async def _need_email(c: dict, lead_id: str, lead: dict, step: int) -> dict | None:
+    """The human-written email for the need proven on this lead, when the campaign's audience asks for that need."""
+    from app.integrations.prod import need_emails
+    from app.integrations.prod.offers import needs_of
+    if not c.get("icp_id"):
+        return None
+    icp = (await aexec(_sb().table("icp_profiles").select("*").eq("id", c["icp_id"]).limit(1))).data or []
+    needs = needs_of(icp[0].get("offer_category")) if icp else ()
+    if not needs:
+        return None
+    signals = (await aexec(_sb().table("lead_signals").select("signal_type,strength,evidence,expires_at,tenant_id").eq("lead_id", lead_id).limit(50))).data or []
+    signal = need_emails.strongest([s for s in signals if str(s.get("tenant_id") or c.get("tenant_id")) == str(c.get("tenant_id"))], needs)
+    profile = outreach_profile(c.get("tenant_id") or "")
+    mail = signal and need_emails.render(signal, step, company=lead.get("name") or "", owner=lead.get("owner_name") or "",
+                                         offer=c.get("offer") or profile.get("product_description", ""), sender=profile.get("sender_name", ""))
+    return {"ok": True, "provider": "library", **mail, "evidence": {"need": signal["signal_type"]}} if mail else None
+
+
 async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id: str,
                              step_number: int, fallback_subject: str, fallback_html: str,
                              fallback_text: str = "") -> dict:
@@ -47,7 +65,7 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
     if rows:
         return rows[0]
 
-    campaign = ((await aexec(_sb().table("autonomous_campaigns").select("name,offer,goal,auto_send,tenant_id").eq("id", campaign_id).limit(1))).data or [])
+    campaign = ((await aexec(_sb().table("autonomous_campaigns").select("name,offer,goal,auto_send,tenant_id,icp_id").eq("id", campaign_id).limit(1))).data or [])
     c = campaign[0] if campaign else {}
     assignments = ((await aexec(_sb().table("lead_assignments").select("lead_id").eq("id", assignment_id).limit(1))).data or [])
     if not assignments:
@@ -66,8 +84,10 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
         "fallback_subject": fallback_subject,
         "fallback_body": fallback_html,
     }
-    from app.integrations.prod.llm_copy import write_personalized_email
-    result = await write_personalized_email(prompt)
+    result = await _need_email(c, assignments[0]["lead_id"], lead, step_number)
+    if not result:  # no human-written email for what we saw: ask the model
+        from app.integrations.prod.llm_copy import write_personalized_email
+        result = await write_personalized_email(prompt)
     if not result.get("ok"):
         if c.get("auto_send"):
             return {"subject": fallback_subject, "body_html": fallback_html, "body_text": fallback_text, "provider": "fallback", "approved": True}
@@ -78,7 +98,7 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
     # AI-written copy must back every personal claim ("I noticed your reviews...") with evidence. A draft that cannot is held for a
     # human even on an auto-send campaign; the operator's own template is not AI output, so it is not claim-checked.
     approved = bool(c.get("auto_send"))
-    if approved and result.get("provider") not in {"template", "fallback"}:
+    if approved and result.get("provider") not in {"template", "fallback", "library"}:
         from app.integrations.prod.ai_intelligence import validate_claims
         evidence = [{"text": str(v)} for v in (result.get("evidence") or {}).values()] + [{"text": " ".join(str(x) for x in prompt["lead"].values() if x)}, {"text": str(prompt["enrichment"])}]
         check = validate_claims(result.get("body_text") or re.sub(r"<[^>]+>", " ", result.get("body_html") or ""), evidence)
@@ -86,7 +106,10 @@ async def get_or_create_copy(campaign_id: str, enrollment_id: str, assignment_id
             approved = False
             result["evidence"] = {**(result.get("evidence") or {}), "claims_held_for_review": [x["sentence"][:160] for x in check["risky_claims"]][:5]}
         # Spam wording, more than three links or no ask: hold for a human instead of auto-sending it to strangers.
-        from app.integrations.prod.email_composer import check_body, check_subject
+        from app.integrations.prod.email_composer import ai_tells, check_body, check_subject
+        if tells := ai_tells(f"{result.get('subject')}\n{result.get('body_text')}"):
+            approved = False
+            result["evidence"] = {**(result.get("evidence") or {}), "reads_as_ai": tells[:5]}
         lint = check_body(result.get("body_html") or result.get("body_text") or "")
         if lint.get("verdict") in {"poor", "empty"} or check_subject(result.get("subject") or "").get("verdict") in {"poor", "empty"}:
             approved = False

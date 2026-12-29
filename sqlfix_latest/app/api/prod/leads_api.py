@@ -108,6 +108,7 @@ class CreateICPRequest(BaseModel):
     vertical: str
     geo: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
+    offer_category: Optional[str] = Field(default=None, max_length=40)  # what the tenant sells; offers.py maps it to the needs to prove
     exclusivity: str = "shared"
 
 
@@ -502,6 +503,7 @@ def create_icp(req: CreateICPRequest):
         "geo": req.geo,
         "keywords": req.keywords,
         "exclusivity": exclusivity,
+        **({"offer_category": req.offer_category} if req.offer_category else {}),
     }).execute()
     return (r.data or [None])[0]
 

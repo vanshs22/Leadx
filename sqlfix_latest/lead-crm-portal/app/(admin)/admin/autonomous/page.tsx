@@ -14,6 +14,11 @@ const starter: SequenceStepInput[] = [
 
 const csv = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
+const PLAIN: Record<string, string> = {
+  audience_required: "Choose who you write to: a saved audience with a trade and places.",
+  audience_needs_what_you_sell: "The audience needs a \"what you sell\" choice, so only businesses with a proven need get an email.",
+};
+
 export default function AutonomousGrowthPage() {
   const [data, setData] = useState<any>(null);
   const [icps, setIcps] = useState<any[]>([]);
@@ -59,19 +64,19 @@ export default function AutonomousGrowthPage() {
       }
       setDrafts(pending);
       setError("");
-    } catch (e: any) { setError(e.message); }
+    } catch (e: any) { setError(PLAIN[e.message] || e.message); }
   }, []);
 
   async function saveProfile() {
     setBusy(true); setMsg(""); setError("");
     try { const p = await autonomousCampaigns.saveProfile(profile); setProfile(p.profile); setMissing(p.missing); setMsg(p.missing.length ? "Saved. Sending stays blocked until every field is filled." : "Sender profile saved."); }
-    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    catch (e: any) { setError(PLAIN[e.message] || e.message); } finally { setBusy(false); }
   }
 
   async function decide(campaignId: string, copyId: string, approve: boolean) {
     setBusy(true);
     try { await autonomousCampaigns.decideDraft(campaignId, copyId, { approve }); await load(); }
-    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    catch (e: any) { setError(PLAIN[e.message] || e.message); } finally { setBusy(false); }
   }
   useLiveLoader(load, 15000, [], { onDeadline: () => setPollingExpired(true) });
 
@@ -104,20 +109,20 @@ export default function AutonomousGrowthPage() {
       });
       setMsg(`Campaign created. ${r.campaign?.status === "active" ? "It is running." : "Activate it when ready."}`);
       await load();
-    } catch (e: any) { setError(e.message); }
+    } catch (e: any) { setError(PLAIN[e.message] || e.message); }
     finally { setBusy(false); }
   }
 
   async function setStatus(id: string, status: string) {
     setBusy(true); setMsg("");
     try { await autonomousCampaigns.update(id, { status }); setMsg(status === "active" ? "Campaign is live — Acelune will handle discovery and outreach." : `Campaign ${status}.`); await load(); }
-    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    catch (e: any) { setError(PLAIN[e.message] || e.message); } finally { setBusy(false); }
   }
 
   async function runNow(id: string) {
     setBusy(true); setMsg("");
     try { await autonomousCampaigns.runNow(id); setMsg("Run queued. Follow the live counters below."); await load(); }
-    catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    catch (e: any) { setError(PLAIN[e.message] || e.message); } finally { setBusy(false); }
   }
 
   return (
@@ -162,8 +167,8 @@ export default function AutonomousGrowthPage() {
           <div className="flex items-center justify-between"><div><div className="section-kicker">01 · Strategy</div><h2 className="mt-1 text-lg font-semibold">Create autonomous campaign</h2></div><span className="pill bg-signal-50 text-signal-700 dark:bg-signal-500/15 dark:text-signal-300">Admin only</span></div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className="label">Campaign name<input className="input mt-1" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
-            <label className="label">ICP<select className="input mt-1" value={form.icp_id} onChange={e=>setForm({...form,icp_id:e.target.value})}><option value="">Use locations + queries</option>{icps.map((i: any)=><option key={i.id} value={i.id}>{i.name} · {i.vertical}</option>)}</select></label>
-            <label className="label sm:col-span-2">Offer<textarea className="input mt-1 min-h-20" value={form.offer} onChange={e=>setForm({...form,offer:e.target.value})}/></label>
+            <label className="label">Who you write to<select className="input mt-1" value={form.icp_id} onChange={e=>setForm({...form,icp_id:e.target.value})}><option value="">Choose an audience (needed to start)</option>{icps.map((i: any)=><option key={i.id} value={i.id}>{i.name} · {i.vertical}</option>)}</select></label>
+            <label className="label sm:col-span-2">What you sell, for the emails<textarea className="input mt-1 min-h-20" value={form.offer} onChange={e=>setForm({...form,offer:e.target.value})}/></label>
             <label className="label sm:col-span-2">Locations<textarea className="input mt-1 min-h-16" value={form.locations} onChange={e=>setForm({...form,locations:e.target.value})}/></label>
             <label className="label sm:col-span-2">Search intent / queries<textarea className="input mt-1 min-h-16" value={form.queries} onChange={e=>setForm({...form,queries:e.target.value})}/></label>
             <div className="label">Daily lead target<div className="mt-1 flex gap-2">{[50,100,500].map(n=><button type="button" key={n} aria-pressed={form.daily_new_lead_limit===n} className={form.daily_new_lead_limit===n?"btn-primary":"btn-secondary"} onClick={()=>setForm({...form,daily_new_lead_limit:n})}>{n}</button>)}<input type="number" min={1} max={5000} aria-label="Custom daily lead target" className="input" value={form.daily_new_lead_limit} onChange={e=>setForm({...form,daily_new_lead_limit:Number(e.target.value)})}/></div></div>
