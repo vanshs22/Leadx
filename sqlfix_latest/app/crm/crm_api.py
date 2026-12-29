@@ -2096,6 +2096,9 @@ def _discovery_progress(request_row: dict, run_row: dict | None, job_row: dict |
     ) or []
     if isinstance(blockers, str):
         blockers = [blockers]
+    elif isinstance(blockers, dict):  # reason -> count, as the run records it
+        words = {"need_not_proven": "did not show the need you sell to, so they were not delivered"}
+        blockers = [f"{count} {words.get(reason, reason.replace('_', ' '))}" for reason, count in blockers.items() if count]
     return {
         "discovered": number("discovered", "discovered_count"),
         "stored": number("stored", "global_stored_count", "stored_global"),

@@ -2305,6 +2305,8 @@ async def run_pipeline(
         # ---------- Stage 6b: Rank — high quality, contactable, non-redundant ----------
         if candidates:
             try:
+                from app.integrations.prod.offers import required_needs
+                must_prove_run = await asyncio.to_thread(required_needs, icp_id, offer_category)
                 from app.integrations.prod.delivery_ranker import rank_for_delivery, diversity_cap
                 ranked = rank_for_delivery(
                     candidates,
@@ -2312,12 +2314,12 @@ async def run_pipeline(
                     allow_tier_c=allow_tier_c,
                     require_contact="phone_or_email",
                     min_composite=55,
-                    max_deliver=remaining if deliver else len(candidates),
+                    max_deliver=remaining if deliver and not must_prove_run else len(candidates),  # rivals for a slot may fail the need check
                     prefer_multi_source=True,
                 )
                 ranked = diversity_cap(ranked, max_per_domain=1, max_per_name_prefix=2)
                 decision = build_selection_decision(
-                    target=remaining if deliver else len(ranked), allow_tier_b=allow_tier_b,
+                    target=remaining if deliver and not must_prove_run else len(ranked), allow_tier_b=allow_tier_b,
                     rotation_key=f"{tenant_id}:{run_id}",
                     enabled_sources={"osm": True, "maps": include_maps, "web": include_web, "yelp": include_yelp,
                                      "facebook": include_facebook, "linkedin": include_linkedin, "instagram": include_instagram},
@@ -2429,6 +2431,9 @@ async def run_pipeline(
                         "pitch": lead.get("pitch_line"),
                         "reason": reasoning,
                     })
+            else:
+                reason = str(result.get("reason") or "not_assigned")
+                assignment_blockers[reason] = assignment_blockers.get(reason, 0) + 1
 
 
         pool: list[dict] = []

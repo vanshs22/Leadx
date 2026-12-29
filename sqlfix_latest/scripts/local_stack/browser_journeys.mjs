@@ -60,7 +60,7 @@ await step(N, "sign up from nothing: a wrong code is refused, the emailed code o
   const rows = await rest(`tenant_members?email=eq.${NEW}&select=role,status,tenants(name,plan)`); if (rows.length !== 1 || rows[0].role !== "owner" || rows[0].tenants.plan !== "free") throw new Error(JSON.stringify(rows));
 });
 await step(N, "onboarding delivers the first leads", async p => {
-  await p.locator("#start-offer").fill("Website design"); await p.locator("#start-industry").fill("plumber"); await p.locator("#start-state").selectOption("TX"); await p.locator("#start-city").fill("Houston");
+  await p.locator("#start-offer").selectOption("websites"); await p.locator("#start-industry").fill("plumber"); await p.locator("#start-state").selectOption("TX"); await p.locator("#start-city").fill("Houston");
   await p.getByRole("button", { name: "Continue" }).click(); await expectText(p, "8 businesses exist", 60000);
   await p.getByRole("button", { name: "Get my first 8 leads" }).click(); await expectText(p, "8 leads delivered", 90000);
   await p.goto(BASE + "/leads"); await settle(p); await expectText(p, "Houston plumber No"); await p.screenshot({ path: `${SHOTS}/signup-first-leads.png` });
@@ -208,7 +208,7 @@ await step(C, "invite a teammate", async p => { await p.goto(BASE + "/team"); aw
 await step(C, "client cannot open admin pages", async p => { await p.goto(BASE + "/admin/tenants"); await p.waitForTimeout(2500); const body = await p.locator("body").innerText(); if (/Browser Agency/.test(body) && /Tenants|Clients/i.test(body) && p.url().includes("/admin/tenants")) throw new Error("admin tenants page rendered for a client"); });
 const pick = async (p, id, city) => { await p.fill(`#${id}-industry`, "dentist"); await p.selectOption(`#${id}-state`, "TX"); await p.fill(`#${id}-city`, city); };
 await step(C, "first leads: say who, see how many exist, get them, then every week", async p => {
-  await p.goto(BASE + "/onboarding"); await settle(p); await p.fill("#start-offer", "Website design"); await pick(p, "start", "Austin");
+  await p.goto(BASE + "/onboarding"); await settle(p); await p.selectOption("#start-offer", "websites"); await pick(p, "start", "Austin");
   await p.getByRole("button", { name: "Continue" }).click(); await expectText(p, "40 businesses exist", 30000); await p.screenshot({ path: `${SHOTS}/client-onboarding-count.png` });
   await p.getByRole("button", { name: "Get my first 40 leads" }).click(); await expectText(p, "40 leads delivered", 90000); await expectText(p, "Austin dentist No"); await p.screenshot({ path: `${SHOTS}/client-onboarding-done.png` });
   await p.getByRole("button", { name: "Send me new leads every week" }).click(); await expectText(p, "See automatic leads", 20000);

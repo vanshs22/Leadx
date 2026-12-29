@@ -54,6 +54,7 @@ class Order(BaseModel):
     require_contact: Literal["any", "phone", "email", "website"] = "any"
     requested: int = Field(ge=1, le=50_000)
     fill_in: bool = True
+    offer_category: Optional[str] = Field(default=None, pattern=r"^(websites|booking|seo_ads|local_services|recruiting|software|reviews|marketing)$", description="What the customer sells, so the same business is not handed to a rival seller.")
     key: str = Field(min_length=8, max_length=80, description="Same key, same order: a repeated click never orders twice.")
 
 

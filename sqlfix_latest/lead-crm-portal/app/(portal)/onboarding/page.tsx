@@ -1,5 +1,6 @@
 "use client";
 
+import { OFFERS } from "@/lib/offers";
 import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { MorePlacesPanel, PlaceFields, n } from "@/components/orders/Places";
@@ -60,7 +61,7 @@ export default function OnboardingPage() {
   async function everyWeek() {
     setBusy("weekly"); setError(null);
     try {
-      await crmAuto.create(getTenantId(), { ...search, kind: search.region || search.city.trim() ? "verified" : "list", offer, amount: 10, every_hours: 168 });
+      await crmAuto.create(getTenantId(), { ...search, kind: search.region || search.city.trim() ? "verified" : "list", offer: offer === "other" ? "" : offer, amount: 10, every_hours: 168 });
       setWeekly(true);
     } catch (caught) { setError(caught); } finally { setBusy(""); }
   }
@@ -74,7 +75,7 @@ export default function OnboardingPage() {
       {!order ? (
         <Panel title="Who do you want to reach?">
           <form className="space-y-5" onSubmit={look}>
-            <div><label className="field-label" htmlFor="start-offer">What do you sell?</label><input id="start-offer" className="input" maxLength={80} placeholder="Website design" value={offer} onChange={(e) => setOffer(e.target.value)} /></div>
+            <div><label className="field-label" htmlFor="start-offer">What do you sell?</label><select id="start-offer" className="select" value={offer} onChange={(e) => setOffer(e.target.value)}><option value="">Choose one</option>{OFFERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
             <div className="grid gap-4 sm:grid-cols-2"><PlaceFields id="start" value={search} onChange={change} /></div>
             {!count ? <button type="submit" className="btn-primary" disabled={busy !== "" || search.vertical.trim().length < 2} aria-busy={busy === "count"}>{busy === "count" ? "Counting, up to a minute…" : "Continue"}</button> : null}
           </form>

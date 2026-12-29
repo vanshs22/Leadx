@@ -1,5 +1,6 @@
 "use client";
 
+import { OFFERS } from "@/lib/offers";
 import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
@@ -22,6 +23,7 @@ const REASONS: Record<string, string> = {
 export default function OrdersPage() {
   const [search, setSearch] = useState<BulkSearch>({ vertical: "", country: "US", region: "", city: "" });
   const [contact, setContact] = useState("any");
+  const [offer, setOffer] = useState("");
   const [size, setSize] = useState(500);
   const [fillIn, setFillIn] = useState(true);
   const [count, setCount] = useState<Extract<BulkCount, { status: "ready" }> | null>(null);
@@ -73,7 +75,7 @@ export default function OrdersPage() {
   async function order() {
     setBusy("order"); setError(null);
     try {
-      await crmOrders.create(getTenantId(), { ...search, require_contact: contact, requested: size, fill_in: fillIn, key: key.current });
+      await crmOrders.create(getTenantId(), { ...search, require_contact: contact, requested: size, fill_in: fillIn, offer_category: offer || undefined, key: key.current });
       setCount(null);
       setNotice("Order started. You can leave this page; it goes on without you.");
       await load();
@@ -140,6 +142,13 @@ export default function OrdersPage() {
                   <input id="order-size" className="input w-32 tabular-nums" type="number" min={1} max={50000} value={size} onChange={(e) => setSize(Math.min(50000, Math.max(1, Math.floor(Number(e.target.value)) || 1)))} />
                   {SIZES.map((x) => <button key={x} type="button" className="btn-secondary btn-sm tabular-nums" aria-pressed={size === x} onClick={() => setSize(x)}>{n(x)}</button>)}
                 </div>
+              </div>
+              <div>
+                <label className="field-label" htmlFor="order-offer">What you sell (optional)</label>
+                <select id="order-offer" className="select" value={offer} onChange={(e) => setOffer(e.target.value)}>
+                  <option value="">Choose one</option>
+                  {OFFERS.filter(([value]) => value !== "other").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
               </div>
               <div>
                 <label className="field-label" htmlFor="order-contact">Every lead must have</label>

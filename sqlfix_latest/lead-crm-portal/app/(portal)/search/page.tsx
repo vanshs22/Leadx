@@ -1,5 +1,6 @@
 "use client";
 
+import { OFFERS } from "@/lib/offers";
 import { useLiveLoader } from "@/lib/live";
 import { ErrorState, EmptyState, LoadingRows, PollingDeadlineState } from "@/components/ui/States";
 import { OperationStateCard, toOperationState } from "@/components/ui/OperationState";
@@ -18,7 +19,7 @@ export default function SearchPage() {
   const [vertical, setVertical] = useState("medspa");
   const [geo, setGeo] = useState("Hoboken, New Jersey");
   const [keywords, setKeywords] = useState("med spa, botox, aesthetics");
-  const [offer, setOffer] = useState("lead_gen_service");
+  const [offer, setOffer] = useState("");
   const [limit, setLimit] = useState(15);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
@@ -128,7 +129,7 @@ export default function SearchPage() {
         vertical: vertical.trim(),
         geo: geo.split(",").map((s) => s.trim()).filter(Boolean),
         keywords: Array.from(new Set([...keywords.split(",").map((s) => s.trim()).filter(Boolean), ...activeRecipe.keywords])),
-        offer_category: offer.trim() || "lead_gen_service",
+        offer_category: offer && offer !== "other" ? offer : "lead_gen_service",  // no rival group for "something else"
         requested_leads: requested,
         name: `${vertical.trim()} — ${geo.trim()}`,
         save_icp: true,
@@ -233,8 +234,12 @@ export default function SearchPage() {
                 <input id="discover-keywords" className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} />
               </div>
               <div>
-                <label className="field-label" htmlFor="discover-offer">Your offer category</label>
-                <input id="discover-offer" className="input" value={offer} onChange={(e) => setOffer(e.target.value)} />
+                <label className="field-label" htmlFor="discover-offer">What you sell</label>
+                <select id="discover-offer" className="select" value={offer} onChange={(e) => setOffer(e.target.value)}>
+                  <option value="">Choose one</option>
+                  {OFFERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select>
+                <p className="mt-1 text-xs text-ink-faint">We deliver businesses that show a need for it, with the proof.</p>
               </div>
               <div>
                 <label className="field-label" htmlFor="discover-limit">Leads requested</label>
