@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app.middleware.auth import require_crm_access, TenantContext, assert_tenant_match, require_admin, require_tenant
+from app.middleware.auth import require_crm_access, require_auth_only, AuthedUser, TenantContext, assert_tenant_match, require_admin, require_tenant
 
 logger = logging.getLogger("lead_engine.crm_extras")
 
@@ -656,8 +656,11 @@ def integration_oauth_start(tenant_id: UUID, provider: str, ctx: TenantContext =
 
 
 @public_router.get("/integrations/oauth/{provider}/callback")
-async def integration_oauth_callback(provider: str, code: str, state: str):
+async def integration_oauth_callback(provider: str, code: str, state: str, user: AuthedUser = Depends(require_auth_only)):
     payload = _verify_oauth_state(state, provider)
+    # Only the signed-in person who started it may finish: a sent link must not connect someone else's mailbox.
+    if str(payload.get("user_id")) != user.user_id:
+        raise HTTPException(403, "Start the connection again from the account you are signed in to.")
     _consume_oauth_state(payload)
     from app.integrations.prod.connectors import oauth_config, save_connection
     import httpx

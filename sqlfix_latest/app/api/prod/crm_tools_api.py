@@ -289,7 +289,11 @@ async def answer_reply(tenant_id: UUID, reply_id: UUID, body: ReplyText, ctx: Te
     if meta.get("answered_at"):
         raise HTTPException(409, "This reply was already answered")
     now = datetime.now(timezone.utc).isoformat()
-    await _keep(row, answered_at=now, done=True)  # first: a second click must not send twice
+    # Claimed first and only if still unanswered: two clicks at the same moment must not send twice.
+    claimed = (await aexec(_sb().table("email_replies").update({"metadata": {**meta, "answered_at": now, "done": True}})
+                           .eq("id", row["id"]).eq("tenant_id", tid).is_("metadata->>answered_at", "null"))).data
+    if not claimed:
+        raise HTTPException(409, "This reply was already answered")
     subject = "Re: " + re.sub(r"^\s*re:\s*", "", str(row.get("subject") or ""), flags=re.I)
     markup = "<p>" + html.escape(body.body.strip()).replace("\n", "<br>") + "</p>"
     headers = {"In-Reply-To": row["message_id"], "References": row["message_id"]} if row.get("message_id") else None

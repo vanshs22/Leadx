@@ -110,6 +110,17 @@ class _Query:
         self._rows = [r for r in self._rows if r.get(col) is None]
         return self
 
+    @property
+    def not_(self):
+        query = self
+
+        class Not:
+            def contains(self, col, vals):
+                query._rows = [r for r in query._rows if not set(vals or []).issubset(set(r.get(col) or []))]
+                return query
+
+        return Not()
+
     # -- shaping -----------------------------------------------------------
     def order(self, col, desc=False, nullsfirst=False, **_kw):
         self._rows.sort(key=lambda r: (r.get(col) is None, r.get(col)), reverse=bool(desc))

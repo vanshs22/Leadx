@@ -116,6 +116,9 @@ async def _type(type_id: str) -> tuple[dict, booking.BookingType]:
     rows = (await aexec(_sb().table("leadx_booking_types").select("id,tenant_id,settings,active").eq("id", type_id).limit(1))).data or []
     if not rows or not rows[0]["active"]:
         raise HTTPException(404, "This booking page does not exist or is switched off")
+    owner = (await aexec(_sb().table("tenants").select("status").eq("id", rows[0]["tenant_id"]).limit(1))).data or []
+    if not owner or owner[0].get("status") != "active":
+        raise HTTPException(404, "This booking page does not exist or is switched off")
     return rows[0], booking.BookingType(**rows[0]["settings"])
 
 
@@ -243,7 +246,8 @@ async def _cancel(rows: list[dict]) -> None:
     await _remove_event(tid, rows)
     when = _when(datetime.fromisoformat(first["starts_at"]), first["guest_tz"])
     for to in [first["guest_email"], *(r["host"] for r in rows)]:
-        await _send(tid, to, "Meeting cancelled", [f"The meeting on {when} with {first['guest_name']} is cancelled."])
+        who = "" if to == first["guest_email"] else f" with {first['guest_name']}"
+        await _send(tid, to, "Meeting cancelled", [f"The meeting on {when}{who} is cancelled."])
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +322,7 @@ async def public_book(type_id: UUID, body: Booking, request: Request):
     join = await _add_event(tid, kind, rows, calendars)
     await _after(tid, ref, start, name, email)
     where = join or {"meet": "", "teams": ""}.get(kind.location, kind.location)
-    await _send(tid, email, f"Booked: {kind.title}", [f"Hello {name},", f"Your meeting is booked for {_when(start, body.timezone)}.",
+    await _send(tid, email, f"Booked: {kind.title}", ["Hello,", f"Your meeting is booked for {_when(start, body.timezone)}.",
                                                      *([f"Where: {where}"] if where else []), *_links(tid, ref)])
     for host in hosts:
         await _send(tid, host, f"New booking: {kind.title}", [f"{name} <{email}> booked {_when(start, kind.timezone)}.", *(f"{q}: {a}" for q, a in answers.items())])
@@ -431,7 +435,10 @@ async def send_reminders(now: Optional[datetime] = None) -> int:
         kind = "1h" if start - now <= timedelta(hours=1) else "24h"
         if kind in (row.get("reminded") or []):
             continue
-        await aexec(_sb().table("leadx_bookings").update({"reminded": [*(row.get("reminded") or []), kind]}).eq("ref", row["ref"]))
+        marked = await aexec(_sb().table("leadx_bookings").update({"reminded": [*(row.get("reminded") or []), kind]})
+                             .eq("ref", row["ref"]).not_.contains("reminded", [kind]))
+        if not marked.data:  # another worker took it
+            continue
         if kind == "24h" and row.get("created_at") and start - datetime.fromisoformat(row["created_at"]) < timedelta(hours=24):
             continue  # they booked less than a day ahead and have just had the confirmation
         await _send(row["tenant_id"], row["guest_email"], "Reminder: your meeting", [f"Your meeting is on {_when(start, row['guest_tz'])}.", *_links(row["tenant_id"], row["ref"])])

@@ -499,7 +499,8 @@ async def list_leads(
         if cursor and sort_field == "delivered_at":
             try:
                 raw = json.loads(base64.urlsafe_b64decode(cursor.encode()+b"===").decode())
-                ts, rid = str(raw["t"]), str(raw["id"])
+                ts, rid = str(raw["t"]), str(UUID(str(raw["id"])))
+                datetime.fromisoformat(ts.replace("Z", "+00:00"))  # both go into a filter string
                 op = "lt" if desc else "gt"
                 q = q.or_(f"delivered_at.{op}.{ts},and(delivered_at.eq.{ts},assignment_id.{op}.{rid})")
             except Exception:

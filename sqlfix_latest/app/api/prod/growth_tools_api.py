@@ -220,7 +220,7 @@ async def send_enquiry(token: str, body: Enquiry, request: Request):
     contact = found[0] if found else (await aexec(_sb().table("contacts").insert(
         {"tenant_id": tid, "full_name": body.name.strip(), "email": email, "phone": body.phone.strip() or None, "source": "website_form", "tags": ["website"]}))).data[0]
     await aexec(_sb().table("activities").insert({"tenant_id": tid, "contact_id": contact["id"], "activity_type": "note", "direction": "inbound",
-                                                  "subject": "Message from your website", "body": body.message.strip()}))
+                                                  "subject": "Message from your website (sender not confirmed)", "body": body.message.strip()}))
     try:
         from app.integrations.prod.notifications import notify_sync
         await asyncio.to_thread(notify_sync, scope="tenant", tenant_id=tid, kind="website_enquiry", severity="info",

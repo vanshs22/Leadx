@@ -63,6 +63,20 @@ def email_checks(tid: str, ctx: TenantContext, assignment: str) -> None:
         assert exc.status_code == 409
     else:
         raise AssertionError("answered twice")
+    # A second click that read the reply before the first one was saved: the database refuses it.
+    real, stale = tools._reply, {"id": rid, "tenant_id": tid, "from_email": "guest@example.org", "metadata": {}, "category": "question"}
+
+    async def before(*_a):
+        return stale
+
+    tools._reply = before
+    try:
+        asyncio.run(tools.answer_reply(tid, rid, tools.ReplyText(body="twice"), ctx))
+    except HTTPException as exc:
+        assert exc.status_code == 409 and len(sent) == 1, (exc.detail, sent)
+    else:
+        raise AssertionError("sent twice")
+    tools._reply = real
     assert sql(f"select metadata->>'done', metadata->>'assigned_to' from email_replies where id='{rid}'") == "true|a@example.com"
 
     step = {"subject": "No site?", "body_html": "<p>x</p>", "only_if": "no_website"}

@@ -37,13 +37,16 @@ def test_oauth_failure_does_not_show_the_provider_response(monkeypatch):
     async def post(*_a, **_k):
         return httpx.Response(400, text="provider-internal-detail")
 
-    monkeypatch.setattr(crm_extras_api, "_verify_oauth_state", lambda *_a: {})
+    monkeypatch.setattr(crm_extras_api, "_verify_oauth_state", lambda *_a: {"user_id": "u1"})
     monkeypatch.setattr(crm_extras_api, "_consume_oauth_state", lambda _p: None)
     monkeypatch.setattr(connectors, "oauth_config", lambda _p: {"token": "https://p.test/t", "client_id": "a", "client_secret": "b", "redirect_uri": "r"})
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     with pytest.raises(HTTPException) as err:
-        asyncio.run(crm_extras_api.integration_oauth_callback("hubspot", "code", "state"))
+        asyncio.run(crm_extras_api.integration_oauth_callback("hubspot", "code", "state", SimpleNamespace(user_id="u1")))
     assert err.value.status_code == 400 and "provider-internal-detail" not in str(err.value.detail)
+    with pytest.raises(HTTPException) as err:  # a link sent to someone else connects nothing
+        asyncio.run(crm_extras_api.integration_oauth_callback("hubspot", "code", "state", SimpleNamespace(user_id="u2")))
+    assert err.value.status_code == 403
 
 
 def test_server_setup_creates_the_report_link_secret():

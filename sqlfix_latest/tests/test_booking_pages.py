@@ -86,6 +86,7 @@ def site(fake_supabase, monkeypatch):
     type_id = "00000000-0000-0000-0000-0000000000aa"
     fake_supabase.store["leadx_booking_types"] = [{"id": type_id, "tenant_id": TENANT, "active": True, "created_at": "2027-01-01",
                                                   "settings": kind(hours={str(d): [("09:00", "17:00")] for d in range(7)}).model_dump(mode="json")}]
+    fake_supabase.store["tenants"] = [{"id": TENANT, "status": "active", "name": "Co"}]
     app = FastAPI()
     app.include_router(pages.router)
     return TestClient(app), fake_supabase, type_id, mails, followed
@@ -101,6 +102,7 @@ def test_book_move_and_cancel_through_the_public_routes(site):
     ref, token = got.json()["ref"], got.json()["token"]
     assert followed == ["sam@guest.com"] and [m[0] for m in mails] == ["sam@guest.com", "a@x.com"]
     assert any(f"/book/manage/{ref}/{token}" in line for line in mails[0][2]) and db.store["leadx_bookings"][0]["answers"] == {}
+    assert "Sam" not in " ".join(mails[0][2])  # anyone can type someone else's address: the guest mail carries nothing typed
     assert web.post(f"/public/book/{type_id}", json=body).status_code == 409  # the same time is gone
     assert web.get(f"/public/booking/{ref}/wrong").status_code == 404
     assert "BEGIN:VEVENT" in web.get(f"/public/booking/{ref}/{token}/invite.ics").text
@@ -116,6 +118,12 @@ def test_a_robot_and_a_time_not_on_offer_are_refused(site):
     assert web.post(f"/public/book/{type_id}", json=body).status_code == 409
     assert web.post(f"/public/book/{type_id}", json={**body, "website": "spam"}).status_code == 422
     assert not mails and not db.store.get("leadx_bookings")
+
+
+def test_a_suspended_workspace_takes_no_bookings(site):
+    web, db, type_id, mails, _ = site
+    db.store["tenants"][0]["status"] = "suspended"
+    assert web.get(f"/public/book/{type_id}").status_code == 404
 
 
 def test_a_reminder_goes_once(site):

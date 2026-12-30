@@ -215,7 +215,7 @@ def _public(url: str) -> str:
     from app.integrations.prod.net_safety import is_public_url
     ok, why = is_public_url(url)
     if not ok:
-        raise ValueError(f"calendar address refused: {why}")
+        raise ValueError(f"address refused: {why}")
     return url
 
 
@@ -329,6 +329,7 @@ def customer_data_keys(tenant_id: str) -> dict[str, str]:
 def post_slack(cfg: dict, text: str) -> bool:
     """Blocking. An incoming webhook address, or a bot token with a channel."""
     url = str(cfg.get("webhook_url") or "")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # strangers' names must not ping or link
     try:
         if url:
             return url.startswith("https://hooks.slack.com/") and httpx.post(url, json={"text": text}, timeout=10).status_code == 200
@@ -383,7 +384,7 @@ def pull_contacts(tenant_id: str, connection_id: str, limit: int = 5000) -> list
                 if not after:
                     break
         elif provider == "salesforce":
-            base = str(cfg.get("instance_url") or "").rstrip("/")
+            base = _public(str(cfg.get("instance_url") or "").rstrip("/"))  # checked again: DNS can change after saving
             path, params = "/services/data/v60.0/query", {"q": "SELECT FirstName,LastName,Email,Phone,Title,Account.Name FROM Contact"}
             while path and len(out) < limit:
                 page = get(base + path, headers=token, params=params)
@@ -481,7 +482,7 @@ async def test_connection(row: dict) -> dict:
             elif provider == "salesforce":
                 base = (cfg.get("instance_url") or "").rstrip("/")
                 if not base: return {"ok": False, "error": "Salesforce instance URL is required"}
-                r = await c.get(f"{base}/services/data/", headers={"Authorization": f"Bearer {cfg.get('access_token')}"})
+                r = await c.get(f"{_public(base)}/services/data/", headers={"Authorization": f"Bearer {cfg.get('access_token')}"})
             elif provider == "pipedrive":
                 r = await c.get("https://api.pipedrive.com/v1/users/me", params={"api_token": cfg["api_key"]})
             elif provider == "close":

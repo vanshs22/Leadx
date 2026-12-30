@@ -38,7 +38,10 @@ def main() -> None:
     else:
         raise AssertionError("overlapping booking was accepted")
     assert web.post(f"/public/booking/{ref}/{token}/reschedule", json={"start": slots[3]}).status_code == 200
-    assert asyncio.run(pages.send_reminders()) >= 0
+    sql(f"update leadx_bookings set created_at = now() - interval '3 days', starts_at = now() + interval '30 minutes', ends_at = now() + interval '1 hour', reminded = '{{}}' where ref = '{ref}'")
+    assert asyncio.run(pages.send_reminders()) == 1
+    assert asyncio.run(pages.send_reminders()) == 0
+    assert sql(f"select reminded from leadx_bookings where ref = '{ref}'") == "{1h}"
     assert web.post(f"/public/booking/{ref}/{token}/cancel").status_code == 200
     assert sql(f"select count(*) from lead_tasks where tenant_id = '{tid}' and description = 'cal:{ref}'") == "0"
     assert web.post(f"/public/book/{type_id}", json={**body, "start": slots[3]}).status_code == 200  # a cancelled time is free again

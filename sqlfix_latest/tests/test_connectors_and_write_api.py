@@ -105,3 +105,10 @@ def test_over_http_only_a_writing_key_adds_a_contact(fake_supabase, monkeypatch)
     body = {"email": "a@x.com"}
     assert web.post("/v1/contacts", json=body, headers={"X-API-Key": "lx_r"}).status_code == 403
     assert web.post("/v1/contacts", json=body, headers={"X-API-Key": "lx_w"}).json() == {"imported": 1, "tenant": "writer"}
+
+
+def test_slack_text_cannot_ping_or_hide_a_link(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(connectors.httpx, "post", lambda url, **kw: sent.update(kw["json"]) or connectors.httpx.Response(200))
+    assert connectors.post_slack({"webhook_url": "https://hooks.slack.com/x"}, "<!channel> <https://evil|Pay> & go")
+    assert sent["text"] == "&lt;!channel&gt; &lt;https://evil|Pay&gt; &amp; go"

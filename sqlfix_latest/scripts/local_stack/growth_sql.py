@@ -43,7 +43,7 @@ def main() -> None:
     for _ in range(2):
         assert asyncio.run(growth.send_enquiry(token, note, FakeRequest()))["ok"]
     assert sql(f"select count(*), min(email), min(source) from contacts where tenant_id='{tid}'") == "1|ana@example.org|website_form"
-    assert sql(f"select count(*) from activities where tenant_id='{tid}' and subject='Message from your website'") == "2"
+    assert sql(f"select count(*) from activities where tenant_id='{tid}' and subject='Message from your website (sender not confirmed)'") == "2"
     assert sql(f"select count(*) from notifications where tenant_id='{tid}' and kind='website_enquiry'") == "2"
 
     friend = seed_tenant("Friend")["tenant_id"]
