@@ -70,7 +70,7 @@ export default function Landing() {
         <div className="relative z-10 max-w-2xl">
           <div className="landing-eyebrow"><span className="landing-live-dot" aria-hidden="true" /> Agency growth infrastructure</div>
           <h1 className="mt-6 font-display text-[2.625rem] font-semibold leading-[1.04] tracking-[-0.035em] text-white sm:text-[3.5rem] lg:text-[4.25rem]">
-            Every business<br />in your market.<br /><span className="landing-accent">Verified before you pay.</span>
+            Find local businesses<br />that need what you sell.<br /><span className="landing-accent">See the proof before you call.</span>
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-brand-200 sm:text-[1.0625rem] sm:leading-8">
             Acelune searches maps, directories and the open web page by page and suburb by suburb, finds the owner, email and phone, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
