@@ -1,6 +1,7 @@
 "use client";
 
 import { OFFERS } from "@/lib/offers";
+import { Autopilot } from "@/components/growth/Autopilot";
 import { ProofSelect, requireNeed } from "@/components/ProofSelect";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -463,6 +464,8 @@ export default function GrowthPage() {
           </dl>
         </Panel>
       </div>
+
+      <Autopilot />
 
       <Panel
         id="growth-learning"

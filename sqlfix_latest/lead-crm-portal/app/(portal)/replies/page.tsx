@@ -11,6 +11,16 @@ import { PageHeader, FilterBar, Badge, StatusBadge, type Tone } from "@/componen
 import { FreshnessNote } from "@/components/ui/SurfaceMeta";
 import { Icon } from "@/components/ui/Icon";
 
+const DRAFTS: Record<string, string> = {
+  positive: "Good to hear from you. Which day and time suit you for a 10 minute call?",
+  question: "Thanks for asking. In short: ",
+  negative: "Understood, and thanks for telling me. I will not follow up.",
+};
+
+/** Opens the person's own mail program with a first line to edit. Nothing is sent from here. */
+const draft = (to: string, subject: string | undefined, category: string) =>
+  `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(`Re: ${(subject || "").replace(/^re:\s*/i, "")}`)}&body=${encodeURIComponent(`Hi,\n\n${DRAFTS[category] || "Thanks for your reply."}\n`)}`;
+
 /** Intent chip tone per API category: interest = emerald, objection = rust, question = navy. */
 const CATEGORY_TONE: Record<string, Tone> = {
   positive: "success",
@@ -95,6 +105,7 @@ export default function RepliesPage() {
                   {reply.status ? <StatusBadge status={reply.status} /> : <span>Status: unavailable</span>}
                   <span>Sequence: {reply.sequence_id ? "linked" : "not linked"}</span>
                   <span>Automation: {reply.automation_run_id ? "linked" : "not linked"}</span>
+                  {reply.from_email && category !== "opt_out" ? <a className="link text-xs" href={draft(reply.from_email, reply.subject, category)}>Draft a reply</a> : null}
                   {reply.assignment_id ? <Link href={`/leads/${reply.assignment_id}`} className="link ml-auto inline-flex items-center gap-1 text-xs">Open lead <Icon name="arrow" size={12} /></Link> : null}
                 </div>
               </div>

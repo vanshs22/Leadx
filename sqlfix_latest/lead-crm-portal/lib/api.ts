@@ -1296,6 +1296,15 @@ export const crmCalendar = {
   webhook: (tenantId: string) => api<{ path: string; secret: string }>(`/crm/${tenantId}/booking-webhook`, { cache: "no-store" }),
 };
 
+export interface Campaign { id: string; name: string; status: string }
+export interface NeedResult { need: string; sent: number; replied: number; positive: number; calls: number; won: number }
+
+export const crmAutopilot = {
+  campaigns: (tenantId: string) => api<{ campaigns: Campaign[] }>(`/crm/${tenantId}/campaigns`, { cache: "no-store" }),
+  pause: (tenantId: string, id: string) => api<{ ok: boolean }>(`/crm/${tenantId}/campaigns/${id}`, { method: "PATCH", body: JSON.stringify({ status: "paused" }) }),
+  results: (tenantId: string) => api<{ needs: NeedResult[] }>(`/crm/${tenantId}/results-by-need`, { cache: "no-store" }),
+};
+
 export const crmAuto = {
   list: (tenantId: string) => api<{ rows: AutoLeads[] }>(`/crm/${tenantId}/auto-leads`, { cache: "no-store" }),
   create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_need?: boolean; require_contact?: string; amount: number; every_hours: number }) =>

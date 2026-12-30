@@ -986,6 +986,8 @@ try:
     app.include_router(customer_router)
     from app.api.prod.booking_api import router as booking_router
     app.include_router(booking_router)
+    from app.api.prod.results_api import router as results_router
+    app.include_router(results_router)
     logger.info("Mounted upgrade API (scoreboard, CRM sync, why-now, waterfall, agency)")
 except Exception as e:
     emit_telemetry(logger, logging.ERROR, "startup.module_mount_failed", status="degraded", dependency="upgrade_api", outcome="module_unavailable", error_code=telemetry_error_code(e))
