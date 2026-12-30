@@ -522,7 +522,7 @@ async def assign_lead(
             logger.error("run-level quota guard unavailable; refusing assignment: %s", e, exc_info=True)
             return {"assigned": False, "reason": "run_quota_guard_unavailable"}
 
-    remaining = await quota_remaining(tenant_id)
+    remaining = await quota_remaining(tenant_id, icp_id, offer_category)
     if remaining <= 0:
         if run_slot_claimed:
             await aexec(sb.rpc("release_pipeline_run_slot", {"p_run_id": run_id, "p_tenant_id": tenant_id}))

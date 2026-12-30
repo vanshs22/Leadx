@@ -60,7 +60,7 @@ at_razorpay(starter, status="active", current_start=now - DAY, current_end=now +
 hook("subscription.activated", "subscription", starter)
 hook("subscription.charged", "subscription", starter)
 t = tenant()
-assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("starter", 300, 5000, "active"), t
+assert (t["plan"], t["leads_per_month_limit"], t["list_leads_per_month_limit"], t["billing_status"]) == ("starter", 25, 5000, "active"), t
 s = ok(a.get("/billing/status")); assert s["provider"] == "razorpay" and s["subscribed"] and s["plan"] == "starter", s
 assert a.post("/billing/create-checkout-session", json={"plan": "starter", "interval": "monthly"}).status_code == 402
 assert ok(a.get("/billing/invoices"))["invoices"][0]["amount"] == 12499
@@ -73,7 +73,7 @@ at_razorpay(growth, status="active", current_start=now, current_end=now + 30 * D
 hook("subscription.activated", "subscription", growth)
 assert httpx.get(f"{RZP}/v1/subscriptions/{starter}").json()["status"] == "cancelled"
 hook("subscription.cancelled", "subscription", starter)
-t = tenant(); assert (t["plan"], t["leads_per_month_limit"], t["razorpay_subscription_id"]) == ("growth", 1500, growth), t
+t = tenant(); assert (t["plan"], t["leads_per_month_limit"], t["razorpay_subscription_id"]) == ("growth", 1000, growth), t
 assert "smaller plan" in a.post("/billing/create-checkout-session", json={"plan": "starter", "interval": "monthly"}).text
 print("upgrade replaces the old subscription: ok")
 
@@ -136,10 +136,10 @@ db("DELETE", f"usage_log?tenant_id=eq.{T}")
 page = ok(a.post("/billing/lead-pack", json={"pack": "list_5000"}))["redirect_url"].split("/")[-1]; at_razorpay(page, status="paid")
 assert razorpay.sync_due()["failed"] == 0 and left("list") == 5100, left("list")  # webhook lost
 # An agency cannot turn used extra leads into unused ones by moving quota to and from a client.
-db("PATCH", f"tenants?id=eq.{T}", json={"plan": "growth", "leads_per_month_limit": 1500}); child = str(uuid.uuid4())
-db("POST", "tenants", json={"id": child, "name": "Client", "slug": child, "parent_tenant_id": T, "leads_per_month_limit": 1400})
+db("PATCH", f"tenants?id=eq.{T}", json={"plan": "growth", "leads_per_month_limit": 1000}); child = str(uuid.uuid4())
+db("POST", "tenants", json={"id": child, "name": "Client", "slug": child, "parent_tenant_id": T, "leads_per_month_limit": 900})
 db("PATCH", f"usage_log?tenant_id=eq.{T}", json={"rollover_credits": 100}); assert left("verified") == 200
 db("PATCH", f"usage_log?tenant_id=eq.{T}", json={"leads_delivered": 200}); assert left("verified") == 0
 db("PATCH", f"tenants?id=eq.{child}", json={"leads_per_month_limit": 0}); db("PATCH", f"usage_log?tenant_id=eq.{T}", json={"tier_a_count": 1})
-db("PATCH", f"usage_log?tenant_id=eq.{T}", json={"period": last_month}); assert left("verified") == 1500, left("verified")
+db("PATCH", f"usage_log?tenant_id=eq.{T}", json={"period": last_month}); assert left("verified") == 1000, left("verified")
 print("lead packs: added once, carried into the next month: ok")

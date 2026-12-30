@@ -280,10 +280,11 @@ class ChildCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     quota: int = Field(0, ge=0, le=1_000_000)          # verified leads a month
     list_quota: int = Field(0, ge=0, le=1_000_000)     # list leads a month
+    proven_quota: int = Field(0, ge=0, le=1_000_000)   # proven leads a month
 
 
 def _load_children(sb, parent_id: str) -> list[dict]:
-    return sb.table("tenants").select("id,name,slug,plan,status,leads_per_month_limit,list_leads_per_month_limit,parent_tenant_id,created_at").eq("parent_tenant_id", parent_id).execute().data or []
+    return sb.table("tenants").select("*").eq("parent_tenant_id", parent_id).execute().data or []
 
 
 @agency_router.get("/{tenant_id}/clients")
@@ -292,13 +293,16 @@ def list_clients(tenant_id: UUID, days: int = Query(30, ge=1, le=365), ctx: Tena
     sb = _sb(); pid = str(tenant_id)
     children = _load_children(sb, pid)
     from app.integrations.prod.agency import max_children, rollup
+    from app.core.plans import proven_limit
     from app.integrations.prod.quota import quota
-    parent = (sb.table("tenants").select("plan,leads_per_month_limit,list_leads_per_month_limit").eq("id", pid).limit(1).execute().data or [{}])[0]
+    parent = (sb.table("tenants").select("*").eq("id", pid).limit(1).execute().data or [{}])[0]
     stats = {str(c["id"]): _child_metrics(sb, str(c["id"]), days) for c in children}
     out = rollup(children, stats)
     left = quota(sb, pid)  # what the agency can still use itself or hand out
     out["quota"] = {"pool": parent.get("leads_per_month_limit"), "unallocated": left["verified"]["left"],
-                    "list_pool": parent.get("list_leads_per_month_limit"), "unallocated_list": left["list"]["left"]}
+                    "list_pool": parent.get("list_leads_per_month_limit"), "unallocated_list": left["list"]["left"],
+                    "proven_pool": proven_limit(parent.get("plan")) if parent.get("proven_leads_per_month_limit") is None else parent["proven_leads_per_month_limit"],
+                    "unallocated_proven": (left.get("proven") or {}).get("left", 0)}
     out["max_clients"] = max_children(parent.get("plan", "free"))
     return {"ok": True, **out}
 
@@ -320,16 +324,17 @@ def create_client(tenant_id: UUID, req: ChildCreate, ctx: TenantContext = Depend
            "leads_per_month_limit": 0, "list_leads_per_month_limit": 0, "parent_tenant_id": pid, "status": "active"}
     client = (sb.table("tenants").insert(row).execute().data or [row])[0]
     try:
-        _set_quota(sb, pid, str(client["id"]), req.quota, req.list_quota)
+        _set_quota(sb, pid, str(client["id"]), req.quota, req.list_quota, req.proven_quota)
     except HTTPException:
         sb.table("tenants").delete().eq("id", client["id"]).execute()  # created a moment ago and empty
         raise
-    return {"ok": True, "client": {**client, "leads_per_month_limit": req.quota, "list_leads_per_month_limit": req.list_quota}}
+    return {"ok": True, "client": {**client, "leads_per_month_limit": req.quota, "list_leads_per_month_limit": req.list_quota, "proven_leads_per_month_limit": req.proven_quota}}
 
 
-def _set_quota(sb, parent_id: str, child_id: str, verified: int, listed: Optional[int]) -> dict:
+def _set_quota(sb, parent_id: str, child_id: str, verified: int, listed: Optional[int], proven: Optional[int] = None) -> dict:
     """The database checks and writes under a lock, so two requests at once cannot give the same leads to two clients."""
-    result = sb.rpc("leadx_set_client_quota", {"p_parent": parent_id, "p_client": child_id, "p_verified": verified, "p_list": listed}).execute().data or {}
+    result = sb.rpc("leadx_set_client_quota", {"p_parent": parent_id, "p_client": child_id, "p_verified": verified, "p_list": listed,
+                                               **({"p_proven": proven} if proven is not None else {})}).execute().data or {}
     if result.get("ok"):
         return result
     reason = str(result.get("reason") or "quota_unavailable")
@@ -341,14 +346,16 @@ def _set_quota(sb, parent_id: str, child_id: str, verified: int, listed: Optiona
 class QuotaUpdate(BaseModel):
     quota: int = Field(ge=0, le=1_000_000)
     list_quota: Optional[int] = Field(None, ge=0, le=1_000_000)
+    proven_quota: Optional[int] = Field(None, ge=0, le=1_000_000)
 
 
 @agency_router.patch("/{tenant_id}/clients/{child_id}/quota")
 def set_client_quota(tenant_id: UUID, child_id: UUID, req: QuotaUpdate, ctx: TenantContext = Depends(require_tenant)):
     _require_agency_admin(ctx, tenant_id)
     sb = _sb(); pid = str(tenant_id)
-    done = _set_quota(sb, pid, str(child_id), req.quota, req.list_quota)
-    return {"ok": True, "quota": done["verified"], "list_quota": done["list"], "unallocated": done["unallocated"], "unallocated_list": done["unallocated_list"]}
+    done = _set_quota(sb, pid, str(child_id), req.quota, req.list_quota, req.proven_quota)
+    return {"ok": True, "quota": done["verified"], "list_quota": done["list"], "unallocated": done["unallocated"], "unallocated_list": done["unallocated_list"],
+            "proven_quota": done.get("proven", 0), "unallocated_proven": done.get("unallocated_proven", 0)}
 
 
 class ClientInvite(BaseModel):

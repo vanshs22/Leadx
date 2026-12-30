@@ -94,7 +94,7 @@ async def _usage(tenant_id: str) -> dict:
     plan = (await aexec(sb.table("tenants").select("plan").eq("id", tenant_id).limit(1))).data or [{}]
     both = await asyncio.to_thread(quota, sb, tenant_id); v = both["verified"]
     return {"plan": plan[0].get("plan"), "month_limit": v["limit"] + v["extra"], "delivered": v["used"], "remaining": v["left"],
-            "verified": v, "list": both["list"]}
+            "verified": v, "list": both["list"], "proven": both.get("proven")}
 
 
 @router.get("/v1/leads")

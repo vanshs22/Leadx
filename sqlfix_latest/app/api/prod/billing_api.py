@@ -60,7 +60,7 @@ def _price_id(plan: str, interval: str) -> str:
         raise HTTPException(400, "Unsupported plan or billing interval.")
     value = os.getenv(key, "").strip()
     if not value:
-        raise HTTPException(503, f"Stripe price is not configured for {plan} {interval}.")
+        raise HTTPException(503, "This plan is not available yet.")
     return value
 
 
@@ -362,7 +362,7 @@ def _razorpay_checkout(row: dict[str, Any], plan: str, interval: str) -> dict[st
     if not razorpay.configured():
         raise HTTPException(503, "Payments are not configured yet.")
     if not razorpay.plan_id(plan, interval):
-        raise HTTPException(503, f"This plan is not configured for {interval} payment yet.")
+        raise HTTPException(503, "This plan is not available yet.")
     if _live_provider(row) in {"stripe", "razorpay"}:  # crypto does not renew: the last days are open to any card plan
         # A new Razorpay subscription is charged in full at once and ends the old one, so it only makes sense for a bigger plan.
         current = normalize_plan(row.get("plan"))
@@ -387,6 +387,8 @@ def create_checkout_session(body: CheckoutRequest, request: Request, ctx: Tenant
         return {"ok": True, "free": True, "redirect_url": "/dashboard"}
     if plan not in PLANS or interval not in {"monthly", "annual"}:
         raise HTTPException(400, "Invalid plan selection")
+    if plan == "managed":  # agreed with our team, never bought alone
+        raise HTTPException(402, "Contact us to start the Managed plan.")
 
     if body.method and body.method not in _methods():
         raise HTTPException(503, "This way to pay is not available yet.")

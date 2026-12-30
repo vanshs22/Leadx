@@ -395,7 +395,7 @@ async def test_target_runner_persists_discovery_before_enrichment_and_overlaps_l
     async def noop(*_args, **_kwargs):
         return None
 
-    async def quota(_tenant_id):
+    async def quota(_tenant_id, *_audience):
         return 0
 
     async def no_inventory(*_args, **_kwargs):

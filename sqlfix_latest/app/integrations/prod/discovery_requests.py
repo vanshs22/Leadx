@@ -6,6 +6,7 @@ from typing import Optional
 from uuid import uuid4
 from app.memory.supabase_client import get_supabase
 from app.integrations.prod.discovery_runtime import durable_identity, reserve_request_quota
+from app.integrations.prod.quota import request_kind
 
 logger = logging.getLogger("lead_engine.discovery_requests")
 
@@ -63,6 +64,7 @@ def create_request(*, tenant_id: str, vertical: str, locations: list[str], keywo
         reservation = reserve_request_quota(
             sb, reservation_id=reservation_id, tenant_id=tenant_id, request_id=request_id,
             amount=int(requested_leads or 0), settlement_key=identity["settlement_key"],
+            kind=request_kind(sb, tenant_id, icp_id, offer_category),
         )
         if not reservation.get("ok"):
             spent = reservation.get("reason") == "quota_exhausted"
@@ -177,7 +179,7 @@ def transition_request(*, sb, request_id: str, decision: str, actor: str,
 
 
 class QuotaExhausted(Exception):
-    """The customer has fewer verified leads left than the request asks for."""
+    """The customer has fewer leads of this kind left than the request asks for."""
 
 
 MAX_ACTIVE_REQUESTS = 5
