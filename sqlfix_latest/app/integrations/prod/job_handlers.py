@@ -231,6 +231,13 @@ async def _csv_import(payload: dict) -> dict:
     )
 
 
+@register("lead.recheck")
+async def _lead_recheck(payload: dict) -> dict:
+    from app.integrations.prod.qa import recheck_bad_lead
+
+    return await recheck_bad_lead(payload["lead_id"], payload["kind"])
+
+
 @register("crm.import")
 async def _crm_import(payload: dict) -> dict:
     from app.integrations.prod.connectors import pull_contacts

@@ -133,6 +133,35 @@ async def need_is_wrong(tenant_id: str, lead_id: str, kinds: tuple[str, ...] = (
     return True if all(disproved(r) for r in sold) else None
 
 
+async def recheck_bad_lead(lead_id: str, kind: str) -> dict:
+    """After a credit for a dead contact or a closed business: stop the shared record from being handed to the next customer.
+
+    One customer's word is never enough on its own. It takes our own check, or a second workspace saying the same.
+    """
+    sb = get_supabase()
+    rows = (await aexec(sb.table("leads_global").select("email,website").eq("id", lead_id).limit(1))).data or []
+    if not rows:
+        return {"ok": False, "error": "lead_not_found"}
+    said = (await aexec(sb.table("bad_lead_reports").select("tenant_id,reason").eq("lead_id", lead_id).limit(50))).data or []
+    words = {"email": ("dead_email", "email_bounce", "bounce"), "closed": ("closed", "closed_business")}[kind]
+    agreed = len({r["tenant_id"] for r in said if str(r.get("reason") or "").lower() in words}) >= 2
+    lead, change = rows[0], {}
+    if kind == "email" and lead.get("email"):
+        from app.integrations.prod.contact_verification_mesh import verify_email
+        if agreed or (await verify_email(lead["email"], allow_paid=False)).get("status") == "invalid":
+            change = {"email_status": "invalid"}
+    elif kind == "closed":
+        if not agreed and lead.get("website"):
+            from app.integrations.prod import enricher
+            got = await enricher.fetch_scrapling(lead["website"], timeout=15)
+            agreed = not got.get("ok") and not got.get("status")  # the address no longer answers at all
+        if agreed:
+            change = {"business_status": "CLOSED"}
+    if change:
+        await aexec(sb.table("leads_global").update(change).eq("id", lead_id))
+    return {"ok": True, "changed": sorted(change)}
+
+
 async def _invalidate_confirmed_email(sb, report_id: str) -> None:
     """An admin-confirmed dead email is dead for every tenant, so stop the shared pool from handing it out as verified again.
     Only after admin confirmation: a single client's claim must not be able to poison a lead shared with others."""

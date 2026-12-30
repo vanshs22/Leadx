@@ -23,6 +23,10 @@ def _label(value: str, source: str, confirmed: set[str], on_site: bool) -> str:
     return "guess" if base in {"pattern", "guess", "inferred"} else "unknown"
 
 
+# How often a value of this kind of origin is right. Stated as a fixed figure per origin, not a measurement per value.
+_CONFIDENCE = {"mailbox_confirmed": 0.95, "found_on_website": 0.8, "public_listing": 0.65, "unknown": 0.4, "guess": 0.3}
+
+
 def _contacts(kind: str, raw: dict, primary: Optional[str], confirmed: set[str]) -> list[dict]:
     from app.integrations.prod.contact_candidates import norm_value
     seen: dict[str, dict] = {}
@@ -38,8 +42,8 @@ def _contacts(kind: str, raw: dict, primary: Optional[str], confirmed: set[str])
     main = norm_value(kind, primary)
     if main:
         seen.setdefault(main, {"value": main, "source": "", "page": None, "person": None, "general": False, "observed_at": None, "on_site": False})
-    rows = [{**{k: v for k, v in row.items() if k != "on_site"}, "primary": value == main, "label": _label(value, row["source"], confirmed, row["on_site"])}
-            for value, row in seen.items()]
+    rows = [{**{k: v for k, v in row.items() if k != "on_site"}, "primary": value == main, "label": (label := _label(value, row["source"], confirmed, row["on_site"])),
+             "confidence": _CONFIDENCE[label]} for value, row in seen.items()]
     return sorted(rows, key=lambda r: not r["primary"])[:20]
 
 
@@ -63,14 +67,27 @@ def build_facts(lead: dict[str, Any], enrichment: Optional[dict], observations: 
     confirmed = {str(o.get("contact_value") or "").lower() for o in observations or [] if str(o.get("status") or "").lower() in VALID}
     crawl = raw.get("crawl") or {}
     hours = (raw.get("business_jsonld") or {}).get("hours")
+    emails = _contacts("email", raw, lead.get("email"), confirmed)
+    phones = _contacts("phone", raw, lead.get("phone") or lead.get("phone_e164"), set())
+    conflicts = _conflicts(lead, raw)
+    for kind, rows in (("email", emails), ("phone", phones)):
+        kept = next((r for r in rows if r["primary"]), None)
+        site = [r for r in rows if r["page"] and not r["primary"]]
+        if kept and not kept["page"] and site:  # the website was read and shows only other values
+            conflicts.append({"field": kind, "kept": kept["value"], "other": site[0]["value"]})
+    site_seen = raw.get("site") or {}
     have = {"email": lead.get("email"), "phone": lead.get("phone") or lead.get("phone_e164"), "owner_name": lead.get("owner_name"), "address": lead.get("address"), "hours": hours}
     return {
-        "emails": _contacts("email", raw, lead.get("email"), confirmed),
-        "phones": _contacts("phone", raw, lead.get("phone") or lead.get("phone_e164"), set()),
+        "emails": emails,
+        "phones": phones,
+        # No email or phone here was seen on their own site or accepted by their mail server.
+        "unconfirmed": not any(r["label"] in ("mailbox_confirmed", "found_on_website") for r in emails + phones),
+        "website": {k: site_seen[k] for k in ("online_booking", "chat_widget", "online_payments", "tap_to_call", "has_contact_form", "mobile_friendly", "runs_ads")
+                    if k in site_seen},
         "people": [{k: p.get(k) for k in ("name", "title", "email", "page")} for p in raw.get("people") or [] if p.get("name")][:40],
         "hours": [str(h) for h in hours if isinstance(h, str)][:7] if isinstance(hours, list) else [hours] if isinstance(hours, str) else [],
         "services": [str(s) for s in enrichment.get("services") or []][:20],
-        "conflicts": _conflicts(lead, raw),
+        "conflicts": conflicts,
         "linkedin": raw.get("linkedin") or None,
         # a value found elsewhere (listing, search) closes the gap even when the website lacked it
         "gaps": [{"field": f, "reason": r} for f, r in (raw.get("gaps") or {}).items() if not have.get(f)],

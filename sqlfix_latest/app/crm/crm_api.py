@@ -993,6 +993,48 @@ async def change_stage(tenant_id: UUID, assignment_id: UUID, body: StageChangeRe
     return {"ok": True, "stage": stage, "assignment_id": aid}
 
 
+class Question(BaseModel):
+    question: str = Field(min_length=4, max_length=200)
+    assignment_ids: list[str] = Field(min_length=1, max_length=25)
+
+
+@router.post("/{tenant_id}/leads/ask")
+async def ask_leads(tenant_id: UUID, body: Question, ctx: TenantContext = Depends(require_tenant)):
+    """One question asked of each chosen lead's website. The answer comes with the line that says so."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.site_question import ask
+    from app.middleware.rate_limit import check_rate_limit_async
+    tid = str(tenant_id)
+    await check_rate_limit_async(tid, "ask_leads", 20, 3600)  # each call reads websites and may use the AI key
+    ids = []
+    for value in body.assignment_ids:
+        try:
+            ids.append(str(UUID(value)))
+        except ValueError:
+            raise HTTPException(422, "Unknown lead")
+    sb = _sb()
+    owned = (await aexec(sb.table("lead_assignments").select("id,lead_id").eq("tenant_id", tid).in_("id", ids))).data or []
+    leads = {}
+    if owned:
+        found = (await aexec(sb.table("leads_global").select("id,name,website").in_("id", [r["lead_id"] for r in owned]))).data or []
+        leads = {str(x["id"]): x for x in found}
+    gate = asyncio.Semaphore(5)
+
+    async def one(row: dict) -> dict:
+        lead = leads.get(str(row["lead_id"])) or {}
+        async with gate:
+            try:
+                got = await asyncio.wait_for(ask(lead.get("website") or "", body.question), 60)
+            except Exception as exc:
+                logger.warning("question failed: %s", type(exc).__name__)
+                got = {"answer": "not found", "quote": None, "page": None, "why": "the website could not be read"}
+        await _log_activity(tid, str(row["id"]), row["lead_id"], "system", title=f"Asked: {body.question}"[:200],
+                            meta=got, actor_id=ctx.user_id)
+        return {"assignment_id": str(row["id"]), "name": lead.get("name"), **got}
+
+    return {"question": body.question, "answers": await asyncio.gather(*(one(r) for r in owned))}
+
+
 @router.post("/{tenant_id}/leads/bulk-stage")
 async def bulk_stage(tenant_id: UUID, body: BulkStageRequest):
     ids = list(dict.fromkeys(body.assignment_ids or []))
@@ -1447,6 +1489,14 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
         credit_result = {"ok": False, "credited": 0, "error": "credit_failed"}
 
     credited = bool(credit_result.get("credited") or credit_result.get("already_credited"))
+    kind = {"dead_email": "email", "bounce": "email", "closed_business": "closed"}.get(credit_type)
+    if credited and kind and rows[0].get("lead_id"):
+        try:
+            from app.integrations.prod import jobs
+            jobs.enqueue("lead.recheck", {"lead_id": str(rows[0]["lead_id"]), "kind": kind}, tenant_id=tid, created_by="bad-lead",
+                         idempotency_key=f"recheck:{aid}:{kind}")
+        except Exception as exc:  # the credit stands even if the recheck could not be queued
+            logger.warning("recheck not queued: %s", type(exc).__name__)
     return {
         "ok": True,
         "report": report,

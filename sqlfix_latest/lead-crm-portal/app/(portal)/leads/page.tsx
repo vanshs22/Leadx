@@ -11,6 +11,7 @@ import { LeadIntel } from "@/components/leads/LeadIntel";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { SavedViews } from "@/components/leads/SavedViews";
 import { BulkActionBar } from "@/components/BulkActionBar";
+import { AskLeads } from "@/components/leads/AskLeads";
 import { useChangedIds, useLiveLoader } from "@/lib/live";
 import { VariableVirtualList } from "@/lib/VariableVirtualList";
 import { ErrorState, EmptyState, LoadingRows } from "@/components/ui/States";
@@ -211,6 +212,7 @@ export default function LeadsPage() {
   const [sort, setSort] = useState("score_desc");
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [askOpen, setAskOpen] = useState(false);
   const [seqOpen, setSeqOpen] = useState(false);
   const [sequences, setSequences] = useState<any[]>([]);
   const [seqPick, setSeqPick] = useState("");
@@ -581,6 +583,7 @@ export default function LeadsPage() {
         </div>
       </Drawer>
 
+      {askOpen && selected.size > 0 ? <AskLeads ids={[...selected]} /> : null}
       <BulkActionBar
         count={selected.size}
         noun={`lead${selected.size === 1 ? "" : "s"} selected`}
@@ -589,6 +592,7 @@ export default function LeadsPage() {
           { label: "Email", onClick: () => setBulkOpen(true) },
           { label: "Enroll in sequence", onClick: () => setSeqOpen(true) },
           { label: "Add tag…", onClick: addTagToSelected, disabled: tagBusy },
+          { label: "Ask a question", onClick: () => setAskOpen(true) },
         ]}
       />
     </div>

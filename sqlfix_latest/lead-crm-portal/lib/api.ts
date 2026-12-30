@@ -586,9 +586,13 @@ export interface LeadDetail {
   facts?: LeadFacts | null;
 }
 
+export interface AskAnswer { assignment_id: string; name?: string | null; answer: string; quote: string | null; page: string | null; why?: string }
+
 export type FactLabel = "mailbox_confirmed" | "found_on_website" | "public_listing" | "guess" | "unknown";
-export interface FactContact { value: string; label: FactLabel; primary: boolean; general: boolean; source: string; page?: string | null; person?: string | null; observed_at?: string | null }
+export interface FactContact { value: string; label: FactLabel; primary: boolean; general: boolean; source: string; page?: string | null; person?: string | null; observed_at?: string | null; confidence?: number }
 export interface LeadFacts {
+  unconfirmed?: boolean;
+  website?: Record<string, boolean | string | null>;
   emails: FactContact[];
   phones: FactContact[];
   people: { name: string; title?: string | null; email?: string | null; page?: string | null }[];
@@ -706,6 +710,8 @@ export const crm = {
   researchLead: (tenantId: string, assignmentId: string) =>
     api<any>(`/crm/${tenantId}/leads/${assignmentId}/research`, { method: "POST" }),
 
+  askLeads: (tenantId: string, question: string, assignment_ids: string[]) =>
+    api<{ question: string; answers: AskAnswer[] }>(`/crm/${tenantId}/leads/ask`, { method: "POST", body: JSON.stringify({ question, assignment_ids }) }),
   updateLead: (tenantId: string, assignmentId: string, body: Record<string, unknown>) =>
     api(`/crm/${tenantId}/leads/${assignmentId}`, {
       method: "PATCH",

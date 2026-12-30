@@ -2,6 +2,7 @@
 
 import { LeadIntel } from "@/components/leads/LeadIntel";
 import { FACT_LABEL, LeadFactsPanel } from "@/components/leads/LeadFactsPanel";
+import { AskLeads } from "@/components/leads/AskLeads";
 import { WhyNow } from "@/components/leads/WhyNow";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
@@ -415,6 +416,7 @@ export default function LeadDetailPage() {
           </Panel>
 
           {data.facts ? <LeadFactsPanel facts={data.facts} /> : null}
+          <AskLeads ids={[String(id)]} />
 
           <CustomFields key={String(id)} assignmentId={String(id)} fields={l.custom_fields || {}} />
 

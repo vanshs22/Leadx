@@ -6,6 +6,7 @@ export const FACT_LABEL: Record<FactLabel, string> = {
   mailbox_confirmed: "Mailbox confirmed", found_on_website: "Found on website", public_listing: "Public listing", guess: "Guess", unknown: "Source unknown",
 };
 const FIELD: Record<string, string> = { email: "Email", phone: "Phone", owner_name: "Owner", address: "Address", hours: "Opening hours" };
+const SITE: Record<string, string> = { online_booking: "Online booking", chat_widget: "Chat window", online_payments: "Online payments", tap_to_call: "Tap to call", has_contact_form: "Contact form", mobile_friendly: "Made for phones", runs_ads: "Runs ads" };
 const REASON: Record<string, string> = {
   not_on_site: "not on the website", site_refused: "the website refused our request", site_unreachable: "the website did not answer",
   page_failed: "a page that may have it did not load", rejected_as_wrong: "found one, but it belongs to someone else",
@@ -29,6 +30,8 @@ function Contacts({ title, rows }: { title: string; rows: FactContact[] }) {
             <span className="min-w-0 break-all font-medium text-ink">{c.value}</span><CopyButton value={c.value} />
             {c.person ? <span className="text-ink-muted">{c.person}</span> : c.general ? <span className="text-ink-muted">Company inbox</span> : null}
             <Badge tone={c.label === "mailbox_confirmed" ? "success" : "neutral"}>{FACT_LABEL[c.label]}</Badge>
+            {c.confidence != null ? <span className="text-xs tabular-nums text-ink-faint" title="How often a value from this kind of source is right">{Math.round(c.confidence * 100)}%</span> : null}
+            {c.observed_at ? <span className="text-xs text-ink-faint">{new Date(c.observed_at).toLocaleDateString()}</span> : null}
             <Page url={c.page} />
           </li>
         ))}
@@ -44,6 +47,7 @@ export function LeadFactsPanel({ facts: f }: { facts: LeadFacts }) {
   return (
     <Panel title="What we found" description={f.pages.read ? `${pages}.${when}` : `The website could not be read.${when}`} id="lead-facts">
       <div className="space-y-4">
+        {f.unconfirmed ? <p className="text-[0.8125rem] text-ink-muted"><Badge tone="neutral">Unconfirmed</Badge> No email or phone here was seen on their own website or accepted by their mail server.</p> : null}
         <Contacts title="Emails" rows={f.emails} />
         <Contacts title="Phones" rows={f.phones} />
         {f.people.length ? (
@@ -67,6 +71,14 @@ export function LeadFactsPanel({ facts: f }: { facts: LeadFacts }) {
               {[f.linkedin.employees && `${f.linkedin.employees} employees`, f.linkedin.industry, f.linkedin.headquarters].filter(Boolean).map((x) => ` · ${x}`)}
             </p>
             {f.linkedin.about ? <p className="mt-1 text-[0.8125rem] text-ink-muted">{f.linkedin.about}</p> : null}
+          </div>
+        ) : null}
+        {f.website && Object.keys(f.website).length ? (
+          <div>
+            <h3 className="label">Their website</h3>
+            <ul className="mt-1 grid gap-x-6 text-[0.8125rem] text-ink-muted sm:grid-cols-2">
+              {Object.entries(f.website).map(([k, v]) => <li key={k} className="flex justify-between gap-3 border-t border-line py-1"><span>{SITE[k] || k}</span><span className="text-ink">{typeof v === "string" ? v : v ? "Yes" : k === "online_booking" ? "Not seen" : "No"}</span></li>)}
+            </ul>
           </div>
         ) : null}
         {f.services.length ? <div><h3 className="label">Services</h3><p className="mt-1 text-[0.8125rem] text-ink-muted">{f.services.join(", ")}</p></div> : null}

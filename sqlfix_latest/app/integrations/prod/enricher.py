@@ -464,9 +464,15 @@ def site_facts(html: str) -> dict:
             "has_title": bool(re.search(r"<title[^>]*>\s*[^<\s]", low)),
             "has_description": bool(re.search(r"""(?:name|property)=["']?(?:og:)?description""", low)),
             "runs_ads": any(t in low for t in _AD_TAGS),
+            "online_booking": _detect_booking(low)[1],
+            "chat_widget": any(t in low for t in _CHAT),
+            "online_payments": any(t in low for t in _PAY),
+            "tap_to_call": bool(re.search(r"""href=["']tel:""", low)),
             "checked_at": datetime.now(timezone.utc).isoformat()}
 
 
+_CHAT = ("intercom", "drift.com", "tawk.to", "livechatinc", "crisp.chat", "tidio", "zendesk.com/embeddable", "podium.com", "birdeye.com", "hs-scripts.com")
+_PAY = ("js.stripe.com", "paypal.com/sdk", "squareup.com", "square.site", "checkout.shopify", "clover.com", "klarna", "affirm.com", "gocardless")
 _LEADER = re.compile(r"(?i)\b(owner|founder|ceo|president|principal|proprietor|partner|director|manager)\b")
 OWNER_EXTRA_PAGES = 4
 
