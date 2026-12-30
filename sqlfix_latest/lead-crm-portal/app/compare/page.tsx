@@ -92,6 +92,7 @@ const rivals: Array<{ name: string; kind: string; charge: string; report: string
 ];
 
 const included = [
+  "Proven leads show the need, the date and where it was seen, and are held 60 days against others who sell the same thing",
   "Every page of map results, then suburbs and nearby towns, past the ~120-result cap of a single search",
   "Directories, OpenStreetMap, Overture and the open web merged and de-duplicated",
   "Owner, email, phone and social profiles from the business's own site",

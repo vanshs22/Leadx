@@ -19,7 +19,7 @@ export function PublicPage({ children }: { children: React.ReactNode }) {
       <main className="mx-auto max-w-3xl px-5 py-12 sm:px-8">{children}</main>
       <footer className="border-t border-line px-5 py-6 sm:px-8">
         <nav className="mx-auto flex max-w-5xl flex-wrap gap-4 text-xs text-ink-faint" aria-label="Footer">
-          {[["Count businesses", "/count"], ["Help", "/help"], ["Compare", "/compare"], ["Status", "/status"], ["Contact", "/contact"], ["Privacy", "/privacy"], ["Terms", "/terms"]].map(([label, href]) => <Link key={href} href={href} className="hover:text-ink">{label}</Link>)}
+          {[["Count businesses", "/count"], ["Website check", "/site-check"], ["Help", "/help"], ["Compare", "/compare"], ["Status", "/status"], ["Contact", "/contact"], ["Privacy", "/privacy"], ["Terms", "/terms"]].map(([label, href]) => <Link key={href} href={href} className="hover:text-ink">{label}</Link>)}
         </nav>
       </footer>
     </div>
