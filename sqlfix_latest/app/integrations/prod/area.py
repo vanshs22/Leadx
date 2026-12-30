@@ -1,6 +1,7 @@
 """The place an order names, as a shape: every borough and neighbourhood of a city counts, neighbouring towns do not."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -104,6 +105,40 @@ def _names(city: str, inside: list[str]) -> tuple:
     return tuple(dict.fromkeys([city.lower(), *inside, *(n.removeprefix("the ") for n in inside)]))
 
 
+def _saved(key: str) -> Optional[Area]:
+    # shortcut: a saved boundary never expires. Delete its row if a city's limits change.
+    try:
+        from app.memory.supabase_client import get_supabase
+        rows = get_supabase().table("leadx_areas").select("area").eq("key", key).limit(1).execute().data or []
+        if not rows:
+            return None
+        a = rows[0]["area"]
+        return Area(tuple(a["bbox"]), tuple(tuple(tuple(p) for p in ring) for ring in a["rings"]), tuple(a["names"]))
+    except Exception as exc:  # it is only a saving: the geocoder is asked
+        logger.info("saved area not read: %s", type(exc).__name__)
+        return None
+
+
+def _save(key: str, area: Area) -> None:
+    try:
+        from app.memory.supabase_client import get_supabase
+        get_supabase().table("leadx_areas").upsert({"key": key, "area": {"bbox": area.bbox, "rings": area.rings, "names": area.names}},
+                                                   on_conflict="key").execute()
+    except Exception as exc:
+        logger.info("area not saved: %s", type(exc).__name__)
+
+
+async def _fetch_again(country: str, region: str, city: str) -> Optional[dict[str, Any]]:
+    """The free geocoder is often busy: three tries, a longer wait each time."""
+    for attempt in (1, 2, 3):
+        try:
+            return await _fetch(country, region, city)
+        except Exception:
+            if attempt == 3:
+                raise
+            await asyncio.sleep(attempt * float(os.getenv("LEADX_AREA_RETRY_SECONDS", "2")))
+
+
 async def resolve(country: str, region: Optional[str], city: Optional[str]) -> Optional[Area]:
     """None for a whole state or country, and when the geocoder cannot say: the caller then matches the city's name."""
     city = (city or "").strip()
@@ -112,8 +147,12 @@ async def resolve(country: str, region: Optional[str], city: Optional[str]) -> O
     key = (country, (region or "").upper(), city.lower())
     if key in _cache:
         return _cache[key]
+    stored = "|".join(key)
+    if found := await asyncio.to_thread(_saved, stored):
+        _cache[key] = found
+        return found
     try:
-        hit: Optional[dict[str, Any]] = await _fetch(*key[:2], city)
+        hit = await _fetch_again(*key[:2], city)
         if not hit:
             return None
         south, north, west, east = (float(v) for v in hit["boundingbox"])
@@ -127,4 +166,5 @@ async def resolve(country: str, region: Optional[str], city: Optional[str]) -> O
         logger.info("places inside %s not listed: %s", city, type(exc).__name__)
         return area  # not cached, so the names are asked again
     _cache[key] = area = Area(area.bbox, area.rings, _names(city, inside))
+    await asyncio.to_thread(_save, stored, area)
     return area

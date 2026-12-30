@@ -77,3 +77,48 @@ def test_town_directories_reach_an_order_that_is_still_short(monkeypatch):
     monkeypatch.setattr(routes, "every_town_directory", towns)
     got = asyncio.run(bulk_orders._find(_order()))
     assert [r["id"] for r in saved] == ["late"] and got["source_done"]
+
+
+def test_a_boundary_is_retried_then_saved_and_never_looked_up_again(monkeypatch):
+    saved, asked = {}, []
+
+    class Table:
+        def __init__(self):
+            self.key = None
+
+        def select(self, *_):
+            return self
+
+        def eq(self, _, key):
+            self.key = key
+            return self
+
+        def limit(self, _):
+            return self
+
+        def upsert(self, row, **_):
+            saved[row["key"]] = row
+            return self
+
+        def execute(self):
+            return SimpleNamespace(data=[saved[self.key]] if self.key in saved else [])
+
+    async def fetch(country, region, city):
+        asked.append(city)
+        if len(asked) < 3:
+            raise RuntimeError("busy")
+        return {"boundingbox": ["29.5", "30.1", "-95.8", "-95.0"], "geojson": {}}
+
+    async def inside(_):
+        return ["montrose"]
+
+    monkeypatch.setattr("app.memory.supabase_client.get_supabase", lambda: SimpleNamespace(table=lambda _: Table()))
+    monkeypatch.setenv("LEADX_AREA_RETRY_SECONDS", "0")
+    monkeypatch.setattr(area, "_cache", {})
+    monkeypatch.setattr(area, "_fetch", fetch)
+    monkeypatch.setattr(area, "_places_inside", inside)
+    first = asyncio.run(area.resolve("US", "TX", "Houston"))
+    assert len(asked) == 3 and "montrose" in first.names
+    area._cache.clear()  # a restart, or another worker
+    again = asyncio.run(area.resolve("US", "TX", "Houston"))
+    assert len(asked) == 3 and again == first
