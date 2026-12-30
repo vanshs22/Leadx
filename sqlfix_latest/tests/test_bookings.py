@@ -3,7 +3,8 @@ import hashlib
 import hmac
 import json
 
-from fastapi import FastAPI
+import pytest
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.prod import booking_api
@@ -60,3 +61,10 @@ def test_a_forged_or_broken_notice_changes_nothing(fake_supabase, monkeypatch):
     assert _send(client, "BOOKING_CREATED", uid="u1", startTime="soon").status_code == 400
     assert _send(client, "PING").status_code == 200
     assert not fake_supabase.store["lead_tasks"]
+
+
+def test_a_server_without_its_secret_says_so(monkeypatch):
+    monkeypatch.delenv("UNSUBSCRIBE_SECRET", raising=False)
+    with pytest.raises(HTTPException) as refused:
+        booking_api.webhook_secret(TID)
+    assert refused.value.status_code == 503

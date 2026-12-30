@@ -29,7 +29,11 @@ def _sb():
 
 def webhook_secret(tenant_id: str) -> str:
     """One secret per workspace, derived from the server's, so nothing needs storing."""
-    return hmac.new(_secret(), f"cal-webhook:{tenant_id}".encode(), hashlib.sha256).hexdigest()
+    try:
+        key = _secret()
+    except RuntimeError as exc:
+        raise HTTPException(503, "Bookings are not set up on this server yet (UNSUBSCRIBE_SECRET)") from exc
+    return hmac.new(key, f"cal-webhook:{tenant_id}".encode(), hashlib.sha256).hexdigest()
 
 
 @router.get("/crm/{tenant_id}/booking-webhook")
