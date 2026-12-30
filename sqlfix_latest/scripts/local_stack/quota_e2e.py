@@ -241,7 +241,69 @@ for _ in range(2):  # other tasks may repeat, and another workspace has its own 
 add("lead_tasks", tenant_id=kid, title="Call", description="cal:u1")
 print("a booking is stored once: ok")
 
-# 9. The three-levels migration on a database that already has customers.
+# 9. A bad batch is given back whole, once, and only when it is finished and big enough. A proven lead is held for its owner.
+def batch(tid, n, kind="proven", key="req"):
+    """A delivered request (key "req") or a direct run of n leads, with what it spent. Returns its assignments and its reservation."""
+    rid, run = str(uuid.uuid4()), str(uuid.uuid4())
+    if key == "req":
+        rid, res, _ = reserve(tid, n, kind)
+    ids = []
+    for _ in range(n):
+        lead = add("leads_global", name="Batch Dental", fingerprint=str(uuid.uuid4()))["id"]
+        assert rpc("consume_tenant_discovery_slot", p_tenant_id=tid, p_request_id=rid) if key == "req" else rpc("reserve_tenant_lead_slot", p_tenant_id=tid, p_kind=kind)
+        ids.append(add("lead_assignments", tenant_id=tid, lead_id=lead, vertical="dentist", status="new", quota_kind=kind, delivered_at=datetime.now(timezone.utc).isoformat(),
+                       assignment_idempotency_key=f"{run}:{lead}", **({"discovery_request_id": rid} if key == "req" else {}))["id"])
+    return (ids, lambda: settle(tid, rid, res)) if key == "req" else (ids, None)
+
+
+def give_back(tid, aid, client=True):
+    return rpc("leadx_credit_lead", p_tenant_id=tid, p_assignment_id=aid, p_type="dead_phone", p_detail={"source": "client_report"} if client else {}, p_by_client=client)
+
+
+for kind, key in (("proven", "req"), ("verified", "run")):
+    t = tenant(50, 50, proven_leads_per_month_limit=50)
+    ids, end = batch(t, 20, kind, key)
+    if end:
+        end()
+    got = [give_back(t, i)["batch_credited"] for i in ids[:3]]
+    assert got == [0, 0, 17] and left(t, kind) == 50, (kind, got, quota(t))          # 2 of 20 is not more than 10%, 3 is
+    with ThreadPoolExecutor(8) as pool:
+        again = list(pool.map(lambda i: (rpc("leadx_credit_batch", p_tenant_id=t, p_assignment_id=i), give_back(t, i).get("already_credited")), ids))
+    assert again == [(0, True)] * 20 and quota(t)[kind] == {"limit": 50, "extra": 0, "used": 0, "reserved": 0, "left": 50}, quota(t)
+    other_kind = "verified" if kind == "proven" else "proven"
+    assert left(t, other_kind) == 50, quota(t)
+t = tenant(100, 50, proven_leads_per_month_limit=100)                    # a small batch, and one that is still delivering
+ids, end = batch(t, 19)
+end()
+assert [give_back(t, i)["batch_credited"] for i in ids[:3]] == [0, 0, 0] and left(t, "proven") == 84
+ids, end = batch(t, 20)
+http.patch(f"lead_assignments?id=eq.{ids[19]}", json={"status": "rejected", "delivery_status": "failed"})  # never saved: its quota was given back
+rpc("release_tenant_discovery_slot", p_tenant_id=t, p_request_id=http.get(f"lead_assignments?id=eq.{ids[0]}").json()[0]["discovery_request_id"])
+end()
+assert [give_back(t, i, False)["batch_credited"] for i in ids[:3]] == [0, 0, 0], "19 real leads"
+ids, end = batch(t, 20)
+assert [give_back(t, i, False)["batch_credited"] for i in ids[:4]] == [0] * 4
+end()
+assert rpc("leadx_credit_batch", p_tenant_id=t, p_assignment_id=ids[0]) == 16 and left(t, "proven") == 100 - 16 - 16, quota(t)
+t = tenant(50, 50)                                                       # above the monthly cap: single reports stop, the batch does not
+for i in batch(t, 5, "verified", "run")[0]:
+    assert give_back(t, i)["credited"] == 1
+ids, _ = batch(t, 20, "verified", "run")
+assert give_back(t, ids[0])["error"] == "monthly_cap"
+assert [give_back(t, i, False)["batch_credited"] for i in ids[:3]] == [0, 0, 17] and left(t) == 50, quota(t)
+print("a bad batch is credited whole, once: ok")
+
+lead = add("leads_global", name="Held Dental", fingerprint=str(uuid.uuid4()))["id"]
+sold = datetime.now(timezone.utc) - timedelta(days=20)
+add("lead_assignments", tenant_id=t, lead_id=lead, vertical="dentist", status="new", offer_category="websites", quota_kind="proven",
+    delivered_at=sold.isoformat(), exclusive_until=(sold + timedelta(days=60)).isoformat())
+why = lambda offer: rpc("leadx_lead_reuse_ok", p_lead_id=lead, p_tenant_id=t2, p_offer=offer)
+assert (why("websites"), why("booking")) == ("held_exclusively", None)
+http.patch(f"lead_assignments?lead_id=eq.{lead}", json={"exclusive_until": (sold + timedelta(days=19)).isoformat()})
+assert why("websites") is None
+print("a proven lead is held against sellers of the same thing: ok")
+
+# 10. The three-levels migration on a database that already has customers.
 root = Path(__file__).resolve().parents[2]
 files = sorted((root / "supabase" / "migrations").glob("*.sql"))
 at = next(i for i, f in enumerate(files) if f.name.endswith("_leadx_three_levels.sql"))
