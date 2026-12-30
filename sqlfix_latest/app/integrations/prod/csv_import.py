@@ -198,8 +198,14 @@ def _import_contacts(tenant_id: str, rows: list[dict], idx: dict[str, str]) -> d
             company_ids[_norm(c["name"])] = c["id"]
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
 
-    imported = skipped = 0
+    imported = skipped = duplicates = 0
     errors: list[str] = []
+    # A second import of the same file or CRM must not add the same people again.
+    known: set[str] = set()
+    emails = sorted({e for r in rows if (e := _clean(r.get(idx.get("email", ""))))})
+    for i in range(0, len(emails), 100):
+        for x in sb.table("contacts").select("email").eq("tenant_id", tenant_id).in_("email", emails[i:i + 100]).execute().data or []:
+            known.add((x.get("email") or "").lower())
     for r in rows:
         email = _clean(r.get(idx.get("email", "")))
         full = _clean(r.get(idx.get("full_name", "")))
@@ -210,6 +216,12 @@ def _import_contacts(tenant_id: str, rows: list[dict], idx: dict[str, str]) -> d
         if not (full or email):
             skipped += 1
             continue
+
+        if email:
+            if email.lower() in known:
+                duplicates += 1
+                continue
+            known.add(email.lower())
 
         cname = _clean(r.get(idx.get("company", "")))
         cid = None
@@ -247,7 +259,7 @@ def _import_contacts(tenant_id: str, rows: list[dict], idx: dict[str, str]) -> d
             skipped += 1
             if len(errors) < 5:
                 errors.append(str(e)[:200])
-    return {"imported": imported, "skipped": skipped, "errors": errors}
+    return {"imported": imported, "skipped": skipped, "duplicates": duplicates, "errors": errors}
 
 
 async def import_rows(

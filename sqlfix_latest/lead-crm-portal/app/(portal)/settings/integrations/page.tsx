@@ -14,7 +14,8 @@ import { ApiKeys } from "@/components/settings/ApiKeys";
 const BYOK_FIELDS: Record<string, Record<string, string>> = {
   smtp: { from_email: "", host: "", port: "587", user: "", password: "", daily_limit: "30", imap_host: "" },
   gmail: { access_token: "" }, google_calendar: { access_token: "" }, google_drive: { access_token: "" }, google_sheets: { access_token: "" },
-  outlook: { access_token: "" }, microsoft_calendar: { access_token: "" }, microsoft_teams: { access_token: "" }, slack: { access_token: "" },
+  outlook: { access_token: "" }, microsoft_calendar: { access_token: "" }, microsoft_teams: { access_token: "" }, slack: { webhook_url: "" },
+  apollo: { api_key: "" }, hunter: { api_key: "" }, peopledatalabs: { api_key: "" }, fullenrich: { api_key: "" }, google_places: { api_key: "" },
   hubspot: { access_token: "" }, salesforce: { access_token: "", instance_url: "https://your-domain.my.salesforce.com" },
   pipedrive: { api_key: "" }, close: { api_key: "" }, calcom: { api_key: "" }, notion: { api_key: "" }, airtable: { api_key: "" }, asana: { api_key: "" }, clickup: { api_key: "" }, linear: { api_key: "" },
   webhook: { url: "https://example.com/webhook", secret: "" }, zapier: { url: "https://hooks.zapier.com/..." }, make: { url: "https://hook.us1.make.com/..." }, n8n: { url: "https://example.com/webhook" }, generic_http: { url: "https://api.example.com/health", headers: "{}" },
@@ -59,7 +60,7 @@ export default function IntegrationsPage() {
 
   function select(p: any) {
     setProvider(p.provider);
-    setMode(p.auth === "byok" && p.provider === "smtp" ? "byok" : "platform");
+    setMode(p.auth === "byok" ? "byok" : "platform");
     setConfig(BYOK_FIELDS[p.provider] || {});
     setName("");
     setMsg("");
@@ -73,7 +74,7 @@ export default function IntegrationsPage() {
         window.location.href = r.authorization_url;
         return;
       }
-      const parsed: Record<string, any> = { ...config };
+      const parsed: Record<string, any> = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== ""));
       if (typeof parsed.headers === "string") {
         try { parsed.headers = JSON.parse(parsed.headers); } catch { throw new Error("Headers must be valid JSON"); }
       }
@@ -160,7 +161,7 @@ export default function IntegrationsPage() {
           <table className="data-table">
             <caption className="sr-only">Connected accounts</caption>
             <thead><tr><th scope="col">Account</th><th scope="col">Provider</th><th scope="col">Auth</th><th scope="col">Status</th><th scope="col" className="!text-right"><span className="sr-only">Actions</span></th></tr></thead>
-            <tbody>{connections.map((c) => <tr key={c.id}><td className="font-medium text-ink">{c.connection_name || catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td className="text-ink-muted">{catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td><Badge tone="neutral" className="">{c.auth_mode || "platform"}</Badge></td><td>{c.status ? <StatusBadge status={c.status} /> : <span className="text-xs text-ink-faint">status unavailable</span>}</td><td className="text-right"><button aria-label={`Test ${c.connection_name || c.provider}`} className="btn-secondary btn-sm" disabled={busy} onClick={() => test(c.id)}>Test connection</button></td></tr>)}</tbody>
+            <tbody>{connections.map((c) => <tr key={c.id}><td className="font-medium text-ink">{c.connection_name || catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td className="text-ink-muted">{catalog.find((x) => x.provider === c.provider)?.name || c.provider}</td><td><Badge tone="neutral" className="">{c.auth_mode || "platform"}</Badge></td><td>{c.status ? <StatusBadge status={c.status} /> : <span className="text-xs text-ink-faint">status unavailable</span>}</td><td className="text-right"><button aria-label={`Test ${c.connection_name || c.provider}`} className="btn-secondary btn-sm" disabled={busy} onClick={() => test(c.id)}>Test connection</button>{["hubspot", "salesforce", "pipedrive", "close", "gohighlevel"].includes(c.provider) ? <button aria-label={`Import contacts from ${c.connection_name || c.provider}`} className="btn-ghost btn-sm ml-2" disabled={busy} onClick={async () => { try { setMsg((await crmIntegrations.importContacts(tenant, c.id)).message); } catch (caught) { setMsg(caught instanceof Error ? `Import failed: ${caught.message}` : "Import failed"); } }}>Import contacts</button> : null}</td></tr>)}</tbody>
           </table>
         </div>
       ) : <EmptyState title="No connected accounts" hint="Choose a provider above to connect Acelune to your revenue stack." action={<UnavailableNote label="Connection health" /> } />}

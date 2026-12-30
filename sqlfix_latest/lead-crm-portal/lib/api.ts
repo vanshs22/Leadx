@@ -684,8 +684,8 @@ export type TeamMember = { id: string; name: string; goal: string; can_run: bool
 export const crm = {
   team: (tenantId: string) => api<{ team: TeamMember[] }>(`/crm/${tenantId}/agents/team`),
   runMember: (tenantId: string, member: string) => api<{ ok: boolean }>(`/crm/${tenantId}/agents/team/${member}/run`, { method: "POST" }),
-  apiKeys: (tenantId: string) => api<{ keys: Array<{ id: string; label: string; created_at: string; last_used_at: string | null; revoked_at: string | null }> }>(`/crm/${tenantId}/api-keys`),
-  createApiKey: (tenantId: string, label: string) => api<{ key: string }>(`/crm/${tenantId}/api-keys`, { method: "POST", body: JSON.stringify({ label }) }),
+  apiKeys: (tenantId: string) => api<{ keys: Array<{ id: string; label: string; created_at: string; last_used_at: string | null; revoked_at: string | null; can_write?: boolean }> }>(`/crm/${tenantId}/api-keys`),
+  createApiKey: (tenantId: string, label: string, can_write = false) => api<{ key: string }>(`/crm/${tenantId}/api-keys`, { method: "POST", body: JSON.stringify({ label, can_write }) }),
   revokeApiKey: (tenantId: string, id: string) => api<{ ok: boolean }>(`/crm/${tenantId}/api-keys/${id}`, { method: "DELETE" }),
   deliverability: (tenantId: string) => api<any>(`/crm/${tenantId}/deliverability`),
   dashboard: (tenantId: string) => api<DashboardResponse>(`/crm/${tenantId}/dashboard`),
@@ -1198,6 +1198,8 @@ export const crmIntegrations = {
   oauthStart: (tenantId: string, provider: string) => api<any>(`/crm/${tenantId}/integrations/oauth/${provider}/start`),
   saveConnection: (tenantId: string, body: { provider: string; config: Record<string, any>; metadata?: Record<string, any>; connection_name?: string; auth_mode?: "platform" | "byok"; external_account_id?: string; scopes?: string[] }) =>
     api<any>(`/crm/${tenantId}/integrations/connections`, { method: "POST", body: JSON.stringify(body) }),
+  importContacts: (tenantId: string, id: string) =>
+    api<{ ok: boolean; message: string }>(`/crm/${tenantId}/integrations/connections/${id}/import`, { method: "POST" }),
   testConnection: (tenantId: string, id: string) =>
     api<any>(`/crm/${tenantId}/integrations/connections/${id}/test`, { method: "POST" }),
   webhooks: (tenantId: string) => api<any>(`/crm/${tenantId}/integrations/webhooks`),

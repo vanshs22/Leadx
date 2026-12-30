@@ -1947,7 +1947,13 @@ def list_keys():
     # Never return key_value
     shown = ("id", "provider", "label", "status", "credits_used", "credits_limit", "monthly_limit", "month_used", "usage_month",
              "cost_per_call_usd", "last_error", "last_used_at", "cooldown_until", "created_at")
-    return {"keys": [{k: r[k] for k in shown if k in r} for r in rows]}
+    from app.integrations.prod.provider_intelligence import load_global_snapshot
+    rates: dict[str, dict[str, int]] = {}  # per provider, over every field it was asked for
+    for metric, value in (load_global_snapshot().get("metrics") or {}).items():
+        total = rates.setdefault(metric.split(":")[0].removesuffix("_enrichment"), {"asked": 0, "found": 0})
+        total["asked"] += int(value.get("calls") or 0)
+        total["found"] += int(value.get("hits") or 0)
+    return {"keys": [{**{k: r[k] for k in shown if k in r}, **rates.get(r.get("provider") or "", {})} for r in rows]}
 
 
 # ─── Beat ZoomInfo/Apollo layer: sample packs, QA, territories, sequences ────

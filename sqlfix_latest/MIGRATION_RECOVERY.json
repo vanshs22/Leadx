@@ -540,6 +540,18 @@
           "probe": "SELECT tenant_id, description, count(*) FROM public.lead_tasks WHERE description LIKE 'cal:%' GROUP BY tenant_id, description HAVING count(*) > 1;"
         }
       ]
+    },
+    "20261231000400_leadx_connectors_write.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.api_key_pool ADD CONSTRAINT api_key_pool_provider_check CHECK (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instag",
+          "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram', 'twilio','vapi','scrapingbee','bright_data','brevo','hunter','prospeo','millionverifier','zerobounce','neverbounce', 'outscraper','dataforseo','apollo','lusha','coresignal','crunchbase','peopledatalabs','fullenrich','google_places'));"
+        }
+      ]
     }
   },
   "limitations": [

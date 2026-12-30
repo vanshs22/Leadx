@@ -43,6 +43,20 @@ def _row(scope, kind, title, body, tenant_id, severity, link, meta) -> dict:
     }
 
 
+SLACK_KINDS = {"leads_delivered", "order_ready", "reply_received", "meeting_booked"}
+
+
+def _to_slack(tenant_id: str, text: str) -> None:
+    """Queue a Slack message, only when the workspace connected Slack."""
+    try:
+        if _sb().table("integration_connections").select("id").eq("tenant_id", tenant_id).eq("provider", "slack") \
+                .eq("status", "connected").limit(1).execute().data:
+            from app.integrations.prod import jobs
+            jobs.enqueue("slack.notify", {"tenant_id": tenant_id, "text": text[:500]}, tenant_id=tenant_id, created_by="notify")
+    except Exception as exc:
+        logger.warning("slack notify not queued: %s", type(exc).__name__)
+
+
 def notify_sync(
     *,
     scope: str = "tenant",
@@ -66,6 +80,8 @@ def notify_sync(
             .data
             or []
         )
+        if scope == "tenant" and tenant_id and kind in SLACK_KINDS:
+            _to_slack(tenant_id, f"{title}. {body}".strip())
         return rows[0]["id"] if rows else None
     except Exception:
         logger.warning("notify_sync failed kind=%s", kind, exc_info=True)

@@ -686,7 +686,7 @@ async def verify_phone(phone: str, country_code: str | None = None, providers: l
                 elif name=="abstract":
                     d=(await c.get('https://phonevalidation.abstractapi.com/v1/',params={'api_key':os.getenv('ABSTRACT_API_KEY'),'phone':digits})).json(); o={'provider':name,'tier':1,'status':'valid' if d.get('valid') else 'invalid','line_type':d.get('line_type'),'carrier':d.get('carrier'),'risk_score':d.get('risk_score')}
                 else:
-                    d=(await c.get('http://apilayer.net/api/validate',params={'access_key':os.getenv('NUMVERIFY_API_KEY'),'number':p,'country_code':country_code or ''})).json(); o={'provider':name,'tier':1,'status':'valid' if d.get('valid') else 'invalid','line_type':d.get('line_type'),'carrier':d.get('carrier'),'country':d.get('country_name')}
+                    d=(await c.get('https://apilayer.net/api/validate',params={'access_key':os.getenv('NUMVERIFY_API_KEY'),'number':p,'country_code':country_code or ''})).json(); o={'provider':name,'tier':1,'status':'valid' if d.get('valid') else 'invalid','line_type':d.get('line_type'),'carrier':d.get('carrier'),'country':d.get('country_name')}
                 observations.append(o)
                 if decisive(o) and not explicit: return _canonical_phone(p,observations)
             except Exception: continue

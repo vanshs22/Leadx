@@ -18,6 +18,7 @@ import hmac
 import json
 import os
 import secrets
+import time
 from urllib.parse import urlencode
 from typing import Optional
 from uuid import UUID
@@ -708,6 +709,20 @@ def save_integration_connection(tenant_id: UUID, req: ConnectorSave, ctx: Tenant
         return {"ok": True, "connection": row}
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@router.post("/{tenant_id}/integrations/connections/{connection_id}/import")
+def import_crm_contacts(tenant_id: UUID, connection_id: UUID, ctx: TenantContext = Depends(require_admin)):
+    """Bring in the contacts from their CRM. Orders then skip the people they already have."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod import jobs
+    from app.integrations.prod.connectors import CRM_IMPORT, select_connection_by_id
+    row = select_connection_by_id(str(tenant_id), str(connection_id))
+    if not row or row.get("provider") not in CRM_IMPORT:
+        raise HTTPException(400, "Connect HubSpot, Salesforce, Pipedrive, Close or GoHighLevel first")
+    jobs.enqueue("crm.import", {"tenant_id": str(tenant_id), "connection_id": str(connection_id)}, tenant_id=str(tenant_id),
+                 created_by=ctx.user_id, idempotency_key=f"crm-import:{connection_id}:{int(time.time() // 600)}")
+    return {"ok": True, "message": "Import started. You will get a notification when it finishes."}
 
 
 @router.post("/{tenant_id}/integrations/connections/{connection_id}/test")

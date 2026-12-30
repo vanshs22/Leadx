@@ -31,6 +31,10 @@ def key(name: str) -> str:
     return _theirs.get().get(name) or os.getenv(name, "")
 
 
+def theirs(name: str) -> bool:
+    return name in _theirs.get()
+
+
 @contextmanager
 def customer_keys(keys: dict):
     """Run lookups on a customer's keys. Their use is not counted against the server's limits."""

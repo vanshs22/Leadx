@@ -581,10 +581,10 @@ async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *
     # Priors keep the historical order (serper, apollo, hunter, then the catalog) until real hit rates exist.
     candidates: list[dict[str, Any]] = []
     for name, (env, fn, prior, confidence, seconds) in NATIVE_PROVIDERS.items():
-        if os.getenv(env):
+        if data_keys.key(env):
             serper = name == "serper"
             candidates.append({"name": "serper_enrichment" if serper else name, "prior": prior, "cost": 0.3 if serper else 1.0,
-                               "conf": confidence, "seconds": seconds, "call": (lambda m, _fn=fn: _fn(work, m)), "native": True})
+                               "conf": confidence, "seconds": seconds, "theirs": data_keys.theirs(env), "call": (lambda m, _fn=fn: _fn(work, m)), "native": True})
     generic = [p for p in configured_enrichment_providers() if _provider_endpoint(p.name) and p.name not in NATIVE_PROVIDERS]
     for spec in sorted(generic, key=lambda p: (getattr(p, "cost", 1.0), p.name))[:max_providers]:
         candidates.append({"name": spec.name, "prior": 0.30, "cost": float(getattr(spec, "cost", 1.0) or 1.0), "conf": 0.72,
@@ -627,7 +627,8 @@ async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *
         results["audit"][name] = {"fields_requested": missing, "status": "error" if failed else "ok",
                                   **({"error": data.get("_error")} if failed else {})}
         if failed:
-            wf.record_outcome(name, lead_field, hit=False, cost=0.0, latency_ms=latency, failed=True, region=region, vertical=vertical)
+            if not cand.get("theirs"):  # a customer's refused key says nothing about the provider
+                wf.record_outcome(name, lead_field, hit=False, cost=0.0, latency_ms=latency, failed=True, region=region, vertical=vertical)
             continue
         before = set(results["patch"])
         _merge_provider_fields(results, work, missing, data, name, float(data.get("_default_confidence") or cand["conf"]))

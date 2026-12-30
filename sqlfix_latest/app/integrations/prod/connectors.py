@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 import asyncio
 import httpx
+from app.integrations.prod import data_keys
 from app.integrations.prod.crypto_config import encrypt_config, decrypt_config
 from app.memory.supabase_client import get_supabase
 
@@ -37,6 +38,9 @@ PROVIDERS = {
     "close": {"name": "Close", "purpose": "CRM / sales", "auth": "api_key", "category": "crm"},
     "gohighlevel": {"name": "GoHighLevel", "purpose": "CRM / agency delivery", "auth": "oauth_or_byok", "category": "crm"},
     "slack": {"name": "Slack", "purpose": "Alerts / operations", "auth": "oauth_or_byok", "category": "collaboration"},
+    **{key: {"name": name, "purpose": "Your own account, used for your leads before ours", "auth": "byok", "category": "data"}
+       for key, name in (("apollo", "Apollo"), ("hunter", "Hunter"), ("peopledatalabs", "People Data Labs"),
+                         ("fullenrich", "FullEnrich"), ("google_places", "Google Places"))},
     "calcom": {"name": "Cal.com", "purpose": "Scheduling", "auth": "api_key_or_oauth", "category": "scheduling"},
     "notion": {"name": "Notion", "purpose": "Knowledge / records", "auth": "api_key_or_oauth", "category": "productivity"},
     "airtable": {"name": "Airtable", "purpose": "Database / operations", "auth": "api_key_or_oauth", "category": "data"},
@@ -193,6 +197,120 @@ def _refresh(row: dict, cfg: dict) -> dict:
         return cfg
 
 
+def customer_data_keys(tenant_id: str) -> dict[str, str]:
+    """This workspace's own data provider keys, by the variable name each adapter reads. Blocking."""
+    try:
+        rows = (_sb().table("integration_connections").select("provider,secret_ref").eq("tenant_id", tenant_id).eq("status", "connected")
+                .in_("provider", [p for p, v in PROVIDERS.items() if v["category"] == "data"]).execute().data or [])
+        return {data_keys.PROVIDERS[r["provider"]]: key for r in rows if (key := decrypt_config(r["secret_ref"]).get("api_key"))}
+    except Exception as exc:  # their keys are an addition: a failed read must not stop the lookup
+        logger.warning("customer data keys unavailable: %s", type(exc).__name__)
+        return {}
+
+
+def post_slack(cfg: dict, text: str) -> bool:
+    """Blocking. An incoming webhook address, or a bot token with a channel."""
+    url = str(cfg.get("webhook_url") or "")
+    try:
+        if url:
+            return url.startswith("https://hooks.slack.com/") and httpx.post(url, json={"text": text}, timeout=10).status_code == 200
+        if cfg.get("access_token") and cfg.get("channel"):
+            r = httpx.post("https://slack.com/api/chat.postMessage", json={"channel": cfg["channel"], "text": text},
+                           headers={"Authorization": f"Bearer {cfg['access_token']}"}, timeout=10)
+            return bool(r.json().get("ok"))
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("slack message not sent: %s", type(exc).__name__)
+    return False
+
+
+def send_slack(tenant_id: str, text: str) -> bool:
+    row = select_connection(tenant_id, "slack")
+    return bool(row) and post_slack(_config(row), text)
+
+
+CRM_IMPORT = ("hubspot", "salesforce", "pipedrive", "close", "gohighlevel")
+
+
+def pull_contacts(tenant_id: str, connection_id: str, limit: int = 5000) -> list[dict]:
+    """Read the customer's existing contacts, so they are never sold back to them. Blocking."""
+    row = select_connection_by_id(tenant_id, connection_id)
+    if not row or row.get("provider") not in CRM_IMPORT:
+        raise ValueError("Connect HubSpot, Salesforce, Pipedrive, Close or GoHighLevel first")
+    cfg, provider, out = _config(row), row["provider"], []
+
+    def add(email, name, phone, title, company) -> None:
+        out.append({"email": (email or "").strip(), "name": (name or "").strip(), "phone": (phone or "").strip(),
+                    "title": (title or "").strip(), "company": (company or "").strip()})
+
+    def first(items, key):
+        return next((i.get(key) for i in items or [] if i.get(key)), "")
+
+    with httpx.Client(timeout=30, follow_redirects=False) as c:
+        def get(url, **kwargs) -> dict:
+            r = c.get(url, **kwargs)
+            if r.status_code != 200:
+                raise ValueError(f"{PROVIDERS[provider]['name']} refused the request (HTTP {r.status_code})")
+            return r.json() or {}
+
+        token = {"Authorization": f"Bearer {cfg.get('access_token')}"}
+        if provider == "hubspot":
+            after = None
+            while len(out) < limit:
+                page = get("https://api.hubapi.com/crm/v3/objects/contacts", headers=token,
+                           params={"limit": 100, "properties": "email,firstname,lastname,phone,jobtitle,company", **({"after": after} if after else {})})
+                for x in page.get("results") or []:
+                    p = x.get("properties") or {}
+                    add(p.get("email"), f"{p.get('firstname') or ''} {p.get('lastname') or ''}", p.get("phone"), p.get("jobtitle"), p.get("company"))
+                after = ((page.get("paging") or {}).get("next") or {}).get("after")
+                if not after:
+                    break
+        elif provider == "salesforce":
+            base = str(cfg.get("instance_url") or "").rstrip("/")
+            path, params = "/services/data/v60.0/query", {"q": "SELECT FirstName,LastName,Email,Phone,Title,Account.Name FROM Contact"}
+            while path and len(out) < limit:
+                page = get(base + path, headers=token, params=params)
+                for x in page.get("records") or []:
+                    add(x.get("Email"), f"{x.get('FirstName') or ''} {x.get('LastName') or ''}", x.get("Phone"), x.get("Title"), (x.get("Account") or {}).get("Name"))
+                path, params = page.get("nextRecordsUrl"), None
+                if path and not path.startswith("/"):
+                    break
+        elif provider == "pipedrive":
+            start = 0
+            while start is not None and len(out) < limit:
+                page = get("https://api.pipedrive.com/v1/persons", params={"start": start, "limit": 100, "api_token": cfg.get("api_key")})
+                for x in page.get("data") or []:
+                    add(first(x.get("email"), "value"), x.get("name"), first(x.get("phone"), "value"), x.get("job_title"), x.get("org_name"))
+                more = (page.get("additional_data") or {}).get("pagination") or {}
+                start = more.get("next_start") if more.get("more_items_in_collection") else None
+        elif provider == "close":
+            skip = 0
+            while len(out) < limit:
+                page = get("https://api.close.com/api/v1/lead/", params={"_skip": skip, "_limit": 100}, auth=(cfg.get("api_key") or "", ""))
+                for lead in page.get("data") or []:
+                    for x in lead.get("contacts") or []:
+                        add(first(x.get("emails"), "email"), x.get("name"), first(x.get("phones"), "phone"), x.get("title"), lead.get("display_name"))
+                skip += 100
+                if not page.get("has_more"):
+                    break
+        else:
+            host = "https://services.leadconnectorhq.com/"
+            url, params = host + "contacts/", {"locationId": cfg.get("location_id"), "limit": 100}
+            while url and len(out) < limit:
+                page = get(url, headers={**token, "Version": "2021-07-28"}, params=params)
+                for x in page.get("contacts") or []:
+                    add(x.get("email"), x.get("contactName") or f"{x.get('firstName') or ''} {x.get('lastName') or ''}", x.get("phone"), "", x.get("companyName"))
+                url, params = (page.get("meta") or {}).get("nextPageUrl"), None
+                if url and not url.startswith(host):  # the token only ever goes to their API
+                    break
+    return out[:limit]
+
+
+def select_connection_by_id(tenant_id: str, connection_id: str) -> dict | None:
+    rows = (_sb().table("integration_connections").select("*").eq("tenant_id", tenant_id).eq("id", connection_id).eq("status", "connected")
+            .limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
 async def test_connection(row: dict) -> dict:
     provider = row.get("provider")
     try:
@@ -209,6 +327,14 @@ async def test_connection(row: dict) -> dict:
             await asyncio.to_thread(login)
             return {"ok": True, "message": "Signed in to the mailbox"}
         auth = cfg.get("access_token") or cfg.get("api_key")
+        if PROVIDERS.get(provider, {}).get("category") == "data":
+            if provider in ("peopledatalabs", "google_places", "apollo") and provider not in data_keys._ACCOUNT:
+                return {"ok": bool(cfg.get("api_key")), "message": "Saved. This provider has no free test, so the key is tried on your first lookup."}
+            got = await asyncio.to_thread(data_keys.check_key, provider, cfg.get("api_key") or "")
+            return {"ok": got["ok"], "message" if got["ok"] else "error": got["detail"]}
+        if provider == "slack" and cfg.get("webhook_url"):
+            sent = await asyncio.to_thread(post_slack, cfg, "Acelune is connected to this channel.")
+            return {"ok": sent, **({"message": "Sent a test message"} if sent else {"error": "Slack refused the webhook address"})}
         async with httpx.AsyncClient(timeout=12, follow_redirects=False) as c:
             if provider == "google_calendar":
                 r = await c.get("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1", headers={"Authorization": f"Bearer {auth}"})

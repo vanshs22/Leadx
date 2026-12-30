@@ -127,12 +127,17 @@ async def more(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=8
 @router.post("/{tenant_id}/bulk-orders")
 def create(tenant_id: UUID, body: Order, ctx: TenantContext = Depends(require_writer)):
     assert_tenant_match(ctx, tenant_id)
+    return place_order(str(tenant_id), body, ctx.user_id)
+
+
+def place_order(tenant_id: str, body: Order, created_by: str) -> dict:
+    """One way to place an order, for the screen and for the customer's own programs."""
     wanted = body.model_dump(exclude={"key", "just_opened"})
     if body.just_opened:
         wanted["opened_within_days"] = 180
     wanted |= {"vertical": body.vertical.strip().lower(), "region": (body.region or "").upper() or None, "city": (body.city or "").strip() or None}
     try:
-        return bulk_orders.receipt(bulk_orders.create(str(tenant_id), key=body.key, created_by=ctx.user_id, **wanted))
+        return bulk_orders.receipt(bulk_orders.create(tenant_id, key=body.key, created_by=created_by, **wanted))
     except bulk_orders.OrderError as exc:
         raise HTTPException(409, str(exc)) from exc
 

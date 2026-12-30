@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any
 
+from app.integrations.prod import data_keys
+from app.integrations.prod.connectors import customer_data_keys
 from app.integrations.prod.enricher import _email_belongs, enrich_batch
 from app.integrations.prod.enrichment_mesh import (
     NATIVE_PROVIDERS,
@@ -199,7 +201,10 @@ async def _paid_pass(lead: dict, *, execution_context: ProviderExecutionContext 
         merged["enrichment_mesh_audit"] = audit
         return merged
     configured = configured_enrichment_providers()
-    credential_available = any(spec.name in NATIVE_PROVIDERS or _provider_endpoint(spec.name) for spec in configured)
+    from app.integrations.prod import fetch_telemetry
+    tenant = (execution_context.tenant_id if execution_context else None) or lead.get("tenant_id") or fetch_telemetry.ctx.get().get("tenant_id")
+    theirs = await asyncio.to_thread(customer_data_keys, str(tenant)) if tenant else {}
+    credential_available = bool(theirs) or any(spec.name in NATIVE_PROVIDERS or _provider_endpoint(spec.name) for spec in configured)
     if execution_context is not None and execution_context.budget_remaining is not None:
         quota_source = execution_context.budget_remaining
     else:
@@ -219,11 +224,12 @@ async def _paid_pass(lead: dict, *, execution_context: ProviderExecutionContext 
         merged["enrichment_mesh_audit"] = audit
         return merged
     try:
-        res = await enrich_with_paid_connectors(
-            dict(lead), missing,
-            max_providers=int(os.getenv("LEADX_MAX_ENRICH_PROVIDERS", "25")),
-            execution_context=execution_context,
-        )
+        with data_keys.customer_keys(theirs):  # the customer's own key is used instead of ours, never counted against ours
+            res = await enrich_with_paid_connectors(
+                dict(lead), missing,
+                max_providers=int(os.getenv("LEADX_MAX_ENRICH_PROVIDERS", "25")),
+                execution_context=execution_context,
+            )
     except ProviderCancelled:
         raise
     except Exception as exc:

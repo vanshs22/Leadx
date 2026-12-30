@@ -231,6 +231,26 @@ async def _csv_import(payload: dict) -> dict:
     )
 
 
+@register("crm.import")
+async def _crm_import(payload: dict) -> dict:
+    from app.integrations.prod.connectors import pull_contacts
+    from app.integrations.prod.csv_import import import_rows
+
+    import asyncio
+
+    rows = await asyncio.to_thread(pull_contacts, payload["tenant_id"], payload["connection_id"])
+    return await import_rows(payload["tenant_id"], rows, entity="contacts", created_by="crm_import")
+
+
+@register("slack.notify")
+async def _slack_notify(payload: dict) -> dict:
+    from app.integrations.prod.connectors import send_slack
+
+    import asyncio
+
+    return {"ok": await asyncio.to_thread(send_slack, payload["tenant_id"], payload["text"])}
+
+
 @register("leads.reverify")
 async def _leads_reverify(payload: dict) -> dict:
     """Freshness pass: re-check business_status / phone / email on leads
