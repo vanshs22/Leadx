@@ -61,7 +61,7 @@ def build() -> dict:
         out[path.name] = {
             "existing_data": f"unreviewed: {len(stmts)} statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
             "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
-            "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+            "recovery": "forward-fix the offending rows and re-run; " + ("the part before COMMIT may already be applied, and running it again is safe" if re.search(r"(?m)^COMMIT;", text) else "the migration runs in one transaction so a failure leaves the schema unchanged"),
             "rollback": "restore the pre-apply backup (no automatic down migration)",
             "probes": probes,
         }

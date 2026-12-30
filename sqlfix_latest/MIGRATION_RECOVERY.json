@@ -494,30 +494,50 @@
       ]
     },
     "20261230000100_leadx_three_levels.sql": {
-      "existing_data": "unreviewed: 5 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "existing_data": "unreviewed: 10 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
       "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
-      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "recovery": "forward-fix the offending rows and re-run; the part before COMMIT may already be applied, and running it again is safe",
       "rollback": "restore the pre-apply backup (no automatic down migration)",
       "probes": [
         {
-          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','proven','agency','managed'));",
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','proven','agency','managed')) NOT VALID;",
           "probe": "SELECT count(*) FROM public.tenants WHERE NOT (plan IN ('free','starter','growth','proven','agency','managed'));"
         },
         {
-          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_pending_plan_check_15_5 CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','proven','agency','managed'));",
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_pending_plan_check_15_5 CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','proven','agency','managed')) NOT VALID;",
           "probe": "SELECT count(*) FROM public.tenants WHERE NOT (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','proven','agency','managed'));"
         },
         {
-          "statement": "ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_plan_check CHECK (plan IN ('starter', 'growth', 'proven', 'agency', 'managed'));",
+          "statement": "ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_plan_check CHECK (plan IN ('starter', 'growth', 'proven', 'agency', 'managed')) NOT VALID;",
           "probe": "SELECT count(*) FROM public.crypto_payments WHERE NOT (plan IN ('starter', 'growth', 'proven', 'agency', 'managed'));"
         },
         {
-          "statement": "ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_pack_kind_check CHECK (pack_kind IN ('list', 'verified', 'proven'));",
+          "statement": "ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_pack_kind_check CHECK (pack_kind IN ('list', 'verified', 'proven')) NOT VALID;",
           "probe": "SELECT count(*) FROM public.crypto_payments WHERE NOT (pack_kind IN ('list', 'verified', 'proven'));"
         },
         {
-          "statement": "ALTER TABLE public.lead_pack_purchases ADD CONSTRAINT lead_pack_purchases_kind_check CHECK (kind IN ('list', 'verified', 'proven'));",
+          "statement": "ALTER TABLE public.lead_pack_purchases ADD CONSTRAINT lead_pack_purchases_kind_check CHECK (kind IN ('list', 'verified', 'proven')) NOT VALID;",
           "probe": "SELECT count(*) FROM public.lead_pack_purchases WHERE NOT (kind IN ('list', 'verified', 'proven'));"
+        },
+        {
+          "statement": "ALTER TABLE public.tenants ADD CONSTRAINT tenants_proven_leads_per_month_limit_check CHECK (proven_leads_per_month_limit >= 0) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.tenants WHERE NOT (proven_leads_per_month_limit >= 0);"
+        },
+        {
+          "statement": "ALTER TABLE public.quota_reservations ADD CONSTRAINT quota_reservations_kind_check CHECK (kind IN ('verified', 'proven')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.quota_reservations WHERE NOT (kind IN ('verified', 'proven'));"
+        },
+        {
+          "statement": "ALTER TABLE public.lead_assignments ADD CONSTRAINT lead_assignments_quota_kind_check CHECK (quota_kind IN ('verified', 'proven')) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.lead_assignments WHERE NOT (quota_kind IN ('verified', 'proven'));"
+        },
+        {
+          "statement": "ALTER TABLE public.bulk_orders ADD CONSTRAINT bulk_orders_opened_within_days_check CHECK (opened_within_days > 0) NOT VALID;",
+          "probe": "SELECT count(*) FROM public.bulk_orders WHERE NOT (opened_within_days > 0);"
+        },
+        {
+          "statement": "CREATE UNIQUE INDEX IF NOT EXISTS uq_lead_tasks_cal_booking ON public.lead_tasks (tenant_id, description) WHERE description LIKE 'cal:%';",
+          "probe": "SELECT tenant_id, description, count(*) FROM public.lead_tasks WHERE description LIKE 'cal:%' GROUP BY tenant_id, description HAVING count(*) > 1;"
         }
       ]
     }

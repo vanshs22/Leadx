@@ -2,41 +2,52 @@
 --   proven leads: tenants.proven_leads_per_month_limit with usage_log.proven_delivered, proven_reserved, proven_extra (packs and credits), proven_carried
 -- NULL in proven_leads_per_month_limit means "what the plan gives", so a plan change needs no extra write.
 
-ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_leads_per_month_limit integer CHECK (proven_leads_per_month_limit >= 0);
--- The first month that counts proven leads: the month of this migration, or of the sign-up. Nothing carries over from a month before it.
-ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_since date NOT NULL DEFAULT date_trunc('month', now())::date;
+-- Give up instead of making the live site wait behind this migration; it can be run again. The first part takes short locks and commits;
+-- the existing rows are checked after that, while the site reads and writes as usual.
+SET lock_timeout = '5s';
+BEGIN;
+
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_leads_per_month_limit integer;
+-- The first month whose unused proven leads carry over: the month after this migration for workspaces that exist now, the month of the sign-up for new ones.
+ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS proven_since date NOT NULL DEFAULT (date_trunc('month', now()) + interval '1 month')::date;
+ALTER TABLE public.tenants ALTER COLUMN proven_since SET DEFAULT date_trunc('month', now())::date;
 ALTER TABLE public.usage_log
   ADD COLUMN IF NOT EXISTS proven_delivered integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS proven_reserved integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS proven_extra integer NOT NULL DEFAULT 0,       -- does not end with the month
   ADD COLUMN IF NOT EXISTS proven_extra_used integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS proven_carried integer NOT NULL DEFAULT 0;     -- last month's unused plan leads; ends with this month
-ALTER TABLE public.quota_reservations ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'verified' CHECK (kind IN ('verified', 'proven'));
-ALTER TABLE public.lead_assignments ADD COLUMN IF NOT EXISTS quota_kind text CHECK (quota_kind IN ('verified', 'proven'));  -- NULL: verified (or a list order)
-ALTER TABLE public.bulk_orders ADD COLUMN IF NOT EXISTS opened_within_days integer CHECK (opened_within_days > 0);
+ALTER TABLE public.quota_reservations ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'verified';
+ALTER TABLE public.lead_assignments ADD COLUMN IF NOT EXISTS quota_kind text;  -- NULL: verified (or a list order)
+ALTER TABLE public.bulk_orders ADD COLUMN IF NOT EXISTS opened_within_days integer;
+-- Plan leads that were already used above the limit when the pack was bought. The pack's counters include them, but they are not the pack's leads.
+ALTER TABLE public.lead_pack_purchases ADD COLUMN IF NOT EXISTS over_limit integer NOT NULL DEFAULT 0;
 
--- true or NULL: a verified lead of this audience must prove a need, and uses the proven quota. Audiences of the smaller plans made before this
--- column existed keep using the verified quota. Only when the column is new, so that running this again changes no choice of a customer.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'icp_profiles' AND column_name = 'require_need') THEN
-    ALTER TABLE public.icp_profiles ADD COLUMN require_need boolean;
-    UPDATE public.icp_profiles i SET require_need = false FROM public.tenants t WHERE t.id = i.tenant_id AND t.plan IN ('free', 'starter', 'growth');
-  END IF;
-END $$;
+-- true or NULL: a verified lead of this audience must prove a need, and uses the proven quota. Every audience made before this column existed
+-- keeps using the verified quota. The default fills only a new column, so running this again changes no choice of a customer.
+ALTER TABLE public.icp_profiles ADD COLUMN IF NOT EXISTS require_need boolean DEFAULT false;
+ALTER TABLE public.icp_profiles ALTER COLUMN require_need DROP DEFAULT;
 
 -- The new plan and the new kind of pack.
 ALTER TABLE public.tenants DROP CONSTRAINT IF EXISTS tenants_plan_check_15_4;
-ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','proven','agency','managed'));
+ALTER TABLE public.tenants ADD CONSTRAINT tenants_plan_check_15_4 CHECK (plan IN ('free','starter','growth','proven','agency','managed')) NOT VALID;
 ALTER TABLE public.tenants DROP CONSTRAINT IF EXISTS tenants_pending_plan_check_15_5;
 ALTER TABLE public.tenants ADD CONSTRAINT tenants_pending_plan_check_15_5
-  CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','proven','agency','managed'));
+  CHECK (pending_plan IS NULL OR pending_plan IN ('free','starter','growth','proven','agency','managed')) NOT VALID;
 ALTER TABLE public.crypto_payments DROP CONSTRAINT IF EXISTS crypto_payments_plan_check;
-ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_plan_check CHECK (plan IN ('starter', 'growth', 'proven', 'agency', 'managed'));
+ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_plan_check CHECK (plan IN ('starter', 'growth', 'proven', 'agency', 'managed')) NOT VALID;
 ALTER TABLE public.crypto_payments DROP CONSTRAINT IF EXISTS crypto_payments_pack_kind_check;
-ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_pack_kind_check CHECK (pack_kind IN ('list', 'verified', 'proven'));
+ALTER TABLE public.crypto_payments ADD CONSTRAINT crypto_payments_pack_kind_check CHECK (pack_kind IN ('list', 'verified', 'proven')) NOT VALID;
 ALTER TABLE public.lead_pack_purchases DROP CONSTRAINT IF EXISTS lead_pack_purchases_kind_check;
-ALTER TABLE public.lead_pack_purchases ADD CONSTRAINT lead_pack_purchases_kind_check CHECK (kind IN ('list', 'verified', 'proven'));
+ALTER TABLE public.lead_pack_purchases ADD CONSTRAINT lead_pack_purchases_kind_check CHECK (kind IN ('list', 'verified', 'proven')) NOT VALID;
+ALTER TABLE public.tenants DROP CONSTRAINT IF EXISTS tenants_proven_leads_per_month_limit_check;
+ALTER TABLE public.tenants ADD CONSTRAINT tenants_proven_leads_per_month_limit_check CHECK (proven_leads_per_month_limit >= 0) NOT VALID;
+ALTER TABLE public.quota_reservations DROP CONSTRAINT IF EXISTS quota_reservations_kind_check;
+ALTER TABLE public.quota_reservations ADD CONSTRAINT quota_reservations_kind_check CHECK (kind IN ('verified', 'proven')) NOT VALID;
+ALTER TABLE public.lead_assignments DROP CONSTRAINT IF EXISTS lead_assignments_quota_kind_check;
+ALTER TABLE public.lead_assignments ADD CONSTRAINT lead_assignments_quota_kind_check CHECK (quota_kind IN ('verified', 'proven')) NOT VALID;
+ALTER TABLE public.bulk_orders DROP CONSTRAINT IF EXISTS bulk_orders_opened_within_days_check;
+ALTER TABLE public.bulk_orders ADD CONSTRAINT bulk_orders_opened_within_days_check CHECK (opened_within_days > 0) NOT VALID;
 
 -- The same numbers as app/core/plans.py; tests/test_three_levels.py compares them.
 CREATE OR REPLACE FUNCTION public.leadx_plan_proven(p_plan text)
@@ -67,8 +78,12 @@ BEGIN
     RETURN v_own;
   END IF;
   SELECT COALESCE(sum(GREATEST(leadx_own_limit(c, p_kind),
-           COALESCE(CASE p_kind WHEN 'list' THEN u.list_delivered WHEN 'proven' THEN u.proven_delivered + u.proven_reserved - u.proven_carried
-                                ELSE u.leads_delivered + u.quota_reserved END, 0))), 0)
+           -- Leads from the client's own packs and credits are not the agency's.
+           -- shortcut: a plan lead given back after such a pack stays charged until the month ends; count it apart if an agency reports it.
+           COALESCE(CASE p_kind WHEN 'list' THEN u.list_delivered - u.list_extra_used
+                                WHEN 'proven' THEN u.proven_delivered + u.proven_reserved - u.proven_carried - u.proven_extra_used
+                                ELSE u.leads_delivered + u.quota_reserved - u.verified_extra_used END
+                    + (SELECT COALESCE(sum(k.over_limit), 0) FROM lead_pack_purchases k WHERE k.tenant_id = c.id AND k.kind = p_kind AND k.created_at >= p), 0))), 0)
     INTO v_given
     FROM tenants c LEFT JOIN usage_log u ON u.tenant_id = c.id AND u.period = p
    WHERE c.parent_tenant_id = p_tenant_id AND leadx_in_agency_pool(c) AND c.id IS DISTINCT FROM p_without_client;
@@ -369,7 +384,7 @@ CREATE TRIGGER trg_usage_extra_used BEFORE UPDATE ON public.usage_log FOR EACH R
 
 CREATE OR REPLACE FUNCTION public.leadx_add_lead_pack(p_tenant_id uuid, p_payment_ref text, p_kind text, p_leads integer, p_amount integer, p_currency text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE p date := date_trunc('month', now())::date;
+DECLARE p date := date_trunc('month', now())::date; v_over integer;
 BEGIN
   PERFORM 1 FROM tenants WHERE id = p_tenant_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'tenant_not_found'; END IF;
@@ -379,19 +394,18 @@ BEGIN
   UPDATE billing_checkouts SET state = 'paid' WHERE payment_ref = p_payment_ref;
   INSERT INTO usage_log (tenant_id, period) VALUES (p_tenant_id, p) ON CONFLICT (tenant_id, period) DO NOTHING;
   -- After a move to a smaller plan the month can already be over its limit. The pack must still give all its leads.
-  UPDATE usage_log u
-     SET rollover_credits = u.rollover_credits + CASE p_kind WHEN 'verified' THEN p_leads + d.over_verified ELSE 0 END,
-         list_extra = u.list_extra + CASE p_kind WHEN 'list' THEN p_leads + d.over_list ELSE 0 END,
-         verified_extra_used = u.verified_extra_used + CASE p_kind WHEN 'verified' THEN d.over_verified ELSE 0 END,
-         list_extra_used = u.list_extra_used + CASE p_kind WHEN 'list' THEN d.over_list ELSE 0 END,
-         proven_extra = u.proven_extra + CASE p_kind WHEN 'proven' THEN p_leads + d.over_proven ELSE 0 END,
-         proven_extra_used = u.proven_extra_used + CASE p_kind WHEN 'proven' THEN d.over_proven ELSE 0 END,
-         updated_at = now()
-    FROM (SELECT GREATEST(leads_delivered + quota_reserved - rollover_credits - leadx_quota_limit(p_tenant_id, 'verified'), 0) AS over_verified,
-                 GREATEST(list_delivered - list_extra - leadx_quota_limit(p_tenant_id, 'list'), 0) AS over_list,
-                 GREATEST(proven_delivered + proven_reserved - proven_extra - proven_carried - leadx_quota_limit(p_tenant_id, 'proven'), 0) AS over_proven
-            FROM usage_log WHERE tenant_id = p_tenant_id AND period = p) d
-   WHERE u.tenant_id = p_tenant_id AND u.period = p;
+  SELECT GREATEST(CASE p_kind WHEN 'list' THEN list_delivered - list_extra WHEN 'proven' THEN proven_delivered + proven_reserved - proven_extra - proven_carried
+                              ELSE leads_delivered + quota_reserved - rollover_credits END - leadx_quota_limit(p_tenant_id, p_kind), 0)
+    INTO v_over FROM usage_log WHERE tenant_id = p_tenant_id AND period = p FOR UPDATE;
+  UPDATE lead_pack_purchases SET over_limit = v_over WHERE payment_ref = p_payment_ref;
+  UPDATE usage_log
+     SET rollover_credits = rollover_credits + CASE p_kind WHEN 'verified' THEN p_leads + v_over ELSE 0 END,
+         verified_extra_used = verified_extra_used + CASE p_kind WHEN 'verified' THEN v_over ELSE 0 END,
+         list_extra = list_extra + CASE p_kind WHEN 'list' THEN p_leads + v_over ELSE 0 END,
+         list_extra_used = list_extra_used + CASE p_kind WHEN 'list' THEN v_over ELSE 0 END,
+         proven_extra = proven_extra + CASE p_kind WHEN 'proven' THEN p_leads + v_over ELSE 0 END,
+         proven_extra_used = proven_extra_used + CASE p_kind WHEN 'proven' THEN v_over ELSE 0 END, updated_at = now()
+   WHERE tenant_id = p_tenant_id AND period = p;
   RETURN true;
 END $$;
 
@@ -487,4 +501,19 @@ GRANT EXECUTE ON FUNCTION public.leadx_plan_proven(text),
   public.leadx_apply_crypto_payment(text, text, integer, text, integer, integer, boolean, text, jsonb),
   public.leadx_bulk_receipt(uuid) TO service_role;
 
+COMMIT;
+
+ALTER TABLE public.tenants VALIDATE CONSTRAINT tenants_plan_check_15_4;
+ALTER TABLE public.tenants VALIDATE CONSTRAINT tenants_pending_plan_check_15_5;
+ALTER TABLE public.crypto_payments VALIDATE CONSTRAINT crypto_payments_plan_check;
+ALTER TABLE public.crypto_payments VALIDATE CONSTRAINT crypto_payments_pack_kind_check;
+ALTER TABLE public.lead_pack_purchases VALIDATE CONSTRAINT lead_pack_purchases_kind_check;
+ALTER TABLE public.tenants VALIDATE CONSTRAINT tenants_proven_leads_per_month_limit_check;
+ALTER TABLE public.quota_reservations VALIDATE CONSTRAINT quota_reservations_kind_check;
+ALTER TABLE public.lead_assignments VALIDATE CONSTRAINT lead_assignments_quota_kind_check;
+ALTER TABLE public.bulk_orders VALIDATE CONSTRAINT bulk_orders_opened_within_days_check;
+-- A Cal.com booking that is delivered twice at the same time is stored once.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_lead_tasks_cal_booking ON public.lead_tasks (tenant_id, description) WHERE description LIKE 'cal:%';
+
+RESET lock_timeout;
 NOTIFY pgrst, 'reload schema';

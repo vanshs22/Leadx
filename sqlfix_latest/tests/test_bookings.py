@@ -53,6 +53,37 @@ def test_a_booking_lands_once_moves_the_lead_and_stops_only_this_workspaces_emai
     assert _send(client, "BOOKING_CANCELLED", uid="u2").status_code == 200 and not store["lead_tasks"]
 
 
+def test_a_booking_that_another_delivery_stored_first_does_nothing_more(fake_supabase, monkeypatch):
+    client, told = _client(fake_supabase, monkeypatch), []
+
+    async def tell(*args):
+        told.append(args)
+
+    class Taken(Exception):
+        code = "23505"
+
+    class Racing:
+        def table(self, name):
+            query = fake_supabase.table(name)
+            if name == "lead_tasks":
+                def insert(_):
+                    raise Taken("duplicate key value violates unique constraint")
+                query.insert = insert
+            return query
+    monkeypatch.setattr(booking_api, "notify_tenant", tell)
+    monkeypatch.setattr(booking_api, "_sb", Racing)
+    booking = {"uid": "u1", "startTime": "2999-01-02T10:00:00Z", "attendees": [{"email": "pat@oak.test"}]}
+    assert _send(client, "BOOKING_CREATED", **booking).status_code == 200
+    assert not told and not fake_supabase.store["lead_activities"]
+
+
+def test_a_moved_booking_that_is_already_stored_changes_its_own_entry(fake_supabase, monkeypatch):
+    client = _client(fake_supabase, monkeypatch)
+    fake_supabase.store["lead_tasks"] = [{"id": n, "tenant_id": TID, "description": f"cal:{n}", "due_at": "2999-01-02T10:00:00Z"} for n in ("u1", "u2")]
+    assert _send(client, "BOOKING_RESCHEDULED", uid="u2", rescheduleUid="u1", startTime="2999-01-03T10:00:00Z").status_code == 200
+    assert [(t["description"], t["due_at"][:10]) for t in fake_supabase.store["lead_tasks"]] == [("cal:u1", "2999-01-02"), ("cal:u2", "2999-01-03")]
+
+
 def test_a_forged_or_broken_notice_changes_nothing(fake_supabase, monkeypatch):
     client = _client(fake_supabase, monkeypatch)
     assert _send(client, "BOOKING_CREATED", secret="guess", uid="u1", startTime="2999-01-02T10:00:00Z").status_code == 401
