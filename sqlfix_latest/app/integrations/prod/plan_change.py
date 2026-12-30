@@ -55,10 +55,10 @@ def plan_change(current: dict[str, Any], plan: str, status: str, *, new_cycle: b
             plan = normalize_plan(current.get("pending_plan"))
         if plan == current_plan or plan_rank(plan) > plan_rank(current_plan) or new_cycle:
             updates["plan"] = plan
-            if new_cycle or plan_rank(plan) <= plan_rank(current_plan):
+            if new_cycle:
                 updates["leads_per_month_limit"] = plan_limit(plan)
                 updates["list_leads_per_month_limit"] = list_limit(plan)
-            else:
+            elif plan != current_plan:  # a repeated event must not give the full month
                 updates["list_leads_per_month_limit"] = prorated_upgrade_limit(int(current.get("list_leads_per_month_limit") or list_limit(current_plan)), list_limit(plan), period_start, period_end)
                 updates["leads_per_month_limit"] = prorated_upgrade_limit(int(current.get("leads_per_month_limit") or plan_limit(current_plan)), plan_limit(plan), period_start, period_end)
             updates.update({"allow_tier_b": bool(PLANS[plan]["allow_tier_b"]), "billing_grace_until": None, **NO_PENDING})

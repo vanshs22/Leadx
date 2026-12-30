@@ -20,6 +20,14 @@ def test_new_period_gives_the_full_plan_and_mid_period_upgrade_gives_the_rest_of
     assert half["plan"] == "agency" and 2700 <= half["leads_per_month_limit"] <= 2800
 
 
+def test_a_repeated_event_keeps_the_limits_of_a_prorated_upgrade():
+    upgraded = {"plan": "agency", "leads_per_month_limit": 2750, "list_leads_per_month_limit": 37500, "proven_leads_per_month_limit": 700}
+    again = plan_change(upgraded, "agency", "active", new_cycle=False)
+    assert again["plan"] == "agency" and not [k for k in again if k in upgraded and k != "plan"], again
+    renewed = plan_change(upgraded, "agency", "active", new_cycle=True)
+    assert (renewed["leads_per_month_limit"], renewed["list_leads_per_month_limit"]) == (4000, 50000)
+
+
 def test_smaller_plan_waits_for_the_next_period():
     waiting = plan_change(GROWTH, "starter", "active", new_cycle=False)
     assert "plan" not in waiting and waiting["pending_plan"] == "starter" and waiting["pending_list_leads_per_month_limit"] == 5000
