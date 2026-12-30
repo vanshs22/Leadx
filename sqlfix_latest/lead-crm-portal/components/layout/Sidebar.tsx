@@ -11,7 +11,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
 
 const GROUPS = [
-  { title: "Home", items: [["/dashboard", "Overview", "home"], ["/today", "Today", "clock"], ["/approvals", "Approvals", "check"], ["/helpers", "Helpers", "brain"]] },
+  { title: "Home", items: [["/dashboard", "Overview", "home"], ["/today", "Today", "clock"], ["/calendar", "Calendar", "calendar"], ["/approvals", "Approvals", "check"], ["/helpers", "Helpers", "brain"]] },
   { title: "Find", items: [["/search", "Discover", "search"], ["/orders", "Order leads", "plus"], ["/automatic", "Automatic leads", "refresh"], ["/intelligence", "Intelligence", "brain"], ["/growth", "Growth", "growth"]] },
   { title: "CRM", items: [["/leads", "Leads", "leads"], ["/companies", "Accounts", "clients"], ["/contacts", "Contacts", "team"], ["/duplicates", "Duplicates", "health"], ["/deals", "Deals", "deal"], ["/pipeline", "Lead lifecycle", "pipeline"]] },
   { title: "Engage", items: [["/sequences", "Sequences", "sequence"], ["/automations", "Automations", "automation"], ["/plays", "Plays", "growth"], ["/compose", "Write email", "compose"], ["/replies", "Replies", "reply"], ["/activities", "Activity", "activity"]] },

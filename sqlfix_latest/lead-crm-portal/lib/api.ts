@@ -1289,6 +1289,13 @@ export async function whenReady<T extends { status: string }>(ask: () => Promise
   throw new Error("Counting took too long. Try again in a minute.");
 }
 
+export interface CalendarItem { id: string; assignment_id: string | null; title: string; due_at: string; booking: boolean; lead: string | null }
+
+export const crmCalendar = {
+  list: (tenantId: string) => api<{ items: CalendarItem[] }>(`/crm/${tenantId}/calendar`, { cache: "no-store" }),
+  webhook: (tenantId: string) => api<{ path: string; secret: string }>(`/crm/${tenantId}/booking-webhook`, { cache: "no-store" }),
+};
+
 export const crmAuto = {
   list: (tenantId: string) => api<{ rows: AutoLeads[] }>(`/crm/${tenantId}/auto-leads`, { cache: "no-store" }),
   create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_need?: boolean; require_contact?: string; amount: number; every_hours: number }) =>
