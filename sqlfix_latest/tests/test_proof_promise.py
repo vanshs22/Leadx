@@ -13,6 +13,10 @@ PAGE = "<html><head>{head}</head><body>" + "<p>Family dental care in Austin.</p>
 GOOD = PAGE.format(head='<title>Joe</title><meta name="description" content="x"><meta name="viewport" content="w">', body="")
 BARE = PAGE.format(head='<meta name="viewport" content="w">', body="")
 
+HEAD = '<title>Joe</title><meta name="description" content="x"><meta name="viewport" content="w">'
+FORM = PAGE.format(head=HEAD, body='<form><input type="email"></form>')
+BOOKING = PAGE.format(head=HEAD, body='<a href="https://calendly.com/joe">Book now</a>')
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("signals, html, wrong", [
@@ -22,6 +26,9 @@ BARE = PAGE.format(head='<meta name="viewport" content="w">', body="")
     ([("hiring", {})], GOOD, None), ([("missing_page_basics", {}), ("hiring", {})], GOOD, None),
     ([("slow_or_broken_site", {"detail": "slow load"})], GOOD, None), ([("slow_or_broken_site", {"detail": "not mobile friendly"})], GOOD, True),
     ([], GOOD, None),
+    ([("ads_without_capture", {})], GOOD, None), ([("ads_without_capture", {})], FORM, True), ([("ads_without_capture", {})], BOOKING, True),
+    ([("slow_or_broken_site", {})], GOOD, None), ([("slow_or_broken_site", {"detail": "", "source_url": "https://mobile.example"})], GOOD, None),
+    ([("slow_or_broken_site", None)], GOOD, None),
 ])
 async def test_the_need_is_read_from_the_website_again(fake_supabase, monkeypatch, signals, html, wrong):
     monkeypatch.setattr(qa, "get_supabase", lambda: fake_supabase)
@@ -57,6 +64,26 @@ async def test_only_a_need_that_we_found_wrong_is_credited(fake_supabase, monkey
     out = await crm_api.report_bad_lead(tid, aid, crm_api.BadLeadReport(reason="need_not_true"))
     assert out["credit"]["applied"] is credited and asked == ([{"by_client": True}] if credited else [])
     assert fake_supabase.rows("bad_lead_reports")[0]["status"] == ("credited" if credited else "open")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("credit, earlier, reads", [
+    (None, None, 1), ("a", None, 0), (None, ("need_not_true", "open"), 0), (None, ("NEED_NOT_TRUE", "open"), 0),
+    ("other", None, 1), (None, ("other", "open"), 1), (None, ("need_not_true", "rejected"), 1)])
+async def test_the_website_is_read_once_for_a_need_report(fake_supabase, monkeypatch, credit, earlier, reads):
+    tid, aid = uuid4(), uuid4()
+    fake_supabase.store.update({
+        "lead_assignments": [{"id": str(aid), "tenant_id": str(tid), "lead_id": "l1"}],
+        "lead_credits": [{"id": "c1", "tenant_id": str(tid), "assignment_id": str(aid) if credit == "a" else credit}] if credit else [],
+        "bad_lead_reports": [{"id": "0", "tenant_id": str(tid), "assignment_id": str(aid), "reason": earlier[0], "status": earlier[1]}] if earlier else []})
+    monkeypatch.setattr(crm_api, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(qa, "get_supabase", lambda: fake_supabase)
+    read = []
+
+    async def check(*args): read.append(args)
+    monkeypatch.setattr(qa, "need_is_wrong", check)
+    out = await crm_api.report_bad_lead(tid, aid, crm_api.BadLeadReport(reason="need_not_true"))
+    assert len(read) == reads and out["credit"]["already_credited"] is (credit == "a")
 
 
 @pytest.mark.asyncio
@@ -114,3 +141,21 @@ async def test_the_daily_check_asks_again_for_the_whole_batch(fake_supabase, mon
     monkeypatch.setattr(fake_supabase, "rpc", rpc, raising=False)
     monkeypatch.setattr(credits, "_sb", lambda: fake_supabase)
     assert (await credits.run_quality_guarantee_tick())["batch_credited"] == 17 and asked == [("leadx_credit_batch", "a1")]
+
+
+@pytest.mark.asyncio
+async def test_the_daily_check_takes_the_newest_first(monkeypatch):
+    orders = {}
+
+    class Query:
+        def __init__(self, table): self.table = table
+        def __getattr__(self, _): return lambda *a, **k: self
+
+        def order(self, column, desc=False):
+            orders.setdefault(self.table, []).append((column, desc))
+            return self
+
+        def execute(self): return type("R", (), {"data": []})()
+    monkeypatch.setattr(credits, "_sb", lambda: type("Base", (), {"table": lambda self, name: Query(name)})())
+    await credits.run_quality_guarantee_tick()
+    assert orders == {"lead_assignments": [("delivered_at", True), ("id", False)], "lead_credits": [("created_at", True), ("id", False)]}

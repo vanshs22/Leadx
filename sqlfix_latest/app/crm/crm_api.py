@@ -1424,9 +1424,15 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
     }
     credit_type = reason_map.get((body.reason or "").lower(), "manual")
     source, wrong = {"report_id": report.get("id"), "source": "client_report"}, None
+    paid = False
     if (body.reason or "").lower() == "need_not_true" and rows[0].get("lead_id"):
         try:
-            wrong = await asyncio.wait_for(need_is_wrong(tid, str(rows[0]["lead_id"])), 45)
+            # Reading the website costs money, so once: not for a lead already credited, nor while an earlier report is open.
+            paid = bool((await aexec(sb.table("lead_credits").select("id").eq("tenant_id", tid).eq("assignment_id", aid).limit(1))).data)
+            first = (await aexec(sb.table("bad_lead_reports").select("id").eq("tenant_id", tid).eq("assignment_id", aid).eq("status", "open")
+                                 .ilike("reason", "need_not_true").order("created_at").order("id").limit(1))).data or []
+            if not paid and first and str(first[0]["id"]) == str(report.get("id")):
+                wrong = await asyncio.wait_for(need_is_wrong(tid, str(rows[0]["lead_id"])), 45)
         except Exception as exc:  # could not check: a person looks at it
             logger.warning("need could not be checked again: %s", type(exc).__name__)
         source["need_wrong"] = wrong
@@ -1434,7 +1440,7 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
     try:
         credit_result = await credit_dead_contact(
             tid, aid, credit_type, source, by_client=True
-        ) if credit_type != "manual" or wrong else {"ok": False, "credited": 0, "error": "needs_review"}
+        ) if credit_type != "manual" or wrong else {"ok": True, "already_credited": True} if paid else {"ok": False, "credited": 0, "error": "needs_review"}
         if credit_result.get("credited"):  # already paid back, so it is not waiting for a person
             await aexec(sb.table("bad_lead_reports").update({"status": "credited", "resolved_at": datetime.now(timezone.utc).isoformat()}).eq("id", report["id"]))
     except Exception:

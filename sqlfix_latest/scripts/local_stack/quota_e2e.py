@@ -256,8 +256,10 @@ def batch(tid, n, kind="proven", key="req"):
     return (ids, lambda: settle(tid, rid, res)) if key == "req" else (ids, None)
 
 
-def give_back(tid, aid, client=True):
-    return rpc("leadx_credit_lead", p_tenant_id=tid, p_assignment_id=aid, p_type="dead_phone", p_detail={"source": "client_report"} if client else {}, p_by_client=client)
+def give_back(tid, aid, client=True, **more):
+    """client: the customer's own claim. Otherwise our check, or a report that an admin confirmed (qa.resolve_bad_lead writes only its id)."""
+    return rpc("leadx_credit_lead", p_tenant_id=tid, p_assignment_id=aid, p_type="closed_business" if client else "manual",
+               p_detail={"source": "client_report", **more} if client else {"report_id": "r1"}, p_by_client=client)
 
 
 for kind, key in (("proven", "req"), ("verified", "run")):
@@ -265,7 +267,13 @@ for kind, key in (("proven", "req"), ("verified", "run")):
     ids, end = batch(t, 20, kind, key)
     if end:
         end()
-    got = [give_back(t, i)["batch_credited"] for i in ids[:3]]
+    until = (datetime.now(timezone.utc) + timedelta(days=60)).isoformat()
+    http.patch(f"lead_assignments?tenant_id=eq.{t}", json={"exclusive_until": until})
+    held = lambda: sum(bool(r["exclusive_until"]) for r in http.get(f"lead_assignments?tenant_id=eq.{t}&select=exclusive_until").json())
+    got = [give_back(t, ids[0], False)["batch_credited"]]
+    assert held() == (19 if kind == "proven" else 20), (kind, held())
+    got += [give_back(t, i, False)["batch_credited"] for i in ids[1:3]]
+    assert held() == (0 if kind == "proven" else 20), (kind, held())                 # only the hold of a proven lead ends with its refund
     assert got == [0, 0, 17] and left(t, kind) == 50, (kind, got, quota(t))          # 2 of 20 is not more than 10%, 3 is
     with ThreadPoolExecutor(8) as pool:
         again = list(pool.map(lambda i: (rpc("leadx_credit_batch", p_tenant_id=t, p_assignment_id=i), give_back(t, i).get("already_credited")), ids))
@@ -275,7 +283,7 @@ for kind, key in (("proven", "req"), ("verified", "run")):
 t = tenant(100, 50, proven_leads_per_month_limit=100)                    # a small batch, and one that is still delivering
 ids, end = batch(t, 19)
 end()
-assert [give_back(t, i)["batch_credited"] for i in ids[:3]] == [0, 0, 0] and left(t, "proven") == 84
+assert [give_back(t, i, False)["batch_credited"] for i in ids[:3]] == [0, 0, 0] and left(t, "proven") == 84
 ids, end = batch(t, 20)
 http.patch(f"lead_assignments?id=eq.{ids[19]}", json={"status": "rejected", "delivery_status": "failed"})  # never saved: its quota was given back
 rpc("release_tenant_discovery_slot", p_tenant_id=t, p_request_id=http.get(f"lead_assignments?id=eq.{ids[0]}").json()[0]["discovery_request_id"])
@@ -291,6 +299,12 @@ for i in batch(t, 5, "verified", "run")[0]:
 ids, _ = batch(t, 20, "verified", "run")
 assert give_back(t, ids[0])["error"] == "monthly_cap"
 assert [give_back(t, i, False)["batch_credited"] for i in ids[:3]] == [0, 0, 17] and left(t) == 50, quota(t)
+for more, whole in (({}, 0), ({"need_wrong": None}, 0), ({"need_wrong": True}, 17)):  # a claim counts against the batch only when we checked it
+    t = tenant(50, 50)
+    ids, _ = batch(t, 20, "verified", "run")
+    got = [give_back(t, i, **more) for i in ids[:3]]
+    assert [g["credited"] for g in got] == [1, 1, 1] and [g["batch_credited"] for g in got] == [0, 0, whole], (more, got)
+    assert rpc("leadx_credit_batch", p_tenant_id=t, p_assignment_id=ids[0]) == 0 and left(t) == 33 + whole, (more, quota(t))
 print("a bad batch is credited whole, once: ok")
 
 lead = add("leads_global", name="Held Dental", fingerprint=str(uuid.uuid4()))["id"]

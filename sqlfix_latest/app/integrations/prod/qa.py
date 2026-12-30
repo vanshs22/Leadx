@@ -96,7 +96,7 @@ def report_bad_lead(
 
 
 # Needs that the home page itself can disprove. A job advert, a permit or a review is not on it, so those wait for a person.
-_ON_THE_PAGE = {"no_website", "no_online_booking", "slow_or_broken_site", "missing_page_basics", "ads_without_capture"}
+_ON_THE_PAGE = {"no_website", "no_online_booking", "missing_page_basics"}
 
 
 async def need_is_wrong(tenant_id: str, lead_id: str) -> Optional[bool]:
@@ -123,8 +123,14 @@ async def need_is_wrong(tenant_id: str, lead_id: str) -> Optional[bool]:
     still = {o.type for o in detect_site_gaps({**facts, "has_website": True, "has_booking": booking, "url": website})}
     if any(r["signal_type"] in still for r in sold):
         return False
-    # A slow page is not measured here, so it cannot be disproved.
-    return True if all(r["signal_type"] in _ON_THE_PAGE and "slow load" not in str(r.get("evidence")) for r in sold) else None
+
+    def disproved(r: dict) -> bool:
+        if r["signal_type"] == "ads_without_capture":  # the ads can come from an ads library, so a page without a tag proves nothing
+            return facts["has_contact_form"] or booking
+        if r["signal_type"] == "slow_or_broken_site":  # speed is not measured here
+            return (r.get("evidence") or {}).get("detail") == "not mobile friendly"
+        return r["signal_type"] in _ON_THE_PAGE
+    return True if all(disproved(r) for r in sold) else None
 
 
 async def _invalidate_confirmed_email(sb, report_id: str) -> None:

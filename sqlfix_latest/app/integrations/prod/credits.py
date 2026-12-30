@@ -114,7 +114,7 @@ async def run_quality_guarantee_tick(limit: int = 500) -> dict:
     sb=_sb(); now=datetime.now(timezone.utc); cutoff=(now-timedelta(days=14)).isoformat()
     # The phone lookup is paid, so only new deliveries get it. shortcut: missed if the worker is down two days.
     fresh=(now-timedelta(days=2)).isoformat()
-    rows=await offload(all_rows, lambda: sb.table("lead_assignments").select("id,tenant_id,lead_id,delivered_at").gte("delivered_at",cutoff).lte("delivered_at",now.isoformat()).order("id"), limit)
+    rows=await offload(all_rows, lambda: sb.table("lead_assignments").select("id,tenant_id,lead_id,delivered_at").gte("delivered_at",cutoff).lte("delivered_at",now.isoformat()).order("delivered_at",desc=True).order("id"), limit)
     credited=0
     from app.integrations.prod.email_outreach import email_deliverable
     from app.integrations.prod.utils import is_valid_email
@@ -137,7 +137,7 @@ async def run_quality_guarantee_tick(limit: int = 500) -> dict:
                     r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_email",{"email":email,"mx_ok":False}); credited += int(r.get("credited") or 0)
             except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
     # A credit that came while its run was still delivering did not count against the whole run; ask again now.
-    given=await offload(all_rows, lambda: sb.table("lead_credits").select("id,tenant_id,assignment_id,detail").gte("created_at",cutoff).order("id"), limit)
+    given=await offload(all_rows, lambda: sb.table("lead_credits").select("id,tenant_id,assignment_id,detail").gte("created_at",cutoff).order("created_at", desc=True).order("id"), limit)
     batch_credited=0
     for c in given:
         if not c.get("assignment_id") or (c.get("detail") or {}).get("source") == "batch": continue

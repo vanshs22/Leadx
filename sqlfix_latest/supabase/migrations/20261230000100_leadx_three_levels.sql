@@ -347,15 +347,18 @@ BEGIN
     UPDATE usage_log SET leads_delivered = GREATEST(leads_delivered - 1, 0), rollover_credits = COALESCE(rollover_credits, 0) + (leads_delivered = 0)::int,
            leads_credited = COALESCE(leads_credited, 0) + 1, updated_at = now() WHERE id = u.id;
   END IF;
+  -- The 60-day hold of a proven lead ends with its refund. Paid exclusivity is icp_profiles.exclusivity and territories, not this.
+  UPDATE lead_assignments SET exclusive_until = NULL WHERE id = p_assignment_id AND v_kind = 'proven' AND exclusive_until IS NOT NULL;
   IF p_detail->>'source' IS DISTINCT FROM 'batch' THEN v_batch := leadx_credit_batch(p_tenant_id, p_assignment_id); END IF;
   RETURN jsonb_build_object('ok', true, 'credited', 1, 'kind', v_kind, 'period', p, 'credit_type', p_type, 'lead_id', a.lead_id, 'batch_credited', v_batch);
 END $$;
 
 -- More than 10% of a finished request or run of 20 or more verified or proven leads was credited: credit the rest of it too. Returns how many.
+-- A customer's own report counts only when we checked it (need_wrong): otherwise three claims would refund a whole batch.
 -- Each lead is credited at most once, so a repeat adds nothing. The monthly cap is for single reports and does not stop this.
 CREATE OR REPLACE FUNCTION public.leadx_credit_batch(p_tenant_id uuid, p_assignment_id uuid)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE a lead_assignments%ROWTYPE; v_run text; v_size integer; v_open uuid[]; v_id uuid; v_done integer := 0;
+DECLARE a lead_assignments%ROWTYPE; v_run text; v_size integer; v_bad integer; v_open uuid[]; v_id uuid; v_done integer := 0;
 BEGIN
   PERFORM 1 FROM tenants WHERE id = p_tenant_id FOR UPDATE;
   SELECT * INTO a FROM lead_assignments WHERE id = p_assignment_id AND tenant_id = p_tenant_id;
@@ -366,13 +369,16 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pipeline_runs WHERE id::text = v_run AND status IN ('queued', 'running')) THEN RETURN 0; END IF;
   SELECT count(*), array_agg(b.id ORDER BY b.id) FILTER (WHERE NOT EXISTS (
            -- A business sold again after 90 days keeps its row; a credit for the earlier sale says nothing about this one.
-           SELECT 1 FROM lead_credits c WHERE c.assignment_id = b.id AND c.created_at >= COALESCE(b.delivered_at, b.created_at)))
-    INTO v_size, v_open FROM lead_assignments b
+           SELECT 1 FROM lead_credits c WHERE c.assignment_id = b.id AND c.created_at >= COALESCE(b.delivered_at, b.created_at))),
+         count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM lead_credits c WHERE c.assignment_id = b.id AND c.created_at >= COALESCE(b.delivered_at, b.created_at)
+              AND (c.detail->>'source' IS DISTINCT FROM 'client_report' OR c.detail->>'need_wrong' = 'true')))
+    INTO v_size, v_open, v_bad FROM lead_assignments b
    WHERE b.tenant_id = p_tenant_id AND COALESCE(b.assignment_idempotency_key, '') NOT LIKE 'bulk:%'
      AND CASE WHEN a.discovery_request_id IS NOT NULL THEN b.discovery_request_id = a.discovery_request_id
               ELSE b.discovery_request_id IS NULL AND b.assignment_idempotency_key LIKE v_run || ':%' END
      AND NOT (b.status = 'rejected' AND COALESCE(b.delivery_status, '') = 'failed');  -- not saved, so its quota was already given back
-  IF v_size < 20 OR (v_size - COALESCE(cardinality(v_open), 0)) * 10 <= v_size THEN RETURN 0; END IF;
+  IF v_size < 20 OR v_bad * 10 <= v_size THEN RETURN 0; END IF;
   FOREACH v_id IN ARRAY COALESCE(v_open, '{}') LOOP
     v_done := v_done + COALESCE((leadx_credit_lead(p_tenant_id, v_id, 'manual', jsonb_build_object('source', 'batch', 'from', p_assignment_id))->>'credited')::int, 0);
   END LOOP;

@@ -14953,7 +14953,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION public.leadx_credit_lead(p_tenant_id uuid, p_assignment_id uuid, p_type text, p_detail jsonb DEFAULT '{}', p_by_client boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE a lead_assignments%ROWTYPE; u usage_log%ROWTYPE; v_kind text; v_given integer; p date := date_trunc('month', now())::date;
+DECLARE a lead_assignments%ROWTYPE; u usage_log%ROWTYPE; v_kind text; v_given integer; v_batch integer := 0; p date := date_trunc('month', now())::date;
 BEGIN
   PERFORM 1 FROM tenants WHERE id = p_tenant_id FOR UPDATE;
   SELECT * INTO a FROM lead_assignments WHERE id = p_assignment_id AND tenant_id = p_tenant_id;
@@ -14987,7 +14987,42 @@ BEGIN
     UPDATE usage_log SET leads_delivered = GREATEST(leads_delivered - 1, 0), rollover_credits = COALESCE(rollover_credits, 0) + (leads_delivered = 0)::int,
            leads_credited = COALESCE(leads_credited, 0) + 1, updated_at = now() WHERE id = u.id;
   END IF;
-  RETURN jsonb_build_object('ok', true, 'credited', 1, 'kind', v_kind, 'period', p, 'credit_type', p_type, 'lead_id', a.lead_id);
+  -- The 60-day hold of a proven lead ends with its refund. Paid exclusivity is icp_profiles.exclusivity and territories, not this.
+  UPDATE lead_assignments SET exclusive_until = NULL WHERE id = p_assignment_id AND v_kind = 'proven' AND exclusive_until IS NOT NULL;
+  IF p_detail->>'source' IS DISTINCT FROM 'batch' THEN v_batch := leadx_credit_batch(p_tenant_id, p_assignment_id); END IF;
+  RETURN jsonb_build_object('ok', true, 'credited', 1, 'kind', v_kind, 'period', p, 'credit_type', p_type, 'lead_id', a.lead_id, 'batch_credited', v_batch);
+END $$;
+
+-- More than 10% of a finished request or run of 20 or more verified or proven leads was credited: credit the rest of it too. Returns how many.
+-- A customer's own report counts only when we checked it (need_wrong): otherwise three claims would refund a whole batch.
+-- Each lead is credited at most once, so a repeat adds nothing. The monthly cap is for single reports and does not stop this.
+CREATE OR REPLACE FUNCTION public.leadx_credit_batch(p_tenant_id uuid, p_assignment_id uuid)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE a lead_assignments%ROWTYPE; v_run text; v_size integer; v_bad integer; v_open uuid[]; v_id uuid; v_done integer := 0;
+BEGIN
+  PERFORM 1 FROM tenants WHERE id = p_tenant_id FOR UPDATE;
+  SELECT * INTO a FROM lead_assignments WHERE id = p_assignment_id AND tenant_id = p_tenant_id;
+  v_run := substring(a.assignment_idempotency_key FROM '^([0-9a-f]{8}-[0-9a-f-]{27}):');  -- assign_lead writes run:lead
+  IF a.discovery_request_id IS NULL AND v_run IS NULL THEN RETURN 0; END IF;
+  -- Still delivering: the size is not known yet. The daily check asks again.
+  IF EXISTS (SELECT 1 FROM quota_reservations WHERE request_id = a.discovery_request_id AND tenant_id = p_tenant_id AND status = 'reserved')
+     OR EXISTS (SELECT 1 FROM pipeline_runs WHERE id::text = v_run AND status IN ('queued', 'running')) THEN RETURN 0; END IF;
+  SELECT count(*), array_agg(b.id ORDER BY b.id) FILTER (WHERE NOT EXISTS (
+           -- A business sold again after 90 days keeps its row; a credit for the earlier sale says nothing about this one.
+           SELECT 1 FROM lead_credits c WHERE c.assignment_id = b.id AND c.created_at >= COALESCE(b.delivered_at, b.created_at))),
+         count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM lead_credits c WHERE c.assignment_id = b.id AND c.created_at >= COALESCE(b.delivered_at, b.created_at)
+              AND (c.detail->>'source' IS DISTINCT FROM 'client_report' OR c.detail->>'need_wrong' = 'true')))
+    INTO v_size, v_open, v_bad FROM lead_assignments b
+   WHERE b.tenant_id = p_tenant_id AND COALESCE(b.assignment_idempotency_key, '') NOT LIKE 'bulk:%'
+     AND CASE WHEN a.discovery_request_id IS NOT NULL THEN b.discovery_request_id = a.discovery_request_id
+              ELSE b.discovery_request_id IS NULL AND b.assignment_idempotency_key LIKE v_run || ':%' END
+     AND NOT (b.status = 'rejected' AND COALESCE(b.delivery_status, '') = 'failed');  -- not saved, so its quota was already given back
+  IF v_size < 20 OR v_bad * 10 <= v_size THEN RETURN 0; END IF;
+  FOREACH v_id IN ARRAY COALESCE(v_open, '{}') LOOP
+    v_done := v_done + COALESCE((leadx_credit_lead(p_tenant_id, v_id, 'manual', jsonb_build_object('source', 'batch', 'from', p_assignment_id))->>'credited')::int, 0);
+  END LOOP;
+  RETURN v_done;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.leadx_usage_extra()
@@ -15120,6 +15155,7 @@ REVOKE ALL ON FUNCTION public.leadx_usage_extra(), public.leadx_plan_starts_mont
   public.leadx_settle_discovery_reservation(uuid, uuid, text, integer, integer),
   public.leadx_set_client_quota(uuid, uuid, integer, integer, integer),
   public.leadx_credit_lead(uuid, uuid, text, jsonb, boolean),
+  public.leadx_credit_batch(uuid, uuid),
   public.leadx_add_lead_pack(uuid, text, text, integer, integer, text),
   public.leadx_apply_crypto_payment(text, text, integer, text, integer, integer, boolean, text, jsonb),
   public.leadx_bulk_receipt(uuid) FROM PUBLIC, anon, authenticated;
@@ -15137,6 +15173,7 @@ GRANT EXECUTE ON FUNCTION public.leadx_plan_proven(text),
   public.leadx_settle_discovery_reservation(uuid, uuid, text, integer, integer),
   public.leadx_set_client_quota(uuid, uuid, integer, integer, integer),
   public.leadx_credit_lead(uuid, uuid, text, jsonb, boolean),
+  public.leadx_credit_batch(uuid, uuid),
   public.leadx_add_lead_pack(uuid, text, text, integer, integer, text),
   public.leadx_apply_crypto_payment(text, text, integer, text, integer, integer, boolean, text, jsonb),
   public.leadx_bulk_receipt(uuid) TO service_role;
