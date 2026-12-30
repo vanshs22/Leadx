@@ -145,3 +145,14 @@ def test_a_city_name_shared_by_several_states_is_not_guessed(monkeypatch):
     monkeypatch.setattr("app.integrations.prod.discovery_runtime.assert_provider_allowed", lambda name: None)
     assert asyncio.run(area_shapes._fetch("US", None, "Springfield")) is None
     assert asyncio.run(area_shapes._fetch("US", "IL", "Springfield")) == {"addresstype": "city"}
+
+
+def test_a_business_found_without_a_website_is_given_its_own(monkeypatch):
+    async def find(name, city="", phone=""):
+        return {"website": "https://pipepros.com"} if name == "Pipe Pros" else None
+
+    monkeypatch.setattr("app.integrations.prod.geonix_client.live_calls_allowed", lambda: True)
+    monkeypatch.setattr("app.integrations.prod.website_finder.find_website", find)
+    rows = [{"name": "Pipe Pros", "website": None}, {"name": "Nobody", "website": None}, {"name": "Has One", "website": "https://a.example"}]
+    asyncio.run(routes._find_websites(rows))
+    assert [r["website"] for r in rows] == ["https://pipepros.com", None, "https://a.example"]

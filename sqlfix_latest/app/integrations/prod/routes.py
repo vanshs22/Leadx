@@ -220,6 +220,20 @@ async def _search(query: str, paid: bool = True) -> list[dict]:
     return await serper_search(query, 1, strict=True)
 
 
+async def _find_websites(rows: list[dict]) -> None:
+    """A business found on a directory or social page usually has a site of its own: it is what enrichment reads."""
+    from app.integrations.prod.geonix_client import live_calls_allowed
+    from app.integrations.prod.website_finder import find_website
+    if not live_calls_allowed():
+        return
+    # shortcut: a batch looks up this many, to keep it quick and light on proxy traffic. Raise it if many leads stay without a site.
+    todo = [r for r in rows if not r.get("website")][:int(os.getenv("LEADX_FIND_SITES", "20"))]
+    found = await asyncio.gather(*(find_website(r["name"], r.get("city") or "", r.get("phone") or "") for r in todo), return_exceptions=True)
+    for row, got in zip(todo, found):
+        if isinstance(got, dict):
+            row["website"] = got["website"]
+
+
 async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str], *, paid: bool = True) -> tuple[list[dict], bool]:
     """The next batch of searches not run lately for this industry and place. Returns (businesses, more searches left)."""
     if not await search_ready() or not (paid or searxng_url()):
@@ -230,7 +244,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     lanes = [(template.format(domain=domain, industry=industry, location=location), city) for domain, template in lanes_by_search()]
     from app.integrations.prod.open_data import sub_places
     towns, zips = await sub_places(industry, country, region, city)
-    spots = [(place(country, region, t), t) for t in towns] + [(f"{place(country, region, t)} {code}", t) for t, code in zips]
+    spots = [(location, city)] + [(place(country, region, t), t) for t in towns] + [(f"{place(country, region, t)} {code}", t) for t, code in zips]
     # One search stops at about a hundred answers, so every town, neighbourhood and postcode is asked on its own.
     # shortcut: only the plain search when each one is paid for; the sites are added with a search server of one's own.
     sweep = [(template.format(industry=industry, location=spot), town)
@@ -270,6 +284,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         logger.warning("%s of %s searches failed: %s", len(failed), len(batch), type(failed[0]).__name__)
     found += await _read_lists(list(dict.fromkeys(lists)), country, region, city)
     found = drop_shared_phones(found)
+    await _find_websites(found)
     await save_to_bank(found, industry, country)
     # Stop unless this batch is now remembered. A service that is down or out of credit, or a memory that cannot be
     # written, would otherwise ask for the same searches forever, and pay for them each time.
