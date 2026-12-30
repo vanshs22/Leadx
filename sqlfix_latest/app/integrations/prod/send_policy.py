@@ -158,6 +158,28 @@ def sending_domain(from_email: str) -> str:
     return (from_email or "").split("@")[-1].strip().lower()
 
 
+def _configured_cap(tenant_id: str, domain: str) -> int:
+    """The workspace's own daily limit for this sending domain, else the default."""
+    try:
+        settings = _sb().table("tenant_email_settings").select("daily_limit").eq("tenant_id", tenant_id).eq("domain", domain).limit(1).execute().data or []
+        if settings and settings[0].get("daily_limit") is not None:
+            return max(0, int(settings[0]["daily_limit"]))
+    except Exception:
+        logger.warning("tenant email daily_limit lookup failed", exc_info=True)
+    return DEFAULT_DOMAIN_DAILY_CAP
+
+
+def _new_sender_cap(tenant_id: str, domain: str, today: date) -> int:
+    """A slow start nobody has to switch on: 10 a day at first, 2 more each day since the first send from this domain."""
+    try:
+        rows = _sb().table("email_domain_daily").select("day").eq("tenant_id", tenant_id).eq("domain", domain).order("day").limit(1).execute().data or []
+        first = date.fromisoformat(str(rows[0]["day"])[:10]) if rows else today
+    except Exception:
+        logger.warning("first send day unreadable", exc_info=True)
+        return 10
+    return 10 + 2 * max(0, (today - first).days)
+
+
 def warmup_cap(tenant_id: str, domain: str, today: Optional[date] = None) -> int:
     """Cap for today. Linear ramp start_cap → full_cap across ramp_days."""
     today = today or _now().date()
@@ -176,22 +198,7 @@ def warmup_cap(tenant_id: str, domain: str, today: Optional[date] = None) -> int
     except Exception:
         return DEFAULT_DOMAIN_DAILY_CAP
     if not rows:
-        # Tenant SES settings are the authoritative product-level cap when
-        # a tenant has configured a sending identity. Keep the conservative
-        # default for tenants that have no email configuration yet.
-        try:
-            settings = (
-                _sb().table("tenant_email_settings")
-                .select("daily_limit")
-                .eq("tenant_id", tenant_id)
-                .eq("domain", domain)
-                .limit(1).execute().data or []
-            )
-            if settings and settings[0].get("daily_limit") is not None:
-                return max(0, int(settings[0]["daily_limit"]))
-        except Exception:
-            logger.warning("tenant email daily_limit lookup failed", exc_info=True)
-        return DEFAULT_DOMAIN_DAILY_CAP
+        return min(_configured_cap(tenant_id, domain), _new_sender_cap(tenant_id, domain, today))
     w = rows[0]
     if w.get("paused"):
         return 0
