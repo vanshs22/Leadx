@@ -4,6 +4,7 @@ import "@fontsource-variable/geist/index.css";
 import "@fontsource-variable/jetbrains-mono/index.css";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
+import { RememberRef } from "@/components/public/RememberRef";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           "--font-mono": '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
         } as React.CSSProperties}
       >
+        <RememberRef />
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

@@ -118,7 +118,7 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: "/((?!book/[0-9a-fA-F-]{36}$).*)", // the booking page itself may be framed; middleware guards the rest of it
+        source: "/((?!(?:book/[0-9a-fA-F-]{36}|f/[0-9a-f]{32}-[0-9a-f]{32})$).*)", // the booking page and contact form may be framed; middleware guards the rest
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },

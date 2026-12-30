@@ -990,6 +990,8 @@ try:
     app.include_router(booking_pages_router)
     from app.api.prod.crm_tools_api import router as crm_tools_router
     app.include_router(crm_tools_router)
+    from app.api.prod.growth_tools_api import router as growth_tools_router
+    app.include_router(growth_tools_router)
     from app.api.prod.results_api import router as results_router
     app.include_router(results_router)
     logger.info("Mounted upgrade API (scoreboard, CRM sync, why-now, waterfall, agency)")

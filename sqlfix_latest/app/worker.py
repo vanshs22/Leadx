@@ -399,6 +399,7 @@ async def _housekeeping() -> None:
         ("registers.check", 7 * 86400, {}),
         ("bookings.remind", 900, {}),
         ("digest.send", 3600, {}),
+        ("referrals.reward", 86400, {}),
         ("quality.guarantee_tick", 86400, {}),
         ("billing.razorpay_sync", 3600, {}),
     ]

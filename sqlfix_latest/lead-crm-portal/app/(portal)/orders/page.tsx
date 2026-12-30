@@ -2,7 +2,7 @@
 
 import { OFFERS } from "@/lib/offers";
 import Link from "next/link";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useEffect } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Badge, Notice, PageHeader, Panel, StatCard, StatGrid, StatusBadge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
@@ -38,6 +38,7 @@ export default function OrdersPage() {
   const [sends, setSends] = useState<Awaited<ReturnType<typeof crmOrders.deliveries>> | null>(null);
   const [words, setWords] = useState("");
   const [either, setEither] = useState("");
+  useEffect(() => { const q = new URLSearchParams(window.location.search).get("q"); if (q) setWords(q.slice(0, 200)); }, []);
   const run = useRef(0);
   const key = useRef("");
 

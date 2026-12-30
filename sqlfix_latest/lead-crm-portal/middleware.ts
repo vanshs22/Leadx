@@ -75,7 +75,7 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const secureRequest = isHttpsRequest(req);
-  const embeddable = /^\/book\/[0-9a-f-]{36}$/i.test(pathname); // a customer's website may frame their booking page, nothing else
+  const embeddable = /^\/(book\/[0-9a-f-]{36}|f\/[0-9a-f]{32}-[0-9a-f]{32})$/i.test(pathname); // a customer's website may frame their booking page and contact form, nothing else
   const policy = csp(nonce, secureRequest, embeddable);
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);
@@ -94,7 +94,7 @@ export async function middleware(req: NextRequest) {
     if (pathname === "/crm" || (pathname.startsWith("/crm/") && PORTAL_ROUTES.has(pathname.slice(5).split("/")[0]))) {
       const url=req.nextUrl.clone(); url.pathname=pathname === "/crm" ? "/dashboard" : pathname.slice(4); res=NextResponse.redirect(url,308); res.headers.set("Content-Security-Policy",policy); return res;
     }
-    const publicPath = [...PUBLIC].some(p => p === pathname || (p === "/audit" && pathname.startsWith("/audit/"))) || pathname.startsWith("/industries/") || pathname.startsWith("/book/") || pathname.startsWith("/.well-known/");
+    const publicPath = [...PUBLIC].some(p => p === pathname || (p === "/audit" && pathname.startsWith("/audit/"))) || pathname.startsWith("/industries/") || pathname.startsWith("/book/") || pathname.startsWith("/f/") || pathname === "/directory" || pathname.startsWith("/directory/") || pathname.startsWith("/.well-known/");
     const protectedPath = pathname.startsWith("/admin") || (pathname.startsWith("/") && !publicPath && !pathname.startsWith("/_next/") && !pathname.startsWith("/api/"));
     if (protectedPath && pathname !== "/admin/login") {
       const session = await sessionStatus(req);

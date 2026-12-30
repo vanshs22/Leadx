@@ -102,10 +102,19 @@ async def send_digests(now: Optional[datetime] = None) -> int:
         await aexec(_sb().table("tenants").update({"digest_sent_at": now.isoformat()}).eq("id", t["id"]))  # first: never twice
         new = (await aexec(_sb().table("lead_assignments").select("id", count="exact").eq("tenant_id", t["id"]).gte("created_at", last.isoformat()).limit(1))).count or 0
         owners = (await aexec(_sb().table("tenant_members").select("email").eq("tenant_id", t["id"]).eq("role", "owner").eq("status", "active"))).data or []
+        likes = []
+        if new and owners:
+            from app.api.prod.growth_tools_api import ideas_for
+            try:  # territory alert: what is new where they win
+                likes = (await asyncio.to_thread(ideas_for, t["id"]))["like_wins"]
+            except Exception as exc:
+                logger.warning("territory alert skipped: %s", type(exc).__name__)
         for o in owners if new else []:
             text = f"{new} new leads for {t.get('name') or 'your workspace'} since {last:%d %B}. {page_url('/leads')}"
+            text += "".join(f"\n{x['new_this_month']} new {x['trade']} businesses in {x['state']} this month, where you have won before."
+                            for x in likes if x["new_this_month"])
             try:
-                await send_email(o["email"], f"{new} new leads", f"<p>{html.escape(text)}</p>", text)
+                await send_email(o["email"], f"{new} new leads", f"<p>{html.escape(text)}</p>".replace("\n", "<br>"), text)
                 sent += 1
             except Exception as exc:
                 logger.warning("digest not sent: %s", type(exc).__name__)

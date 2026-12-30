@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/auth/workspace", tags=["self-serve"])
 
 class WorkspaceRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
+    ref: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")  # who sent them
 
 
 def default_name(email: str) -> str:
@@ -38,7 +40,20 @@ def _confirmed(sb, user_id: str) -> bool:
     return bool(getattr(user, "email_confirmed_at", None) or (user.get("email_confirmed_at") if isinstance(user, dict) else None))
 
 
-def _create(user_id: str, email: str, name: str | None) -> dict:
+def _note_referrer(sb, tenant_id: str, email: str, ref: str) -> None:
+    """Remember who brought them, unless that workspace is their own. Never stops a signup."""
+    try:
+        referrer = str(UUID(ref))
+        if not sb.table("tenants").select("id").eq("id", referrer).limit(1).execute().data:
+            return
+        if sb.table("tenant_members").select("tenant_id").eq("tenant_id", referrer).ilike("email", email).limit(1).execute().data:
+            return
+        sb.table("tenants").update({"referred_by": referrer}).eq("id", tenant_id).execute()
+    except Exception as exc:
+        logger.warning("referrer not saved: %s", type(exc).__name__)
+
+
+def _create(user_id: str, email: str, name: str | None, ref: str | None = None) -> dict:
     from app.integrations.prod.tenant_users import _bind_member
     sb = get_supabase()
     existing = (sb.table("tenant_members").select("tenant_id").eq("auth_user_id", user_id).eq("status", "active").limit(1).execute().data or [])
@@ -69,6 +84,8 @@ def _create(user_id: str, email: str, name: str | None) -> dict:
     except Exception:
         sb.table("tenants").delete().eq("id", tenant["id"]).execute()  # no orphan tenant if the membership write fails
         raise
+    if ref:
+        _note_referrer(sb, tenant["id"], email, ref)
     logger.info("self-serve workspace created tenant=%s", tenant["id"])
     return {"tenant_id": tenant["id"], "created": True}
 
@@ -78,4 +95,4 @@ async def create_workspace(body: WorkspaceRequest, user: AuthedUser = Depends(re
     email = (user.email or "").strip().lower()
     if not user.user_id or not email:
         raise HTTPException(401, "Sign in again")
-    return {"ok": True, **(await offload(_create, user.user_id, email, body.name))}
+    return {"ok": True, **(await offload(_create, user.user_id, email, body.name, body.ref))}

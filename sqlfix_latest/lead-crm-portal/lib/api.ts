@@ -1320,6 +1320,17 @@ export const crmWork = {
     api<{ matched: boolean; failed: string[]; would_run: string[]; lead: string | null }>(`/crm/${tenantId}/automations/${id}/test`, { method: "POST", body: JSON.stringify({ assignment_id }) }),
 };
 
+export interface GrowthDraft { vertical: string; city: string; region: string; count: number; offer_category: string; needs_offer: boolean; offers?: Record<string, string>; per_day?: number; missing_profile?: string[]; emails: { subject: string; body_html: string; delay_days: number }[] }
+export interface GrowthIdeas { like_wins: { trade: string; state: string; wins: number; new_this_month: number }[]; win_back: { assignment_id: string; name: string; why: string }[] }
+export interface Referral { path: string; url: string; signed_up: number; rewarded: number; reward: number }
+export const crmGrowth = {
+  say: (tenantId: string, text: string, offer_category = "") => api<GrowthDraft>(`/crm/${tenantId}/growth/say`, { method: "POST", body: JSON.stringify({ text, offer_category }) }),
+  approve: (tenantId: string, body: { text: string; offer_category: string }) => api<{ ok: boolean; name: string }>(`/crm/${tenantId}/growth/say/approve`, { method: "POST", body: JSON.stringify(body) }),
+  ideas: (tenantId: string) => api<GrowthIdeas>(`/crm/${tenantId}/growth/ideas`, { cache: "no-store" }),
+  form: (tenantId: string) => api<{ url: string; path: string }>(`/crm/${tenantId}/growth/form`),
+  referral: (tenantId: string) => api<Referral>(`/crm/${tenantId}/growth/referral`, { cache: "no-store" }),
+};
+
 export interface CalendarItem { id: string; assignment_id: string | null; title: string; due_at: string; booking: boolean; lead: string | null; ref?: string | null; ends_at?: string | null }
 export interface MeetingType { id: string; active: boolean; title: string; minutes: number; path: string }
 export interface BookingSetup { items: MeetingType[]; calendars: { id: string; name: string; provider: string; error?: string | null }[]; feed_path: string }

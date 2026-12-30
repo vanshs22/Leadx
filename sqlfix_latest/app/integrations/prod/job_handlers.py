@@ -231,6 +231,15 @@ async def _csv_import(payload: dict) -> dict:
     )
 
 
+@register("referrals.reward")
+async def _referrals_reward(payload: dict) -> dict:
+    import asyncio
+
+    from app.api.prod.growth_tools_api import reward_referrals
+
+    return {"rewarded": await asyncio.to_thread(reward_referrals)}
+
+
 @register("digest.send")
 async def _digest_send(payload: dict) -> dict:
     from app.api.prod.crm_tools_api import send_digests

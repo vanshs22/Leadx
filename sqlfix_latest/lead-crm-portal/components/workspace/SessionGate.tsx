@@ -124,7 +124,7 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
         if (!cancelled && (lastError.includes("403") || /not a member/i.test(lastError))) {
           const csrf = document.cookie.split(";").map((x) => x.trim()).find((x) => x.startsWith("leadx_csrf="))?.slice("leadx_csrf=".length) || "";
           const created = await fetchWithTimeout(`${bases[0]}/auth/workspace`, {
-            method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: "{}",
+            method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify({ ref: window.localStorage.getItem("leadx_ref") || undefined }),
           }, 8000).catch(() => null);
           const body = created ? await created.json().catch(() => ({})) : {};
           if (created?.ok && body.tenant_id) {
