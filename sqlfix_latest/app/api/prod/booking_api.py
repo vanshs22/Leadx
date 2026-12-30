@@ -35,7 +35,7 @@ def webhook_secret(tenant_id: str) -> str:
 @router.get("/crm/{tenant_id}/booking-webhook")
 def booking_webhook(tenant_id: UUID, ctx: TenantContext = Depends(require_admin)):
     assert_tenant_match(ctx, tenant_id)
-    return {"path": f"/webhooks/cal/{tenant_id}", "secret": webhook_secret(str(tenant_id))}
+    return {"path": f"/crm/webhooks/cal/{tenant_id}", "secret": webhook_secret(str(tenant_id))}
 
 
 @router.get("/crm/{tenant_id}/calendar")
@@ -91,13 +91,13 @@ async def _booked(tenant_id: str, uid: str, old_uid: str, payload: dict) -> None
     await notify_tenant(tenant_id, f"{title} at {start}")
 
 
-@router.post("/webhooks/cal/{tenant_id}")
+@router.post("/crm/webhooks/cal/{tenant_id}")
 async def cal_webhook(tenant_id: UUID, request: Request):
     tid, raw = str(tenant_id), await request.body()
     if len(raw) > 200_000:
         raise HTTPException(413, "Too large")
-    signed = hmac.new(webhook_secret(tid).encode(), raw, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(signed.encode(), (request.headers.get("x-cal-signature-256") or "").encode()):
+    claimed = (request.headers.get("x-cal-signature-256") or "").encode()
+    if not claimed or not hmac.compare_digest(hmac.new(webhook_secret(tid).encode(), raw, hashlib.sha256).hexdigest().encode(), claimed):
         raise HTTPException(401, "Bad signature")
     try:
         body = json.loads(raw)

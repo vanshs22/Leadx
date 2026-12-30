@@ -35,7 +35,7 @@ def _client(fake, monkeypatch):
 def _send(client, event, secret=None, **payload):
     raw = json.dumps({"triggerEvent": event, "payload": payload}).encode()
     signature = hmac.new((secret or booking_api.webhook_secret(TID)).encode(), raw, hashlib.sha256).hexdigest()
-    return client.post(f"/webhooks/cal/{TID}", content=raw, headers={"x-cal-signature-256": signature})
+    return client.post(f"/crm/webhooks/cal/{TID}", content=raw, headers={"x-cal-signature-256": signature})
 
 
 def test_a_booking_lands_once_moves_the_lead_and_stops_only_this_workspaces_emails(fake_supabase, monkeypatch):
@@ -56,7 +56,7 @@ def test_a_booking_lands_once_moves_the_lead_and_stops_only_this_workspaces_emai
 def test_a_forged_or_broken_notice_changes_nothing(fake_supabase, monkeypatch):
     client = _client(fake_supabase, monkeypatch)
     assert _send(client, "BOOKING_CREATED", secret="guess", uid="u1", startTime="2999-01-02T10:00:00Z").status_code == 401
-    assert client.post(f"/webhooks/cal/{TID}", content=b"{}").status_code == 401
+    assert client.post(f"/crm/webhooks/cal/{TID}", content=b"{}").status_code == 401
     assert _send(client, "BOOKING_CREATED", uid="u1", startTime="soon").status_code == 400
     assert _send(client, "PING").status_code == 200
     assert not fake_supabase.store["lead_tasks"]
