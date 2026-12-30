@@ -99,14 +99,14 @@ def report_bad_lead(
 _ON_THE_PAGE = {"no_website", "no_online_booking", "missing_page_basics"}
 
 
-async def need_is_wrong(tenant_id: str, lead_id: str) -> Optional[bool]:
+async def need_is_wrong(tenant_id: str, lead_id: str, kinds: tuple[str, ...] = ()) -> Optional[bool]:
     """Read the website again. True: it shows the opposite of every need we sold. False: a need is still there. None: could not check."""
     from app.integrations.prod import enricher
     from app.integrations.prod.local_signals import detect_site_gaps
     from app.integrations.prod.offers import OFFERS
     sb = get_supabase()
     lead = ((await aexec(sb.table("leads_global").select("name,city,website").eq("id", lead_id).limit(1))).data or [{}])[0]
-    needs = {n for _, kinds in OFFERS.values() for n in kinds}
+    needs = set(kinds) or {n for _, of_offer in OFFERS.values() for n in of_offer}
     rows = (await aexec(sb.table("lead_signals").select("tenant_id,signal_type,evidence,expires_at").eq("lead_id", lead_id).limit(200))).data or []
     now = datetime.now(timezone.utc).isoformat()
     sold = [r for r in rows if r.get("signal_type") in needs and str(r.get("expires_at") or now) >= now and str(r.get("tenant_id") or tenant_id) == tenant_id]
