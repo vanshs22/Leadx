@@ -1267,6 +1267,7 @@ export type BulkOrder = {
   status: "finding" | "delivering" | "quota" | "completed" | "stopped" | "failed"; fill_in: boolean; fill_done: boolean; error: string | null; created_at: string;
   found: number; delivered: number; rejected: number; already_yours: number; waiting: number; filled_in: number; with_website: number;
   reasons: Record<string, number>; adds_up: boolean; short_by: number;
+  sources?: Record<string, number>; progress?: { areas?: number; areas_left?: number };
 };
 export type BulkSearch = { vertical: string; country: string; region: string; city: string };
 export type BulkCount = { status: "counting" } | { status: "ready"; total: number; phone: number; email: number; website: number; quota_left: number };
@@ -1275,6 +1276,7 @@ export type MorePlaces = { status: "counting" } | { status: "ready"; nearby: { c
 export type AutoLeads = {
   id: string; kind: "list" | "verified"; vertical: string; country: string; region: string; city: string; amount: number; every_hours: 24 | 168 | 720; active: boolean;
   next_run_at: string; last_run_at: string | null; status: string | null; delivered: number | null; wanted: number | null; used_up: boolean;
+  nearby: boolean; added: (string | null)[];
 };
 
 /** Ask again while the server is still counting. Returns null when `stop` says the answer is no longer wanted. */
@@ -1307,7 +1309,7 @@ export const crmAutopilot = {
 
 export const crmAuto = {
   list: (tenantId: string) => api<{ rows: AutoLeads[] }>(`/crm/${tenantId}/auto-leads`, { cache: "no-store" }),
-  create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_need?: boolean; require_contact?: string; amount: number; every_hours: number }) =>
+  create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_need?: boolean; require_contact?: string; amount: number; every_hours: number; nearby?: boolean }) =>
     api<AutoLeads>(`/crm/${tenantId}/auto-leads`, { method: "POST", body: JSON.stringify(body) }),
   edit: (tenantId: string, id: string, body: { amount?: number; every_hours?: number; active?: boolean }) =>
     api<AutoLeads>(`/crm/${tenantId}/auto-leads/${id}`, { method: "PATCH", body: JSON.stringify(body) }),

@@ -262,8 +262,10 @@ async def _find_websites(rows: list[dict]) -> None:
             row["website"] = got["website"]
 
 
-async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str], *, paid: bool = True) -> tuple[list[dict], bool]:
-    """The next batch of searches not run lately for this industry and place. Returns (businesses, more searches left)."""
+async def search_lanes(industry: str, country: str, region: Optional[str], city: Optional[str], *, paid: bool = True,
+                       progress: Optional[dict] = None) -> tuple[list[dict], bool]:
+    """The next batch of searches not run lately for this industry and place. Returns (businesses, more searches left).
+    ``progress`` is told how many towns and postcodes are searched one by one, and how many are still to do."""
     if not await search_ready() or not (paid or searxng_url()):
         return [], False
     location = place(country, region, city)
@@ -280,6 +282,12 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     towns_of = dict(lanes[:size] + sweep + lanes[size:])  # the first batch of the whole place, then every spot, then the rest
     free_only = {q for q, _ in sweep} - {q for q, _ in lanes}
     todo = [q for q in towns_of if _key(q) not in done]
+    spot_of = {template.format(industry=industry, location=spot): spot for template in (_SWEEP if sweep else ()) for spot, _ in spots}
+
+    def told(left: list[str]) -> None:
+        if progress is not None and spot_of:
+            progress.update(areas=len(spots), areas_left=len({spot_of[q] for q in left if q in spot_of}))
+
     limit = int(os.getenv("LEADX_SEARCH_MONTHLY_LIMIT", "0"))
     claimed = True
     try:
@@ -288,6 +296,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         logger.warning("searches could not be claimed: %s", type(exc).__name__)
         batch, claimed = [] if limit else todo[:size], False
     if not batch:
+        told(todo)
         return [], False
     # The free service's engines refuse a burst, so it is asked two at a time. The paid one paces itself.
     gate = asyncio.Semaphore(2 if searxng_url() else len(batch))
@@ -305,6 +314,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
             return await (_search(q, **later) if paid and q not in free_only else _search(q, False, **later))
 
     results = await asyncio.gather(*(ask(q) for q in batch), return_exceptions=True)
+    told(todo[len(batch):] + [q for q, r in zip(batch, results) if isinstance(r, BaseException)])
     failed = [r for r in results if isinstance(r, BaseException)]
     found, lists, partly = [], [], {}
     for query, rows in zip(batch, results):
@@ -477,7 +487,8 @@ def _places_read(industry: str, source: str) -> set[str]:
         {"vertical_key": industry.strip().lower(), "source": source}).eq("exhausted", True).gte("last_run_at", since))}
 
 
-async def every_town_directory(industry: str, country: str, region: Optional[str], city: Optional[str], *, into: Optional[list] = None) -> bool:
+async def every_town_directory(industry: str, country: str, region: Optional[str], city: Optional[str], *, into: Optional[list] = None,
+                               progress: Optional[dict] = None) -> bool:
     """The directory pages of the next few towns and neighbourhoods inside the order's place. True while some are left.
     What they list is added to ``into``."""
     if country != "US" or not region:  # the directories are American, and their page addresses need the state
@@ -489,6 +500,8 @@ async def every_town_directory(industry: str, country: str, region: Optional[str
     read = await asyncio.to_thread(_places_read, industry, "route:directories")
     todo = [t for t in towns if place(country, region, t).lower() not in read]
     batch = todo[:int(os.getenv("LEADX_DIRECTORY_TOWNS", "5"))]
+    if progress is not None and "areas" not in progress:  # the search sweep counts finer areas, so its numbers stay
+        progress.update(areas=len(towns), areas_left=len(todo) - len(batch))
     if not batch:
         return False
     found = await town_directories(industry, country, region, batch, budget=sweep_seconds())

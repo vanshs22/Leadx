@@ -19,6 +19,7 @@ imply minute-accurate firing that a 5-minute tick cannot deliver.
 from __future__ import annotations
 
 from app.services.aio import to_async
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -127,6 +128,30 @@ def _month_end(now: datetime) -> datetime:
     return (now.replace(day=1, hour=0, minute=10, second=0, microsecond=0) + timedelta(days=32)).replace(day=1)
 
 
+def _next_place(s: dict, params: dict) -> tuple:
+    """Where this round orders. With "add nearby cities" on, a used-up place is followed by the nearest city not tried yet."""
+    from app.integrations.prod import bulk_orders
+    added = list(params.get("added") or [])
+    region, city = (added[-1]["region"], added[-1]["city"]) if added else (params.get("region"), params.get("city"))
+    last = (s.get("last_result") or {}).get("order_id")
+    order = bulk_orders.get(str(s["tenant_id"]), last) if params.get("nearby") and last else None
+    if not (order and order["status"] == "completed" and order["delivered"] < order["requested"]):
+        return region, city
+    from app.integrations.prod.open_data import more_places
+    try:
+        near = asyncio.run(more_places(s["industry"], params["country"], region, city))["nearby"]
+    except Exception as exc:  # the place as before; the next round asks again
+        logger.warning("nearby places not listed: %s", type(exc).__name__)
+        return region, city
+    tried = {(str(a.get("region") or ""), str(a.get("city") or "").lower()) for a in [params, *added]}
+    for place in near:
+        if (str(place.get("region") or ""), str(place.get("city") or "").lower()) not in tried:
+            added.append({"region": place.get("region"), "city": place.get("city")})
+            _sb().table(TABLE).update({"params": {**params, "added": added}}).eq("id", s["id"]).execute()
+            return place.get("region"), place.get("city")
+    return region, city
+
+
 def run_for_customer(s: dict) -> dict:
     """One round of a customer's automatic leads: a normal request or order, so quota, holds and receipts are the same as for a click."""
     from app.integrations.prod import bulk_orders, discovery_requests as dr
@@ -137,8 +162,9 @@ def run_for_customer(s: dict) -> dict:
     if amount <= 0:
         return {"status": "quota"}
     if s["kind"] == "list":
+        region, city = _next_place(s, params)
         order = bulk_orders.create(tenant_id, key=f"auto:{s['id']}:{s['next_run_at']}", created_by="schedule", vertical=s["industry"], country=params["country"],
-                                   region=params.get("region"), city=params.get("city"), require_contact=params.get("require_contact") or "any", requested=amount, fill_in=True)
+                                   region=region, city=city, require_contact=params.get("require_contact") or "any", requested=amount, fill_in=True)
         return {"status": "started", "order_id": order["id"]}
     plan = (sb.table("tenants").select("plan").eq("id", tenant_id).limit(1).execute().data or [{}])[0].get("plan")
     got = dr.start(sb, tenant_id, plan, actor=str(s["created_by"]).removeprefix("customer:"), amount=amount, vertical=s["industry"], locations=s["locations"], keywords=[],

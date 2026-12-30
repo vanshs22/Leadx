@@ -764,6 +764,7 @@ def admin_lead_bank():
     rows = sb.table("leadx_bank_stats").select("*").order("saved", desc=True).limit(10000).execute().data or []
     calls = sb.table("global_discovery_coverage").select("calls,calls_saved").gt("calls", 0).order("last_run_at", desc=True).limit(10000).execute().data or []
     return {"saved": sum(r["saved"] for r in rows), "sellable_now": sum(r["sellable_now"] for r in rows), "top": rows[:20],
+            "thin": sorted((r for r in rows if r["city"]), key=lambda r: (r["sellable_now"], -r["saved"]))[:10],  # sold out first
             "paid_calls": sum(r["calls"] for r in calls), "paid_calls_saved": sum(r["calls_saved"] for r in calls)}
 
 

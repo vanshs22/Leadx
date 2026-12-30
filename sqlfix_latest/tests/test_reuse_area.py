@@ -70,7 +70,7 @@ def test_saved_leads_are_asked_for_by_sub_area_and_trade(monkeypatch):
 def test_town_directories_reach_an_order_that_is_still_short(monkeypatch):
     _, saved = _fake(monkeypatch, waiting=0)
 
-    async def towns(industry, country, region, city, into=None):
+    async def towns(industry, country, region, city, into=None, progress=None):
         into.append({"id": "late", "name": "Late Plumbing", "city": "Brooklyn", "region": "NY"})
         return False
 

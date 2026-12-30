@@ -285,6 +285,13 @@ async def _bulk_ready(payload: dict) -> dict:
     return await ready(payload)
 
 
+@register("bank.topup")
+async def _bank_topup(payload: dict) -> dict:
+    from app.integrations.prod.bulk_orders import topup
+
+    return await topup(payload)
+
+
 @register("bulk.watch")
 async def _bulk_watch(payload: dict) -> dict:
     from app.integrations.prod.bulk_orders import watch

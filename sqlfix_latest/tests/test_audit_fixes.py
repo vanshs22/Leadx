@@ -112,7 +112,7 @@ def test_first_delivery_does_not_wait_for_slow_sources_when_map_data_is_enough(m
     monkeypatch.setattr(bulk_orders, "_save_items", lambda order, raws: None)
     monkeypatch.setattr(routes, "free_routes", free)
     monkeypatch.setattr(routes, "paid_connectors", nothing)
-    monkeypatch.setattr(routes, "search_lanes", lambda *a: asyncio.sleep(0, ([], False)))
+    monkeypatch.setattr(routes, "search_lanes", lambda *a, **k: asyncio.sleep(0, ([], False)))
     asyncio.run(bulk_orders._find({"id": "1", "requested": 10, "delivered": 0, "scanned": 0, "vertical": "plumber", "country": "US",
                                    "region": None, "city": "Seattle", "require_contact": "any"}))
     assert asked == waits
@@ -186,7 +186,7 @@ def test_the_background_search_reads_the_town_directories_in_full(monkeypatch, c
     for name in ("free_routes", "paid_connectors"):
         monkeypatch.setattr(routes, name, nothing)
     monkeypatch.setattr(routes, "town_directories", towns)
-    monkeypatch.setattr(routes, "search_lanes", lambda *a: asyncio.sleep(0, ([], False)))
+    monkeypatch.setattr(routes, "search_lanes", lambda *a, **k: asyncio.sleep(0, ([], False)))
     asyncio.run(bulk_orders.sweep({"order_id": "1"}))
     assert asked == read
 

@@ -98,7 +98,7 @@ async def reverify_stale(
             rows = (
                 (await aexec(sb.table("leads_global")
                 .select("*")
-                .order("updated_at")
+                .order("last_verified_at", nullsfirst=True)  # never checked first, then the longest ago
                 .limit(limit * 3)))
                 .data
                 or []

@@ -381,6 +381,7 @@ async def _find(order: dict) -> dict:
     page = pool[:size]
     mapped = len(page)
     done = mapped < size
+    progress: dict = {}
     if FIRST_WAIT and not order["scanned"] and waiting + mapped < need:  # map data cannot fill it: the slow sources get their full time
         extra = extra + await others() + await towns()
     if done and order["scanned"]:  # map data is used up
@@ -392,12 +393,12 @@ async def _find(order: dict) -> dict:
         if waiting + len(raws) < need:
             raws += await routes.paid_connectors(*where)
         if waiting + len(raws) < need:
-            found, more = await routes.search_lanes(*where)
+            found, more = await routes.search_lanes(*where, progress=progress)
             raws += found
             # Still short: the directories town by town, into this order. The first delivery does not wait for them.
             if order["delivered"] or not raws:
                 late: list = []
-                more = await routes.every_town_directory(*where, into=late) or more
+                more = await routes.every_town_directory(*where, into=late, progress=progress) or more
                 raws += [r for r in late if _inside(order, r, zone)]
             else:
                 more = True
@@ -405,7 +406,7 @@ async def _find(order: dict) -> dict:
     await asyncio.to_thread(_save_items, order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
     change = {"scanned": order["scanned"] + (len(raws) if done else mapped), "source_done": done,  # an unfinished map read resumes after its own rows
-              "status": "delivering", "updated_at": _now()}
+              "status": "delivering", "updated_at": _now(), **({"progress": progress} if progress else {})}
     # Only a still-running order moves on: the customer may have stopped it during the read.
     await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
     return {**order, **change}
@@ -447,15 +448,17 @@ async def sweep(payload: dict) -> dict:
     if not order:
         return {"ok": True, "status": "missing"}
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
+    free = bool(payload.get("free"))  # a top-up of the saved leads: nothing that costs a key
     await routes.free_routes(*where, budget=routes.sweep_seconds())
     rows = await asyncio.to_thread(lambda: _sb().table("bulk_order_items").select("city:lead->>city").eq("order_id", order["id"])
                                    .limit(1000).execute().data or [])
     await _town_routes(order, [r.get("city") for r in rows], routes.sweep_seconds())  # in full: the first delivery only waited a short time for them
-    await routes.paid_connectors(*where)
+    if not free:
+        await routes.paid_connectors(*where)
     more_towns = await routes.every_town_directory(*where)
-    _, more = await routes.search_lanes(*where)
+    _, more = await routes.search_lanes(*where, **({"paid": False} if free else {}))
     if more or more_towns:
-        await asyncio.to_thread(_next, order, "bulk.sweep", f"sweep:{int(time.time() * 1000)}", priority=-2)
+        await asyncio.to_thread(_next, order, "bulk.sweep", f"sweep:{int(time.time() * 1000)}", priority=-2, **({"free": True} if free else {}))
     return {"ok": True, "status": "running" if more else "done"}
 
 
@@ -512,6 +515,24 @@ def watch(payload: dict | None = None) -> dict:
     return {"ok": True, "restarted": len(stuck), "refilled": len(unread)}
 
 
+TOPUP = 5  # trade and place pairs filled up each night
+
+
+@to_async
+def topup(payload: dict | None = None) -> dict:
+    """Once a day: read the free sources again for what customers order most, so the next order finds it saved."""
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    orders = _sb().table("bulk_orders").select("*").gte("created_at", since).order("created_at", desc=True).limit(1000).execute().data or []
+    where = lambda o: tuple(str(o.get(k) or "").lower() for k in ("vertical", "country", "region", "city"))
+    newest: dict[tuple, dict] = {}
+    for o in orders:
+        newest.setdefault(where(o), o)
+    wanted = Counter(where(o) for o in orders).most_common(TOPUP)
+    for place_key, _ in wanted:
+        _next(newest[place_key], "bulk.sweep", f"topup:{_now()[:10]}", priority=-3, free=True)
+    return {"ok": True, "queued": len(wanted)}
+
+
 # ---------------------------------------------------------------- used by the API
 class OrderError(ValueError):
     pass
@@ -540,7 +561,7 @@ def receipt(order: dict) -> dict:
     counts = _sb().rpc("leadx_bulk_receipt", {"p_order_id": order["id"]}).execute().data or {}
     adds_up = counts.get("found", 0) == sum(counts.get(k, 0) for k in ("delivered", "rejected", "already_yours", "waiting")) and counts.get("delivered") == order["delivered"]
     return {**{k: order[k] for k in ("id", "vertical", "country", "region", "city", "require_contact", "requested", "status", "fill_in", "fill_done", "error", "created_at", "list_ready_at")},
-            **counts, "adds_up": adds_up or order["status"] in {"finding", "delivering"}, "short_by": max(0, order["requested"] - order["delivered"])}
+            "progress": order.get("progress") or {}, **counts, "adds_up": adds_up or order["status"] in {"finding", "delivering"}, "short_by": max(0, order["requested"] - order["delivered"])}
 
 
 def get(tenant_id: str, order_id: str) -> Optional[dict]:

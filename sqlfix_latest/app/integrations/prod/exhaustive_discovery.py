@@ -120,11 +120,35 @@ def _searched_recently(vertical: str, source: str, location: str, query: str) ->
         return False
 
 
-@to_async
-def _saved_places(vertical: str, location: str) -> list[dict]:
-    try:
+async def _saved_places(vertical: str, location: str) -> list[dict]:
+    """Saved leads for this trade and place: searched under these words, or in one of the city's boroughs and
+    neighbourhoods, under any spelling of the trade."""
+    from app.integrations.prod import area
+    from app.integrations.prod.industry_terms import same_trade
+    from app.integrations.prod.send_policy import _STATE_NAMES
+    parts = [p.strip() for p in location.split(",") if p.strip()]
+    if len(parts) > 1 and parts[-1].lower() in COUNTRY_NAMES:
+        parts.pop()
+    country, region, city, zone = _country_of(location), None, parts[0] if parts else None, None
+    if country == "US" and parts:
+        region = _STATE_NAMES.get(parts[-1].lower()) or (parts[-1].upper() if parts[-1].upper() in _STATE_NAMES.values() else None)
+        city = None if region and len(parts) == 1 else parts[0]
+    if city:
+        zone = await area.resolve(country, region, city)
+
+    def read() -> list[dict]:
         from app.memory.supabase_client import get_supabase
-        rows = get_supabase().table("leads_global").select("*").eq("category", vertical).eq("raw_data->>searched", location.strip().lower()).neq("business_status", "CLOSED").limit(1000).execute().data or []
+        saved = lambda: get_supabase().table("leads_global").select("*").in_("category", same_trade(vertical)).neq("business_status", "CLOSED")
+        rows = saved().eq("raw_data->>searched", location.strip().lower()).limit(1000).execute().data or []
+        if zone:
+            # ponytail: exact city spellings as the map writes them, title-cased; matching by position needs coordinates on the row.
+            near = saved().in_("city", [n.title() for n in zone.names]).limit(1000).execute().data or []
+            have = {r.get("id") for r in rows}
+            rows += [r for r in near if r.get("id") not in have and (not region or str(r.get("state") or region).upper() == region)]
+        return rows
+
+    try:
+        rows = await asyncio.to_thread(read)
     except Exception as exc:
         logger.debug("saved places unavailable: %s", type(exc).__name__)
         return []

@@ -254,6 +254,9 @@ function OrderRow({ order: o, act, download, canSend, pick }: { canSend: boolean
         </div>
       </div>
       <Progress label="Delivered" value={o.delivered} max={o.requested} />
+      {o.progress?.areas ? <Progress label="Towns and ZIP codes searched" value={o.progress.areas - (o.progress.areas_left || 0)} max={o.progress.areas} /> : null}
+      {o.status === "completed" ? <p className="text-xs font-medium text-ink">{o.short_by ? `Everything searched${o.progress?.areas ? `: ${n(o.progress.areas)} towns and ZIP codes` : ""}. ${n(o.delivered)} found.` : "Target met."}</p> : null}
+      {Object.keys(o.sources || {}).length ? <p className="text-xs text-ink-muted">From: {Object.entries(o.sources || {}).sort((a, b) => b[1] - a[1]).map(([from, amount]) => `${from === "bank" ? "saved leads" : from.replace(/_/g, " ")} (${n(amount)})`).join(", ")}</p> : null}
       {o.delivered > 0 && (o.fill_in || o.filled_in > 0) ? (
         <div className="flex items-end gap-3">
           <div className="flex-1"><Progress label={o.fill_done ? "Websites read, finished" : o.fill_in ? "Websites read" : "Websites read, paused"} value={o.filled_in} max={o.with_website} /></div>

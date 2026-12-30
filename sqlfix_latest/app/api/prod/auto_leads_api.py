@@ -31,6 +31,7 @@ class New(BaseModel):
     amount: int = Field(ge=1, le=50_000)
     every_hours: Every = 168
     require_need: Optional[bool] = None  # True: proven leads. None: what the plan is for
+    nearby: bool = False  # list leads: when a place is used up, go on with the nearest city
 
 
 class Edit(BaseModel):
@@ -48,7 +49,8 @@ def _view(row: dict) -> dict[str, Any]:
     params, last = row.get("params") or {}, row.get("last_result") or {}
     out = {"id": row["id"], "kind": row["kind"], "vertical": row["industry"], "country": params.get("country"), "region": params.get("region") or "", "city": params.get("city") or "",
            "amount": row["target_new_leads"], "every_hours": row["interval_hours"], "active": row["active"], "next_run_at": row["next_run_at"], "last_run_at": row.get("last_run_at"),
-           "status": row.get("last_status"), "delivered": None, "wanted": None, "used_up": False}
+           "status": row.get("last_status"), "delivered": None, "wanted": None, "used_up": False,
+           "nearby": bool(params.get("nearby")), "added": [a.get("city") for a in params.get("added") or []]}
     if last.get("order_id"):
         order = bulk_orders.get(row["tenant_id"], last["order_id"])
         if order:
@@ -92,7 +94,8 @@ def create_auto(tenant_id: UUID, body: New, ctx: TenantContext = Depends(require
         plan = (sb.table("tenants").select("plan").eq("id", tid).limit(1).execute().data or [{}])[0].get("plan")
         icp_id = find_or_create_icp(sb, tid, vertical=vertical, geos=locations, keywords=[], offer=offer, require_need=wants_proof(plan, body.require_need))
     row = schedules.create_schedule(tenant_id=tid, name=f"{vertical} {locations[0] if locations else body.country}"[:120], kind=body.kind, icp_id=icp_id, industry=vertical, locations=locations,
-                                    params={"country": body.country, "region": region or None, "city": city or None, "offer": offer, "require_contact": body.require_contact},
+                                    params={"country": body.country, "region": region or None, "city": city or None, "offer": offer, "require_contact": body.require_contact,
+                                            "nearby": body.nearby and body.kind == "list"},
                                     target_new_leads=body.amount, interval_hours=body.every_hours, created_by=f"customer:{ctx.user_id}")
     schedules.fire(row)  # the first round starts now, not at the next tick
     return _view(schedules.get_schedule(row["id"]) or row)

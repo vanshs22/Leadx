@@ -24,6 +24,7 @@ export default function AutomaticPage() {
   const [every, setEvery] = useState(168);
   const [offer, setOffer] = useState("");
   const [proof, setProof] = useState("");
+  const [nearby, setNearby] = useState(false);
   const [rows, setRows] = useState<AutoLeads[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
@@ -50,7 +51,7 @@ export default function AutomaticPage() {
       {notice ? <Notice tone="success" onDismiss={() => setNotice("")}>{notice}</Notice> : null}
 
       <Panel title="Add a target" description="Add one for each kind of customer you want. The first round starts right away.">
-        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(() => crmAuto.create(getTenantId(), { ...search, kind, amount, every_hours: every, offer, require_need: requireNeed(proof) }), "Started. The first leads arrive in a few minutes."); }}>
+        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(() => crmAuto.create(getTenantId(), { ...search, kind, amount, every_hours: every, offer, require_need: requireNeed(proof), nearby: kind === "list" && nearby }), "Started. The first leads arrive in a few minutes."); }}>
           <fieldset className="grid gap-3 sm:grid-cols-2">
             <legend className="field-label">Kind of leads</legend>
             {([["list", "List leads", "Fast and many. From open business data, then each website is read."], ["verified", "Verified leads", "Fewer and deeper. Contacts checked and fit scored before you get them."]] as const).map(([value, title, text]) => (
@@ -67,6 +68,8 @@ export default function AutomaticPage() {
             {kind === "verified" ? <><div><label className="field-label" htmlFor="auto-offer">What you sell</label><select id="auto-offer" className="select" value={offer} onChange={(e) => setOffer(e.target.value)}><option value="">Something else</option>{OFFERS.filter(([key]) => key !== "other").map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div><ProofSelect id="auto-proof" value={proof} onChange={setProof} /></> : null}
           </div>
           {needsPlace ? <p className="text-[0.8125rem] text-ink-muted">Verified leads need a state or a city.</p> : null}
+          {kind === "list" && search.city.trim() ? <label className="flex items-start gap-2 text-[0.8125rem] text-ink-muted"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-700" checked={nearby} onChange={(e) => setNearby(e.target.checked)} />
+            <span><span className="font-medium text-ink">Add nearby cities when this one is used up.</span> Off: we stay inside your city.</span></label> : null}
           <button type="submit" className="btn-primary" disabled={busy || needsPlace || search.vertical.trim().length < 2} aria-busy={busy}>{busy ? "Working…" : "Start automatic leads"}</button>
         </form>
       </Panel>
@@ -83,7 +86,7 @@ export default function AutomaticPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2"><span className="font-semibold capitalize text-ink">{r.vertical}</span><span className="text-[0.8125rem] text-ink-muted">{place}</span><StatusBadge status={r.active ? r.status || "queued" : "paused"} label={r.active ? STATUS[r.status || "queued"] || "Running" : "Paused"} /></div>
-                    <p className="mt-1 text-xs text-ink-muted">{r.kind === "list" ? "List" : "Verified"} leads. {r.wanted != null && r.status === "completed" ? `Last round: ${n(r.delivered)} of ${n(r.wanted)} delivered.` : ""} {r.active ? `Next round ${new Date(r.next_run_at).toLocaleString()}.` : ""}</p>
+                    <p className="mt-1 text-xs text-ink-muted">{r.kind === "list" ? "List" : "Verified"} leads. {r.wanted != null && r.status === "completed" ? `Last round: ${n(r.delivered)} of ${n(r.wanted)} delivered.` : ""} {r.nearby ? (r.added.length ? `Now also: ${r.added.join(", ")}.` : "Nearby cities are added when needed.") : ""} {r.active ? `Next round ${new Date(r.next_run_at).toLocaleString()}.` : ""}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <input aria-label={`How many each time for ${name}`} className="input w-24 tabular-nums" type="number" min={1} max={r.kind === "list" ? 50000 : 500} defaultValue={r.amount} key={r.amount}
