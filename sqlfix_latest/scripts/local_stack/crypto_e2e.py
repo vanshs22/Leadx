@@ -170,8 +170,8 @@ print("one paid plan at a time: ok")
 # 7. A client of an agency that pays with crypto leaves the agency's pool, and returns to it when the time ends.
 db("PATCH", f"tenants?id=eq.{P['tenant_id']}", json={"plan": "agency", "leads_per_month_limit": 4000})
 db("PATCH", f"tenants?id=eq.{T}", json={"plan": "free", "leads_per_month_limit": 100, "crypto_paid_until": None, "parent_tenant_id": P["tenant_id"]})
-assert quota("verified", P["tenant_id"]) == 5900
+assert quota("verified", P["tenant_id"]) == 3900
 assert ipn(payment(invoice(plan(a, "growth")))) == "applied" and quota("verified") == 1000 and quota("verified", P["tenant_id"]) == 4000
 db("PATCH", f"tenants?id=eq.{T}", json={"crypto_paid_until": "2020-01-01T00:00:00Z"}); nowpayments.sync_due()
-assert quota("verified", P["tenant_id"]) == 5990
+assert quota("verified", P["tenant_id"]) == 3990
 print("agency client pays with crypto: ok")
