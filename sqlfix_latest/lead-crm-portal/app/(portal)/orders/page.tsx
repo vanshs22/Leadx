@@ -35,6 +35,8 @@ export default function OrdersPage() {
   const [layout, setLayout] = useState("full");
   const [dont, setDont] = useState("");
   const [sends, setSends] = useState<Awaited<ReturnType<typeof crmOrders.deliveries>> | null>(null);
+  const [words, setWords] = useState("");
+  const [either, setEither] = useState("");
   const run = useRef(0);
   const key = useRef("");
 
@@ -58,6 +60,22 @@ export default function OrdersPage() {
 
   async function countNow(event: React.FormEvent) {
     event.preventDefault();
+    await countOf(search);
+  }
+
+  async function fromWords(event: React.FormEvent) {
+    event.preventDefault();
+    setError(null); setNotice("");
+    try {
+      const { either: both, zip, ...found } = await crmOrders.parse(getTenantId(), words);
+      change(found);
+      setEither(both ? found.city : "");
+      if (zip) setNotice(`Orders cannot search one postcode yet. Type the city to include ${zip}.`);
+      else if (found.vertical.length >= 2 && (found.city || found.region || found.country !== "US")) await countOf(found);
+    } catch (caught) { setError(caught); }
+  }
+
+  async function countOf(search: BulkSearch) {
     const mine = ++run.current;
     setBusy("count"); setError(null); setNotice(""); setCount(null);
     try {
@@ -117,6 +135,14 @@ export default function OrdersPage() {
       {notice ? <Notice tone="success" onDismiss={() => setNotice("")}>{notice}</Notice> : null}
 
       <Panel title="Who do you want to reach?" description="Counting is free. The first count of a new search takes up to a minute.">
+        <form className="mb-5 flex flex-wrap items-end gap-2" onSubmit={fromWords}>
+          <div className="min-w-60 flex-1">
+            <label className="field-label" htmlFor="order-words">Say it in a few words</label>
+            <input id="order-words" className="input w-full" maxLength={200} placeholder="new york hvac" value={words} onChange={(e) => setWords(e.target.value)} />
+          </div>
+          <button type="submit" className="btn-secondary" disabled={words.trim().length < 2 || busy !== ""}>Find</button>
+          {either ? <p className="w-full text-xs text-ink-muted">Searching {either} city. <button type="button" className="underline" onClick={() => { setEither(""); const all = { ...search, city: "" }; change(all); void countOf(all); }}>Search all of {either} state instead</button></p> : null}
+        </form>
         <form className="space-y-5" onSubmit={countNow}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <PlaceFields id="order" value={search} onChange={change} />

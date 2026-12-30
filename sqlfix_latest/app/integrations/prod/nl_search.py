@@ -60,6 +60,61 @@ def parse_query(text: str) -> dict[str, Any]:
     return {"query": text, "filters": f, "explanation": why}
 
 
+_FILLER = {"find", "get", "me", "need", "want", "show", "i", "we", "all", "the", "a", "of", "for", "leads", "lead", "list", "please", "near", "around", "some"}
+
+
+def _known_trades() -> list[str]:
+    """Longest first, so "heating and cooling" is one trade."""
+    from app.integrations.prod.industry_terms import _ALIASES, _T
+    from app.integrations.prod.open_data import _ALIASES as DATA
+    words = {*_T, *_ALIASES, *DATA, *(t.lower() for terms in _T.values() for t in terms)}
+    return sorted(words | {w + "s" for w in words}, key=len, reverse=True)
+
+
+def parse_order(text: str) -> dict[str, Any]:
+    """"new york hvac" -> the trade and place of a lead order. Nothing is ordered: the customer sees the fields first.
+    ``either`` says the place could be the city or the whole state; ``zip`` is a postcode, which orders cannot take yet."""
+    from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES
+    from app.integrations.prod.send_policy import _STATE_NAMES
+    q = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ,'\-]", " ", (text or "").lower())).strip(" ,")
+    postcode = re.search(r"\b\d{5}\b", q)
+    q = " ".join(w for w in q.split() if w.strip(",") not in _FILLER and not w.strip(",").isdigit())
+    country, region, city, either = "US", "", "", False
+    for name in sorted(COUNTRY_NAMES, key=len, reverse=True):
+        if m := re.search(rf"[ ,]+{name}$", q):
+            country, q = COUNTRY_NAMES[name], q[:m.start()]
+            break
+    if " in " in q:
+        vertical, spot = q.split(" in ", 1)
+    else:
+        vertical, spot = q, ""
+        for trade in _known_trades():
+            if m := re.search(rf"(?<![a-z]){re.escape(trade)}(?![a-z])", q):
+                vertical, spot = trade, f"{q[:m.start()]} {q[m.end():]}"
+                break
+    spot = " ".join(spot.split()).strip(" ,")
+    if country == "US" and spot:
+        codes = set(_STATE_NAMES.values()) | {"DC"}
+        # A two-letter state only after a town or a comma: alone, "la" is more likely the city.
+        if (m := re.search(r"[ ,]+([a-z]{2})$", spot)) and m.group(1).upper() in codes:
+            region, spot = m.group(1).upper(), spot[:m.start()]
+        else:
+            for name in sorted(_STATE_NAMES, key=len, reverse=True):
+                if m := re.search(rf"(?<![a-z]){name}(?![a-z])", spot):
+                    region = _STATE_NAMES[name]
+                    rest = f"{spot[:m.start()]} {spot[m.end():]}".split()
+                    if rest == ["city"]:
+                        spot = name
+                    elif not rest and name == "new york":
+                        spot, either = name, True
+                    else:
+                        spot = " ".join(w for w in rest if w != "state")
+                    break
+    city = " ".join(spot.replace(",", " ").split()).title()
+    out = {"vertical": vertical.strip(" ,"), "country": country, "region": region, "city": city, "either": either}
+    return {**out, "zip": postcode.group(0)} if postcode else out
+
+
 _BOOL = ("has_email", "has_phone", "has_website", "has_booking")
 
 

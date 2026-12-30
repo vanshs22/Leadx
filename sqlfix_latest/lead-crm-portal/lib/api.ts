@@ -1315,6 +1315,8 @@ export const crmAuto = {
 };
 
 export const crmOrders = {
+  parse: (tenantId: string, q: string) =>
+    api<BulkSearch & { either: boolean; zip?: string }>(`/crm/${tenantId}/bulk-orders/parse?${new URLSearchParams({ q })}`, { cache: "no-store" }),
   morePlaces: (tenantId: string, search: BulkSearch) =>
     api<MorePlaces>(`/crm/${tenantId}/bulk-orders/more-places?${new URLSearchParams(search)}`, { cache: "no-store" }),
   count: (tenantId: string, search: BulkSearch) =>

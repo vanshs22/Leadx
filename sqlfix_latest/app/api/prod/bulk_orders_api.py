@@ -93,6 +93,14 @@ async def _slow(name: str, tenant_id: str, look_up: Callable[..., Awaitable[dict
     return task.result()
 
 
+@router.get("/{tenant_id}/bulk-orders/parse")
+def parse(tenant_id: UUID, q: str = Query(min_length=2, max_length=200), ctx: TenantContext = Depends(require_tenant)):
+    """One line such as "new york hvac" as the order's trade and place. Nothing is ordered."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.nl_search import parse_order
+    return parse_order(q)
+
+
 @router.get("/{tenant_id}/bulk-orders/count")
 async def count(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=80), country: str = Query(pattern=r"^[A-Z]{2}$"),
                 region: str = Query("", max_length=10, pattern=r"^[A-Za-z0-9]*$"), city: str = Query("", max_length=80), ctx: TenantContext = Depends(require_tenant)):
