@@ -208,10 +208,30 @@ def _best_first(raws: list[dict]) -> list[dict]:
     return sorted(raws, key=lambda r: -sum(bool(r.get(k)) for k in ("email", "website", "phone", "owner_name")))
 
 
+def _one_per_desk(raws: list[dict]) -> tuple[list[dict], set]:
+    """Same phone at the same postcode is one place to call: a practice listed once more for each person working there.
+    The first listing stays and takes what the others know; returns the rows and the ids() of the repeats."""
+    first, out, repeats = {}, [], set()
+    for raw in raws:
+        keys = _match_keys(raw)
+        post = next((k[1] for k in keys if isinstance(k, tuple)), None)
+        if not (post and isinstance(keys[0], str)):
+            out.append(raw)
+            continue
+        i = first.setdefault((keys[0], post), len(out))
+        if i < len(out):
+            out[i] = {**out[i], **{k: raw[k] for k in ("website", "email", "socials") if raw.get(k) and not out[i].get(k)}}
+            repeats.add(id(raw))
+        out.append(raw)
+    return out, repeats
+
+
 def _save_items(order: dict, raws: list[dict]) -> None:
     rows, order_id = [], order["id"]
+    # shortcut: repeats are found within one batch of the list; compare against saved rows if later pages show them.
+    raws, repeats = _one_per_desk(raws)
     for n, (raw, lead) in enumerate(_chains_last([(raw, to_lead(raw, order["vertical"], order["country"])) for raw in raws])):
-        reason = "no_usable_name" if lead is None else None if _has(lead, order["require_contact"]) else "contact_not_usable"
+        reason = "no_usable_name" if lead is None else "duplicate" if id(raw) in repeats else None if _has(lead, order["require_contact"]) else "contact_not_usable"
         rows.append({"order_id": order_id, "source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "seq": int(order["scanned"]) + n,
                      "lead": lead or {"name": raw.get("name")}, "state": "rejected" if reason else "waiting", "reason": reason})
     for i in range(0, len(rows), 1000):

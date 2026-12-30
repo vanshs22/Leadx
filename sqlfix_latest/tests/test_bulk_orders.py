@@ -1,6 +1,7 @@
 import pytest
 
 from app.api.prod.bulk_orders_api import _cell
+from app.integrations.prod import bulk_orders
 from app.integrations.prod.bulk_orders import _has, to_lead
 
 
@@ -62,3 +63,25 @@ def test_chain_outlets_queue_behind_local_businesses():
         ("Burger King #1", "bk.com"), ("Burger King #2", "bk.com"), ("Joe's Diner", "joes.com"), ("Burger King", None),
         ("Burger King #3", "bk.com"), ("Two Sites", "two.com"), ("Two Sites", "two.com")])] + [(7, None)]
     assert [n for n, _ in _chains_last(found)] == [2, 5, 6, 7, 0, 1, 3, 4]
+
+
+def test_one_practice_listed_with_each_of_its_dentists_is_one_lead(monkeypatch):
+    saved = []
+
+    class Table:
+        def upsert(self, rows, **_):
+            saved.extend(rows)
+            return self
+
+        def execute(self):
+            return None
+
+    monkeypatch.setattr(bulk_orders, "_sb", lambda: type("Sb", (), {"table": lambda self, _: Table()})())
+    at = {"phone": "0161 444 5250", "address": "3 Fog Lane, Manchester, M20 6AX", "source": "overture"}
+    raws = [{**at, "id": "1", "name": "Pearl Smile", "website": "https://pearlsmile.co.uk"},
+            {**at, "id": "2", "name": "A Ashtab", "email": "desk@pearlsmile.co.uk"},
+            {**at, "id": "3", "name": "Other Branch", "address": "9 High St, Manchester, M1 1AA"}]
+    bulk_orders._save_items({"id": "o", "vertical": "dentist", "country": "GB", "scanned": 0, "require_contact": "any"}, raws)
+    state = {r["lead"]["name"]: (r["state"], r["reason"]) for r in saved}
+    assert state == {"Pearl Smile": ("waiting", None), "A Ashtab": ("rejected", "duplicate"), "Other Branch": ("waiting", None)}
+    assert next(r["lead"] for r in saved if r["lead"]["name"] == "Pearl Smile")["email"] == "desk@pearlsmile.co.uk"
