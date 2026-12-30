@@ -65,8 +65,12 @@ def test_the_searches_go_on_to_every_sub_place(monkeypatch):
     async def spots(*a):
         return ["Astoria"], [("Queens", "11102")]
 
-    async def search(q):
+    paid_for = []
+
+    async def search(q, paid=True):
         searched.append(q)
+        if paid:
+            paid_for.append(q)
         return [{"title": "Pipe Pros", "snippet": "Astoria plumber 718 555 0100", "link": "https://pipepros.example"}] if "Astoria" in q else []
 
     async def nothing(*a, **k):
@@ -83,6 +87,7 @@ def test_the_searches_go_on_to_every_sub_place(monkeypatch):
     found, _ = asyncio.run(routes.search_lanes("plumber", "US", "NY", "New York"))
     assert '"plumber" "Astoria, NY"' in searched and 'site:facebook.com "plumber" "Queens, NY 11102"' in searched
     assert [r["city"] for r in found][:1] == ["Astoria"]  # a result naming the sub-place is not thrown out
+    assert paid_for == ['site:yelp.com "plumber" "New York, NY"']  # the sweep never costs a paid search
 
 
 def test_directories_are_read_town_by_town_until_none_is_left(monkeypatch):

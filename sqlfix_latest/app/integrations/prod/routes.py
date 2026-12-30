@@ -246,10 +246,11 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     towns, zips = await sub_places(industry, country, region, city)
     spots = [(location, city)] + [(place(country, region, t), t) for t in towns] + [(f"{place(country, region, t)} {code}", t) for t, code in zips]
     # One search stops at about a hundred answers, so every town, neighbourhood and postcode is asked on its own.
-    # shortcut: only the plain search when each one is paid for; the sites are added with a search server of one's own.
+    # Hundreds of places per order: asked of one's own search server only, never paid for. Paid map searches cover them, under a cap.
     sweep = [(template.format(industry=industry, location=spot), town)
-             for template in (_SWEEP if searxng_url() else _SWEEP[:1]) for spot, town in spots]
+             for template in (_SWEEP if searxng_url() else ()) for spot, town in spots]
     towns_of = dict(lanes[:size] + sweep + lanes[size:])  # the first batch of the whole place, then every spot, then the rest
+    free_only = {q for q, _ in sweep} - {q for q, _ in lanes}
     todo = [q for q in towns_of if _key(q) not in done]
     limit = int(os.getenv("LEADX_SEARCH_MONTHLY_LIMIT", "0"))
     claimed = True
@@ -265,7 +266,7 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
 
     async def ask(q: str) -> list[dict]:
         async with gate:
-            return await (_search(q) if paid else _search(q, False))
+            return await (_search(q) if paid and q not in free_only else _search(q, False))
 
     results = await asyncio.gather(*(ask(q) for q in batch), return_exceptions=True)
     failed = [r for r in results if isinstance(r, BaseException)]
