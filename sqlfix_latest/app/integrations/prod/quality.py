@@ -411,6 +411,9 @@ async def _save_to_crm(sb: Any, tenant_id: str, assignment_id: str, lead_id: str
     return out
 
 
+PROVEN_HOLD_DAYS = 60
+
+
 async def assign_lead(
     lead_id: str,
     tenant_id: str,
@@ -697,6 +700,10 @@ async def assign_lead(
         }
         if quota_kind != "verified":
             assignment_payload["quota_kind"] = quota_kind  # a credit goes back to this quota
+        elif existing_assignment_id and existing[0].get("quota_kind"):
+            assignment_payload["quota_kind"] = None  # the earlier sale used another quota
+        if quota_kind == "proven":  # no other seller of the same thing gets it meanwhile (leadx_reuse_reasons)
+            assignment_payload["exclusive_until"] = (datetime.now(timezone.utc) + timedelta(days=PROVEN_HOLD_DAYS)).isoformat()
         if existing_assignment_id:
             updated = (await aexec(
                 sb.table("lead_assignments").update(assignment_payload)

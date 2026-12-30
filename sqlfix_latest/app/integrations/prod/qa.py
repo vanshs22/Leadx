@@ -95,6 +95,38 @@ def report_bad_lead(
     return (r.data or [row])[0]
 
 
+# Needs that the home page itself can disprove. A job advert, a permit or a review is not on it, so those wait for a person.
+_ON_THE_PAGE = {"no_website", "no_online_booking", "slow_or_broken_site", "missing_page_basics", "ads_without_capture"}
+
+
+async def need_is_wrong(tenant_id: str, lead_id: str) -> Optional[bool]:
+    """Read the website again. True: it shows the opposite of every need we sold. False: a need is still there. None: could not check."""
+    from app.integrations.prod import enricher
+    from app.integrations.prod.local_signals import detect_site_gaps
+    from app.integrations.prod.offers import OFFERS
+    sb = get_supabase()
+    lead = ((await aexec(sb.table("leads_global").select("name,city,website").eq("id", lead_id).limit(1))).data or [{}])[0]
+    needs = {n for _, kinds in OFFERS.values() for n in kinds}
+    rows = (await aexec(sb.table("lead_signals").select("tenant_id,signal_type,evidence,expires_at").eq("lead_id", lead_id).limit(200))).data or []
+    now = datetime.now(timezone.utc).isoformat()
+    sold = [r for r in rows if r.get("signal_type") in needs and str(r.get("expires_at") or now) >= now and str(r.get("tenant_id") or tenant_id) == tenant_id]
+    if not sold:
+        return None
+    website = lead.get("website") or await enricher._resolve_website(str(lead.get("name") or ""), lead.get("city"))
+    website = enricher._normalize_website_url(website)
+    page = await enricher.fetch_scrapling(website) if website and await enricher.home_allowed(website) else {}
+    html = (page.get("html") or "") if page.get("ok") else ""
+    facts = enricher.site_facts(html)
+    if not facts:
+        return None
+    booking = bool(enricher._parse_content(html, website).get("has_booking"))
+    still = {o.type for o in detect_site_gaps({**facts, "has_website": True, "has_booking": booking, "url": website})}
+    if any(r["signal_type"] in still for r in sold):
+        return False
+    # A slow page is not measured here, so it cannot be disproved.
+    return True if all(r["signal_type"] in _ON_THE_PAGE and "slow load" not in str(r.get("evidence")) for r in sold) else None
+
+
 async def _invalidate_confirmed_email(sb, report_id: str) -> None:
     """An admin-confirmed dead email is dead for every tenant, so stop the shared pool from handing it out as verified again.
     Only after admin confirmation: a single client's claim must not be able to poison a lead shared with others."""

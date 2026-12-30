@@ -1386,7 +1386,7 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
     immediately (idempotent). Response always includes a clear credit status
     so the UI can show "Credited: 1 lead" instead of a silent backend action.
     """
-    from app.integrations.prod.qa import report_bad_lead as _report
+    from app.integrations.prod.qa import need_is_wrong, report_bad_lead as _report
     from app.integrations.prod.credits import credit_dead_contact
     sb = _sb()
     tid, aid = str(tenant_id), str(assignment_id)
@@ -1423,11 +1423,18 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
         "other": "manual",
     }
     credit_type = reason_map.get((body.reason or "").lower(), "manual")
+    source, wrong = {"report_id": report.get("id"), "source": "client_report"}, None
+    if (body.reason or "").lower() == "need_not_true" and rows[0].get("lead_id"):
+        try:
+            wrong = await asyncio.wait_for(need_is_wrong(tid, str(rows[0]["lead_id"])), 45)
+        except Exception as exc:  # could not check: a person looks at it
+            logger.warning("need could not be checked again: %s", type(exc).__name__)
+        source["need_wrong"] = wrong
     credit_result = {"ok": False, "credited": 0}
     try:
         credit_result = await credit_dead_contact(
-            tid, aid, credit_type, {"report_id": report.get("id"), "source": "client_report"}, by_client=True
-        ) if credit_type != "manual" else {"ok": False, "credited": 0, "error": "needs_review"}
+            tid, aid, credit_type, source, by_client=True
+        ) if credit_type != "manual" or wrong else {"ok": False, "credited": 0, "error": "needs_review"}
         if credit_result.get("credited"):  # already paid back, so it is not waiting for a person
             await aexec(sb.table("bad_lead_reports").update({"status": "credited", "resolved_at": datetime.now(timezone.utc).isoformat()}).eq("id", report["id"]))
     except Exception:
@@ -1444,7 +1451,11 @@ async def report_bad_lead(tenant_id: UUID, assignment_id: UUID, body: BadLeadRep
             "message": (
                 "Already credited earlier for this lead."
                 if credit_result.get("already_credited")
-                else ("1 lead credited to your quota." if credited else "Report received. Our team will check it.")
+                else f"More than 10% of these leads were bad, so all of them are credited: {1 + int(credit_result['batch_credited'])} leads just now."
+                if credit_result.get("batch_credited")
+                else ("1 lead credited to your quota." if credited
+                      else "We read the website again and the need still shows. Our team will check your report." if wrong is False
+                      else "Report received. Our team will check it.")
             ),
         },
     }

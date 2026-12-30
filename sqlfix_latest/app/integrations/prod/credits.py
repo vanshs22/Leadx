@@ -136,7 +136,14 @@ async def run_quality_guarantee_tick(limit: int = 500) -> dict:
                 if email and is_valid_email(email) and not await email_deliverable(email):
                     r=await credit_dead_contact(str(a["tenant_id"]),str(a["id"]),"dead_email",{"email":email,"mx_ok":False}); credited += int(r.get("credited") or 0)
             except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-    return {"ok":True,"checked":len(rows),"credited":credited,"window_days":14}
+    # A credit that came while its run was still delivering did not count against the whole run; ask again now.
+    given=await offload(all_rows, lambda: sb.table("lead_credits").select("id,tenant_id,assignment_id,detail").gte("created_at",cutoff).order("id"), limit)
+    batch_credited=0
+    for c in given:
+        if not c.get("assignment_id") or (c.get("detail") or {}).get("source") == "batch": continue
+        try: batch_credited += int((await aexec(sb.rpc("leadx_credit_batch", {"p_tenant_id": str(c["tenant_id"]), "p_assignment_id": str(c["assignment_id"])}))).data or 0)
+        except Exception as exc: logger.warning("whole-batch credit check failed: %s", type(exc).__name__); break  # e.g. a database without this function
+    return {"ok":True,"checked":len(rows),"credited":credited,"batch_credited":batch_credited,"window_days":14}
 
 
 @to_async

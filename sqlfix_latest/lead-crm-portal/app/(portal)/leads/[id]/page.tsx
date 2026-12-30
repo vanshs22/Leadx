@@ -537,6 +537,7 @@ export default function LeadDetailPage() {
                 <option value="email_bounce">Email bounce</option>
                 <option value="closed">Closed</option>
                 <option value="duplicate">Duplicate</option>
+                <option value="need_not_true">The need was not true</option>
                 <option value="other">Other</option>
               </select>
               <button aria-label="Report" disabled={busy} onClick={reportBad} className="btn-danger btn-sm">Report</button>
