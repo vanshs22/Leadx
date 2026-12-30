@@ -477,8 +477,9 @@ def _places_read(industry: str, source: str) -> set[str]:
         {"vertical_key": industry.strip().lower(), "source": source}).eq("exhausted", True).gte("last_run_at", since))}
 
 
-async def every_town_directory(industry: str, country: str, region: Optional[str], city: Optional[str]) -> bool:
-    """The directory pages of the next few towns and neighbourhoods inside the order's place. True while some are left."""
+async def every_town_directory(industry: str, country: str, region: Optional[str], city: Optional[str], *, into: Optional[list] = None) -> bool:
+    """The directory pages of the next few towns and neighbourhoods inside the order's place. True while some are left.
+    What they list is added to ``into``."""
     if country != "US" or not region:  # the directories are American, and their page addresses need the state
         return False
     from app.integrations.prod.open_data import sub_places
@@ -490,7 +491,9 @@ async def every_town_directory(industry: str, country: str, region: Optional[str
     batch = todo[:int(os.getenv("LEADX_DIRECTORY_TOWNS", "5"))]
     if not batch:
         return False
-    await town_directories(industry, country, region, batch, budget=sweep_seconds())
+    found = await town_directories(industry, country, region, batch, budget=sweep_seconds())
+    if into is not None:
+        into += found or []
     after = await asyncio.to_thread(_places_read, industry, "route:directories")
     # A batch that could not be read at all would be picked again for ever: stop until the next order.
     return len(todo) > len(batch) and any(place(country, region, t).lower() in after for t in batch)

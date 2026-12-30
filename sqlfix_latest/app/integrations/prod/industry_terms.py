@@ -52,6 +52,15 @@ def canonical(industry: str) -> str:
     return _ALIASES.get(key, key)
 
 
+def same_trade(industry: str) -> list[str]:
+    """Every way one trade gets written, so saved leads are shared between "plumber", "plumbers" and "plumbing"."""
+    key = canonical(industry)
+    words = {(industry or "").strip().lower(), key, *(a for a, k in _ALIASES.items() if k == key)}
+    words |= {t.lower() for t in _T.get(key, [])[:1]}  # "hvac contractor", "roofing contractor"
+    words |= {w + "s" for w in words if not w.endswith(("s", "ing"))}
+    return sorted(w for w in words if w)
+
+
 def terms(industry: str) -> list[str]:
     """Search terms for an industry, most specific first. Unknown industries still get four useful variants."""
     key = canonical(industry)

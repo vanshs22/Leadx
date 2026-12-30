@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from app.integrations.prod import routes
 from app.integrations.prod import area
+from app.integrations.prod.industry_terms import same_trade
 from app.integrations.prod.open_data import country_places
 from app.integrations.prod.public_registers import register_places
 from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
@@ -347,7 +348,10 @@ async def _find(order: dict) -> dict:
     and rows that exist are left alone."""
     need = order["requested"] - order["delivered"]
     size = need + need // 3 + 300
-    waiting = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_from_bank", {"p_order_id": order["id"], "p_n": size}).execute())).data or 0
+    zone = await area.resolve(order["country"], order.get("region"), order.get("city"))
+    bank = {"p_order_id": order["id"], "p_n": size, "p_trades": same_trade(order["vertical"]),  # and the city's boroughs and neighbourhoods
+            "p_towns": list(zone.names) if zone and order.get("city") else None}
+    waiting = (await asyncio.to_thread(lambda: _sb().rpc("leadx_bulk_from_bank", bank).execute())).data or 0
     await _refresh_saved(order)
     if waiting >= need:  # enough saved already: no source is read
         await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
@@ -356,7 +360,6 @@ async def _find(order: dict) -> dict:
         return {**order, **change}
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
-    zone = await area.resolve(order["country"], order.get("region"), order.get("city"))
 
     async def others(budget: Optional[float] = None) -> list[dict]:
         return [r for r in await routes.free_routes(*where, **({"budget": budget} if budget else {})) if _inside(order, r, zone)]
@@ -391,6 +394,13 @@ async def _find(order: dict) -> dict:
         if waiting + len(raws) < need:
             found, more = await routes.search_lanes(*where)
             raws += found
+            # Still short: the directories town by town, into this order. The first delivery does not wait for them.
+            if order["delivered"] or not raws:
+                late: list = []
+                more = await routes.every_town_directory(*where, into=late) or more
+                raws += [r for r in late if _inside(order, r, zone)]
+            else:
+                more = True
             done = not more
     await asyncio.to_thread(_save_items, order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())

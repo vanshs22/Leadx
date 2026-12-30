@@ -73,4 +73,10 @@ sql(f"update lead_assignments set status = 'expired', exclusive_until = null whe
 assert sql(f"select leadx_lead_reuse_ok({ROSE}, gen_random_uuid(), 'pos')") == "category_limit"
 sql(f"insert into lead_assignments (lead_id, tenant_id, vertical, status) select lead_id, tenant_id, vertical, 'new' from lead_assignments where lead_id = {ROSE} limit 1 on conflict (lead_id, tenant_id) do update set status = excluded.status")
 assert sql("select saved, sellable_now from leadx_bank_stats where city = 'Bankville'") == "3|1"
+# A lead saved under a sub-area and another spelling of the trade is shared with a city order.
+sql("insert into leads_global (fingerprint, name, name_normalized, city, state, category, phone_normalized, raw_data) values ('fp-bk', 'Brooklyn Pipe', 'brooklyn pipe', 'Brooklyn', 'NY', 'plumbing', '7185550100', '{\"country\": \"US\"}')")
+t = customer("pos")[0]
+oid = sql(f"insert into bulk_orders (tenant_id, vertical, country, region, city, requested, status, idempotency_key, offer_category) values ('{t}', 'plumber', 'US', 'NY', 'New York', 5, 'finding', gen_random_uuid(), 'pos') returning id")
+assert sql(f"select leadx_bulk_from_bank('{oid}', 5)") == "0", "exact words only without the lists"
+assert sql(f"select leadx_bulk_from_bank('{oid}', 5, array['plumber', 'plumbing'], array['new york', 'brooklyn'])") == "1"
 print("ALL PASSED")

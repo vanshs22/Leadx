@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **70 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **71 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -50,3 +50,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261229000100_leadx_starter_verified_300.sql` — raises the verified limit of Starter workspaces from 100 to 300, and a waiting change to Starter as well. Other limits and agency clients that use the agency's quota stay as they are.
 - `20261229000200_leadx_export_people.sql` — the lead export also returns the owner's title, the team named on the website and an unverified address guess. Replaces one function; no table changes.
 - `20261230000100_leadx_three_levels.sql` — three price levels: a third monthly quota (proven leads) with packs, credits and one month of carry-over, first from the month after this migration; the plan `proven`; the choice per audience (`icp_profiles.require_need`, off for every existing audience); a Cal.com booking is stored once. Additive; checks existing rows after its first part is committed, and can be run again; replaces quota functions, three of them with one more optional parameter. Does not lower an existing limit.
+- `20261231000100_leadx_bank_area_trade.sql` — saved leads are shared across a city's sub-areas and every spelling of a trade. Replaces one function with two more optional parameters; no table or row changes. The app needs it.
