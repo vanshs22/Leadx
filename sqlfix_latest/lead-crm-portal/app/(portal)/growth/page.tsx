@@ -1,6 +1,7 @@
 "use client";
 
 import { OFFERS } from "@/lib/offers";
+import { ProofSelect, requireNeed } from "@/components/ProofSelect";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { crm, crmExtras, crmIntelligence, crmMissions, type DashboardResponse, type PipelineBoard, type ReportsSummary } from "@/lib/api";
@@ -51,6 +52,7 @@ const targetDefaults = {
   geo: "Hoboken, New Jersey",
   keywords: "med spa, botox, aesthetics",
   offer: "",
+  proof: "",
   exclusivity: "shared" as "shared" | "exclusive",
   requested: 15,
 };
@@ -183,6 +185,7 @@ export default function GrowthPage() {
         requested_leads: Math.max(1, Number(form.requested) || 1),
         name: `${form.vertical.trim()} — ${form.geo.trim()}`,
         save_icp: true,
+        require_need: requireNeed(form.proof),
       });
       setNotice(request.message || "Target saved. Your discovery request has started.");
       await refresh(true);
@@ -358,6 +361,7 @@ export default function GrowthPage() {
               <label className="block"><span className="field-label">Locations</span><input className="input" value={form.geo} onChange={(e) => setForm({ ...form, geo: e.target.value })} /><span className="field-hint block">Comma-separated cities or regions.</span></label>
               <label className="block sm:col-span-2"><span className="field-label">Search signals</span><input className="input" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} /><span className="field-hint block">Comma-separated keywords used to find matching businesses.</span></label>
               <label className="block"><span className="field-label">What you sell</span><select className="select" value={form.offer} onChange={(e) => setForm({ ...form, offer: e.target.value })}><option value="">Choose one</option>{OFFERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+              <ProofSelect id="growth-proof" value={form.proof} onChange={(proof) => setForm({ ...form, proof })} />
               <label className="block"><span className="field-label">Delivery policy</span><select className="select" value={form.exclusivity} onChange={(e) => setForm({ ...form, exclusivity: e.target.value as "shared" | "exclusive" })}><option value="shared">Shared — recommended</option><option value="exclusive">Exclusive — same offer + territory lock</option></select></label>
               <label className="block"><span className="field-label">Leads requested</span><input className="input tabular-nums" type="number" min={1} max={500}
               value={form.requested}

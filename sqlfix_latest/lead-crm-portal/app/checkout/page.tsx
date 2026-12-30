@@ -79,7 +79,7 @@ export default function CheckoutPage() {
           <div className="mt-8 grid gap-3 sm:grid-cols-2">
             <div className="card-pad">
               <p className="stat-label">Included</p>
-              <p className="mt-2 text-sm font-semibold tabular-nums text-ink">{count(plan.list)} list leads and {count(plan.verified)} verified leads / month</p>
+              <p className="mt-2 text-sm font-semibold tabular-nums text-ink">{count(plan.list)} list, {count(plan.verified)} verified and {count(plan.proven)} proven leads / month</p>
             </div>
             <div className="card-pad">
               <p className="stat-label">Billing</p>

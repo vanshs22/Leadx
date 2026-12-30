@@ -545,6 +545,7 @@ export interface LeadQuota { limit: number; extra: number; used: number; reserve
 
 /** GET /crm/{tenant}/dashboard */
 export interface DashboardResponse {
+  proven_quota?: LeadQuota | null;
   tenant: {
     name?: string;
     plan?: string;
@@ -902,7 +903,7 @@ export const crm = {
 
   /** Monthly qualified-lead entitlement and current consumption. */
   searchQuota: (tenantId: string, requested = 0) =>
-    api<{ ok: boolean; used: number; reserved: number; limit: number; monthly_limit: number; remaining: number; available: number; requested: number; rollover?: number; period_start?: string; list?: LeadQuota }>(`/crm/${tenantId}/search-quota?requested=${requested}`),
+    api<{ ok: boolean; used: number; reserved: number; limit: number; monthly_limit: number; remaining: number; available: number; requested: number; rollover?: number; period_start?: string; list?: LeadQuota; proven?: LeadQuota }>(`/crm/${tenantId}/search-quota?requested=${requested}`),
 };
 
 // Not tenant-scoped — accepting an invite is what creates tenant
@@ -1146,11 +1147,11 @@ export const crmExtras = {
     }>(`/crm/${tenantId}/email/rewrite`, { method: "POST", body: JSON.stringify(payload) }),
 };
 
-export interface AgencyClient { id: string; name: string; status?: string; quota: number; list_quota: number | null; delivered: number; booked: number; won: number }
+export interface AgencyClient { id: string; name: string; status?: string; quota: number; list_quota: number | null; proven_quota?: number; delivered: number; booked: number; won: number }
 export const agency = {
-  clients: (tenantId: string) => api<{ clients: AgencyClient[]; max_clients: number; quota: { pool: number; unallocated: number; list_pool: number | null; unallocated_list: number } }>(`/agency/${tenantId}/clients`, { cache: "no-store" }),
-  create: (tenantId: string, body: { name: string; quota: number; list_quota: number }) => api<{ client: { id: string; name: string } }>(`/agency/${tenantId}/clients`, { method: "POST", body: JSON.stringify(body) }),
-  setQuota: (tenantId: string, clientId: string, body: { quota: number; list_quota: number }) => api<{ ok: boolean }>(`/agency/${tenantId}/clients/${clientId}/quota`, { method: "PATCH", body: JSON.stringify(body) }),
+  clients: (tenantId: string) => api<{ clients: AgencyClient[]; max_clients: number; quota: { pool: number; unallocated: number; list_pool: number | null; unallocated_list: number; proven_pool?: number; unallocated_proven?: number } }>(`/agency/${tenantId}/clients`, { cache: "no-store" }),
+  create: (tenantId: string, body: { name: string; quota: number; list_quota: number; proven_quota: number }) => api<{ client: { id: string; name: string } }>(`/agency/${tenantId}/clients`, { method: "POST", body: JSON.stringify(body) }),
+  setQuota: (tenantId: string, clientId: string, body: { quota: number; list_quota: number; proven_quota: number }) => api<{ ok: boolean }>(`/agency/${tenantId}/clients/${clientId}/quota`, { method: "PATCH", body: JSON.stringify(body) }),
   invite: (tenantId: string, clientId: string, email: string) => api<{ ok: boolean; error?: string; invite_url?: string; email_sent?: boolean }>(`/agency/${tenantId}/clients/${clientId}/invite`, { method: "POST", body: JSON.stringify({ email }) }),
   report: (tenantId: string, clientId: string) => api<{ share_path: string }>(`/agency/${tenantId}/clients/${clientId}/report`, { method: "POST", body: JSON.stringify({ days: 30 }) }),
 };
@@ -1290,7 +1291,7 @@ export async function whenReady<T extends { status: string }>(ask: () => Promise
 
 export const crmAuto = {
   list: (tenantId: string) => api<{ rows: AutoLeads[] }>(`/crm/${tenantId}/auto-leads`, { cache: "no-store" }),
-  create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_contact?: string; amount: number; every_hours: number }) =>
+  create: (tenantId: string, body: BulkSearch & { kind: "list" | "verified"; offer?: string; require_need?: boolean; require_contact?: string; amount: number; every_hours: number }) =>
     api<AutoLeads>(`/crm/${tenantId}/auto-leads`, { method: "POST", body: JSON.stringify(body) }),
   edit: (tenantId: string, id: string, body: { amount?: number; every_hours?: number; active?: boolean }) =>
     api<AutoLeads>(`/crm/${tenantId}/auto-leads/${id}`, { method: "PATCH", body: JSON.stringify(body) }),

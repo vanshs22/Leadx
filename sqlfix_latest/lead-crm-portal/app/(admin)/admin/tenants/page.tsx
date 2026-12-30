@@ -176,8 +176,9 @@ export default function AdminTenantsPage() {
             onChange={(e) => setForm({ ...form, plan: e.target.value })}
           >
             <option value="free">Free</option>
-            <option value="starter">Starter</option>
-            <option value="growth">Growth</option>
+            <option value="starter">Direct</option>
+            <option value="growth">Enriched</option>
+            <option value="proven">Proven</option>
             <option value="agency">Agency</option>
             <option value="managed">Managed</option>
           </select>

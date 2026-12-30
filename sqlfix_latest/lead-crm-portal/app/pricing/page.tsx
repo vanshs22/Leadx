@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getApiBase } from "../../lib/config";
-import { EVERY_PLAN, PLANS, count } from "@/lib/plans";
+import { EVERY_PLAN, PACKS, PLANS, count } from "@/lib/plans";
 import { Icon } from "@/components/ui/Icon";
 import { ThemeToggle } from "@/components/theme/ThemeProvider";
 import { Logo } from "@/components/ui/Logo";
@@ -22,7 +22,7 @@ export default function PricingPage() {
         setPlans((current) => current.map((fallback) => {
           const server = remote.find((x: any) => x.key === fallback.key);
           if (!server) return fallback;
-          return { ...fallback, list: server.list_leads_per_month ?? fallback.list, verified: server.leads_per_month ?? fallback.verified, price: server.price_monthly ?? fallback.price, annual: server.price_annual ?? fallback.annual };
+          return { ...fallback, list: server.list_leads_per_month ?? fallback.list, verified: server.leads_per_month ?? fallback.verified, proven: server.proven_leads_per_month ?? fallback.proven, price: server.price_monthly ?? fallback.price, annual: server.price_annual ?? fallback.annual };
         }));
       })
       .catch(() => {});
@@ -53,14 +53,14 @@ export default function PricingPage() {
         <div className="mx-auto max-w-3xl text-center">
           <p className="eyebrow text-brand-700 dark:text-brand-300">Simple pricing. Serious prospecting.</p>
           <h1 className="mt-4 font-display text-[2.25rem] font-semibold leading-[1.08] tracking-[-0.032em] text-ink sm:text-[3.25rem]">Pay for leads, not a maze of credits.</h1>
-          <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-ink-muted">Every plan has two kinds of leads. List leads come from open business data in minutes. Verified leads have their website read, contacts checked and fit scored. No per-seat fees, and bad leads are credited back.</p>
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-ink-muted">Every plan has three kinds of leads. List leads come from open business data in minutes. Verified leads have their website read, contacts checked and fit scored. Proven leads also show why the business needs what you sell. No per-seat fees, and bad leads are credited back.</p>
           <div className="tabs mt-8" role="group" aria-label="Billing interval">
             <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)} className={`${!annual ? "tab-active" : "tab"} px-4 py-2 text-[0.8125rem]`}>Monthly</button>
             <button type="button" aria-pressed={annual} onClick={() => setAnnual(true)} className={`${annual ? "tab-active" : "tab"} px-4 py-2 text-[0.8125rem]`}>Annual <span className="ml-1 font-semibold text-signal-600 dark:text-signal-300">save 20%</span></button>
           </div>
         </div>
 
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {plans.map((plan) => {
             const price = annual ? plan.annual : plan.price;
             const featured = plan.featured;
@@ -80,6 +80,7 @@ export default function PricingPage() {
                 <div className="mt-5 space-y-1 rounded-lg border border-line bg-surface-3 px-3 py-2.5 text-[0.8125rem]">
                   <p className="tabular-nums text-ink"><span className="font-semibold">{count(plan.list)}</span> list leads / month</p>
                   <p className="tabular-nums text-ink"><span className="font-semibold">{count(plan.verified)}</span> verified leads / month</p>
+                  <p className="tabular-nums text-ink"><span className="font-semibold">{count(plan.proven)}</span> proven leads / month</p>
                 </div>
                 <ul className="mt-5 space-y-2.5 text-[0.8125rem] text-ink-muted">
                   {plan.features.map((f) => (
@@ -98,6 +99,10 @@ export default function PricingPage() {
             );
           })}
         </div>
+
+        <p className="mx-auto mt-6 max-w-5xl text-center text-[0.8125rem] text-ink-muted">
+          Pay as you go, without a plan change: {PACKS.map((p) => `${p.name} $${p.usd}`).join(" · ")}. Buy them on your Billing page.
+        </p>
 
         <div className="mx-auto mt-10 max-w-5xl">
           <h2 className="section-title">Included in every plan</h2>
@@ -118,13 +123,13 @@ export default function PricingPage() {
         </div>
 
         <div className="mx-auto mt-4 flex max-w-5xl flex-col items-start justify-between gap-3 rounded-xl border border-line bg-surface-2 px-6 py-5 text-[0.8125rem] text-ink-muted shadow-card sm:flex-row sm:items-center">
-          <p>Need more than <span className="tabular-nums">100,000</span> list leads or custom security, procurement, or data terms? Enterprise plans are available.</p>
+          <p>Need more than <span className="tabular-nums">50,000</span> list leads or custom security, procurement, or data terms? Enterprise plans are available.</p>
           <Link href="/contact" className="btn-secondary btn-sm shrink-0">Talk to sales</Link>
         </div>
 
         <div className="mx-auto mt-16 max-w-3xl border-t border-line pt-10">
-          <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-ink">What is the difference between list and verified leads?</h2>
-          <p className="mt-3 text-sm leading-7 text-ink-muted">A list lead is an open business from public data, with duplicates and opt-outs removed, and always with the contact type you ask for. A verified lead has also had its website read, its email checked, and its fit with your target scored before it reaches you. What is known differs by market, so not every lead has every field.</p>
+          <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-ink">What is the difference between list, verified and proven leads?</h2>
+          <p className="mt-3 text-sm leading-7 text-ink-muted">A list lead is an open business from public data, with duplicates and opt-outs removed, and always with the contact type you ask for. A verified lead has also had its website read, its email checked, and its fit with your target scored before it reaches you. A proven lead is a verified lead where we also saw a dated sign that the business needs what you sell, and we show you where. What is known differs by market, so not every lead has every field.</p>
         </div>
       </section>
 

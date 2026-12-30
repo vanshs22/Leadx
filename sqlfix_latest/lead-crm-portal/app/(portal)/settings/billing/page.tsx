@@ -42,6 +42,7 @@ export default function BillingSettingsPage() {
   const kinds = quota ? [
     { name: "List leads", hint: "From open business data, used by Order leads.", used: quota.list?.used || 0, reserved: 0, total: (quota.list?.limit || 0) + (quota.list?.extra || 0) },
     { name: "Verified leads", hint: "Website read, contacts checked, fit scored.", used: quota.used, reserved: quota.reserved, total: quota.limit + (quota.rollover || 0) },
+    ...(quota.proven ? [{ name: "Proven leads", hint: "Verified, with a dated proof that the business needs what you sell.", used: quota.proven.used, reserved: quota.proven.reserved, total: quota.proven.limit + quota.proven.extra }] : []),
   ] : [];
   const ending = data?.cancellation_state === "period_end";
   const until = data?.period_end ? new Date(data.period_end).toLocaleDateString() : "the end of the paid period";

@@ -1,6 +1,7 @@
 "use client";
 
 import { OFFERS } from "@/lib/offers";
+import { ProofSelect, requireNeed } from "@/components/ProofSelect";
 import { useLiveLoader } from "@/lib/live";
 import { ErrorState, EmptyState, LoadingRows, PollingDeadlineState } from "@/components/ui/States";
 import { OperationStateCard, toOperationState } from "@/components/ui/OperationState";
@@ -20,6 +21,7 @@ export default function SearchPage() {
   const [geo, setGeo] = useState("Hoboken, New Jersey");
   const [keywords, setKeywords] = useState("med spa, botox, aesthetics");
   const [offer, setOffer] = useState("");
+  const [proof, setProof] = useState("");
   const [limit, setLimit] = useState(15);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
@@ -133,6 +135,7 @@ export default function SearchPage() {
         requested_leads: requested,
         name: `${vertical.trim()} — ${geo.trim()}`,
         save_icp: true,
+        require_need: requireNeed(proof),
       });
       setMsg(`${r.message || "Your request has started."} You can leave this page.`);
       activeRequestId.current = r.request.id;
@@ -239,8 +242,8 @@ export default function SearchPage() {
                   <option value="">Choose one</option>
                   {OFFERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select>
-                <p className="mt-1 text-xs text-ink-faint">We deliver businesses that show a need for it, with the proof.</p>
               </div>
+              <ProofSelect id="discover-proof" value={proof} onChange={setProof} />
               <div>
                 <label className="field-label" htmlFor="discover-limit">Leads requested</label>
                 <input id="discover-limit" className="input tabular-nums" type="number" min={1} max={500} value={limit} onChange={(e) => setLimit(Math.min(500, Math.max(1, Number(e.target.value) || 1)))} aria-describedby="discover-limit-hint" />
@@ -250,7 +253,7 @@ export default function SearchPage() {
           </div>
         </Panel>
 
-        <Panel title="Verified leads" description="Left in your plan this month." id="discovery-quota">
+        <Panel title="Verified leads" description={quota?.proven ? `Left in your plan this month. Proven leads left: ${quota.proven.left}.` : "Left in your plan this month."} id="discovery-quota">
           <div className="space-y-5">
             <div>
               <div className="stat-label">Available</div>

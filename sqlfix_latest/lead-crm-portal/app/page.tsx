@@ -16,12 +16,12 @@ const proof: Array<{ icon: IconName; label: string; title: string; body: string 
 const metrics = [
   { value: "$0", label: "per seat: invite your whole team on any plan" },
   { value: "14-day", label: "quality guarantee on bad-lead reports" },
-  { value: "100,000", label: "list leads a month on the Agency plan" },
-  { value: "110", label: "free leads a month: 100 list, 10 verified, no card" },
+  { value: "50,000", label: "list leads a month on the Agency plan" },
+  { value: "113", label: "free leads a month: 100 list, 10 verified, 3 proven, no card" },
 ];
 
 const steps = [
-  { title: "Define the market", body: "Choose verticals, territories and an ICP. On Growth and higher you can keep verified leads in a territory for yourself." },
+  { title: "Define the market", body: "Choose verticals, territories and an ICP. On Enriched and higher you can keep verified leads in a territory for yourself." },
   { title: "Discover and enrich", body: "Public business signals are collected, enriched with contacts, and verified before anything reaches your queue." },
   { title: "Score and gate", body: "Each account is scored and tiered. Only records that pass your quality gates are delivered." },
   { title: "Work the loop", body: "Sequences, replies, tasks and deals stay attached to the lead, so every handoff stays visible." },
@@ -219,7 +219,7 @@ export default function Landing() {
             </div>
             <Link href="/pricing" className="landing-secondary">Compare all plans</Link>
           </div>
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {plans.map((plan) => (
               <article key={plan.name} className={`relative rounded-xl border p-6 ${plan.featured ? "border-signal-300/45 bg-signal-300/[.04]" : "border-white/10 bg-white/[.02]"}`}>
                 <div className="flex items-center justify-between gap-3">
@@ -229,7 +229,7 @@ export default function Landing() {
                 <p className="mt-1.5 text-sm text-brand-300">{plan.label}</p>
                 <div className="mt-6 flex items-baseline gap-1"><span className="font-display text-4xl font-semibold tabular-nums tracking-[-0.03em] text-white">${plan.price}</span><span className="text-sm text-brand-300">/mo</span></div>
                 <p className="mt-1 text-xs text-brand-300">billed monthly</p>
-                <div className="mt-5 flex items-center gap-2 border-t border-white/10 pt-4 text-sm text-brand-100"><Icon name="check" size={14} className="text-signal-300" /><span className="tabular-nums">{count(plan.list)} list + {count(plan.verified)} verified leads / month</span></div>
+                <div className="mt-5 flex items-center gap-2 border-t border-white/10 pt-4 text-sm text-brand-100"><Icon name="check" size={14} className="text-signal-300" /><span className="tabular-nums">{count(plan.list)} list + {count(plan.verified)} verified + {count(plan.proven)} proven / month</span></div>
               </article>
             ))}
           </div>

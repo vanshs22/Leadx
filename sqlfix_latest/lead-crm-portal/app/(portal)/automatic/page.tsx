@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { ProofSelect, requireNeed } from "@/components/ProofSelect";
+import { OFFERS } from "@/lib/offers";
 import { MorePlacesPanel, PlaceFields, n } from "@/components/orders/Places";
 import { Notice, PageHeader, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
@@ -21,6 +23,7 @@ export default function AutomaticPage() {
   const [amount, setAmount] = useState(100);
   const [every, setEvery] = useState(168);
   const [offer, setOffer] = useState("");
+  const [proof, setProof] = useState("");
   const [rows, setRows] = useState<AutoLeads[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
@@ -47,7 +50,7 @@ export default function AutomaticPage() {
       {notice ? <Notice tone="success" onDismiss={() => setNotice("")}>{notice}</Notice> : null}
 
       <Panel title="Add a target" description="Add one for each kind of customer you want. The first round starts right away.">
-        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(() => crmAuto.create(getTenantId(), { ...search, kind, amount, every_hours: every, offer }), "Started. The first leads arrive in a few minutes."); }}>
+        <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); void run(() => crmAuto.create(getTenantId(), { ...search, kind, amount, every_hours: every, offer, require_need: requireNeed(proof) }), "Started. The first leads arrive in a few minutes."); }}>
           <fieldset className="grid gap-3 sm:grid-cols-2">
             <legend className="field-label">Kind of leads</legend>
             {([["list", "List leads", "Fast and many. From open business data, then each website is read."], ["verified", "Verified leads", "Fewer and deeper. Contacts checked and fit scored before you get them."]] as const).map(([value, title, text]) => (
@@ -61,7 +64,7 @@ export default function AutomaticPage() {
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div><label className="field-label" htmlFor="auto-amount">How many each time</label><input id="auto-amount" className="input tabular-nums" type="number" required min={1} max={kind === "list" ? 50000 : 500} value={amount || ""} onChange={(e) => setAmount(Math.floor(Number(e.target.value)) || 0)} /></div>
             <div><label className="field-label" htmlFor="auto-every">How often</label><select id="auto-every" className="select" value={every} onChange={(e) => setEvery(Number(e.target.value))}>{EVERY.map(([hours, label]) => <option key={hours} value={hours}>{label}</option>)}</select></div>
-            {kind === "verified" ? <div className="sm:col-span-2"><label className="field-label" htmlFor="auto-offer">What you sell (optional)</label><input id="auto-offer" className="input" maxLength={80} placeholder="Website design" value={offer} onChange={(e) => setOffer(e.target.value)} /></div> : null}
+            {kind === "verified" ? <><div><label className="field-label" htmlFor="auto-offer">What you sell</label><select id="auto-offer" className="select" value={offer} onChange={(e) => setOffer(e.target.value)}><option value="">Something else</option>{OFFERS.filter(([key]) => key !== "other").map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div><ProofSelect id="auto-proof" value={proof} onChange={setProof} /></> : null}
           </div>
           {needsPlace ? <p className="text-[0.8125rem] text-ink-muted">Verified leads need a state or a city.</p> : null}
           <button type="submit" className="btn-primary" disabled={busy || needsPlace || search.vertical.trim().length < 2} aria-busy={busy}>{busy ? "Working…" : "Start automatic leads"}</button>

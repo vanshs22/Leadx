@@ -139,7 +139,7 @@ export default function DashboardPage() {
     );
   }
 
-  const { kpis, funnel, usage, quota_limit, quota_reserved, quota_remaining, quota_used, tasks_due, recent_activity, tenant, trend } = data as any;
+  const { proven_quota: provenQuota, kpis, funnel, usage, quota_limit, quota_reserved, quota_remaining, quota_used, tasks_due, recent_activity, tenant, trend } = data as any;
   const used = quota_used ?? usage?.leads_delivered ?? 0;
   const reserved = quota_reserved ?? usage?.quota_reserved ?? 0;
   const available = quota_remaining ?? Math.max(Number(quota_limit || 0) - Number(used) - Number(reserved), 0);
@@ -273,6 +273,7 @@ export default function DashboardPage() {
               >
                 <div className={`h-full rounded-full ${quotaPct >= 90 ? "bg-amber-500" : "bg-brand-600 dark:bg-brand-300"}`} style={{ width: `${quotaPct}%` }} />
               </div>
+              {provenQuota ? <p className="mt-2 text-xs tabular-nums text-ink-muted">Proven leads this month: {Number(provenQuota.used).toLocaleString()} used · {Number(provenQuota.left).toLocaleString()} left</p> : null}
             </div>
           )}
         </Panel>
