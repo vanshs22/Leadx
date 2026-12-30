@@ -99,6 +99,11 @@ async def _places_inside(area: Area) -> list[str]:
     return sorted(found, key=lambda n: (found[n], n))
 
 
+def _names(city: str, inside: list[str]) -> tuple:
+    """The map says "The Bronx", an address says "Bronx": both are the place."""
+    return tuple(dict.fromkeys([city.lower(), *inside, *(n.removeprefix("the ") for n in inside)]))
+
+
 async def resolve(country: str, region: Optional[str], city: Optional[str]) -> Optional[Area]:
     """None for a whole state or country, and when the geocoder cannot say: the caller then matches the city's name."""
     city = (city or "").strip()
@@ -121,5 +126,5 @@ async def resolve(country: str, region: Optional[str], city: Optional[str]) -> O
     except Exception as exc:  # the shape still selects; only addresses without a position and the sub-area searches need names
         logger.info("places inside %s not listed: %s", city, type(exc).__name__)
         return area  # not cached, so the names are asked again
-    _cache[key] = area = Area(area.bbox, area.rings, (city.lower(), *(n for n in inside if n != city.lower())))
+    _cache[key] = area = Area(area.bbox, area.rings, _names(city, inside))
     return area

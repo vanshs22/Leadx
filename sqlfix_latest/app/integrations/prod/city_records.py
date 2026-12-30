@@ -143,6 +143,10 @@ def _filed(value: Any) -> dict:
     return {"email": email, "email_filed": email, **({"website": f"https://{domain}"} if own else {})}
 
 
+_ZIP_BOROUGH = {"100": "Manhattan", "101": "Manhattan", "102": "Manhattan", "103": "Staten Island", "104": "Bronx", "112": "Brooklyn",
+                "111": "Queens", "113": "Queens", "114": "Queens", "116": "Queens"}
+
+
 async def _new_york_city_plumbers(c, industry, city, limit):
     """Every licensed master plumber, from the Department of Buildings: name, address, position, phone and email."""
     boroughs = _BOROUGHS.get(city.lower())
@@ -154,8 +158,9 @@ async def _new_york_city_plumbers(c, industry, city, limit):
         name = str(r.get("business_name") or "").strip()
         if not name or name.lower() in out:  # one business can hold several licences
             continue
-        # A building number's first digit is the borough; without one the business is outside the city.
-        borough = {"1": "Manhattan", "2": "Bronx", "3": "Brooklyn", "4": "Queens", "5": "Staten Island"}.get(str(r.get("bin") or "")[:1])
+        # The building number's first digit is the borough, else the postcode says it. Neither: the business is outside the city.
+        borough = ({"1": "Manhattan", "2": "Bronx", "3": "Brooklyn", "4": "Queens", "5": "Staten Island"}.get(str(r.get("bin") or "")[:1])
+                   or _ZIP_BOROUGH.get(str(r.get("business_zip_code") or "")[:3]))
         if borough and borough not in boroughs:
             continue
         town = borough or str(r.get("license_business_city") or "").strip().title()

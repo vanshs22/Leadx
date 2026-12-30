@@ -34,11 +34,13 @@ def test_new_york_licence_lists_cover_all_five_boroughs(monkeypatch):
     async def rows(client, host, dataset, **query):
         return [{"business_name": "A Plumbing", "bin": "4000001", "business_zip_code": "11102", "business_phone_number": "7185550100",
                  "first_name": "Ana", "last_name": "Diaz"},
-                {"business_name": "Out Of Town", "bin": "1000001"}, {"business_name": "No Building", "license_business_city": "Albany"}]
+                {"business_name": "Out Of Town", "bin": "1000001"}, {"business_name": "No Building", "license_business_city": "Albany"},
+                {"business_name": "Zip Only", "business_zip_code": "10451"}]
 
     monkeypatch.setattr(city_records, "_get", rows)
     got = asyncio.run(city_records._new_york_city_plumbers(None, "plumbers", "New York", "10"))
-    assert [r["name"] for r in got] == ["A Plumbing", "Out Of Town", "No Building"] and got[0]["owner_name"] == "Ana Diaz"
+    assert [r["name"] for r in got] == ["A Plumbing", "Out Of Town", "No Building", "Zip Only"] and got[0]["owner_name"] == "Ana Diaz"
+    assert got[3]["city"] == "Bronx" and "bronx" in area_shapes._names("New York", ["the bronx"])
     assert [r["city"] for r in asyncio.run(city_records._new_york_city_plumbers(None, "plumber", "Queens", "10"))] == ["Queens", "Albany"]
     assert city_records._BOROUGHS["new york"] == city_records._ALL_BOROUGHS
 
