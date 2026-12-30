@@ -158,15 +158,15 @@ def sending_domain(from_email: str) -> str:
     return (from_email or "").split("@")[-1].strip().lower()
 
 
-def _configured_cap(tenant_id: str, domain: str) -> int:
-    """The workspace's own daily limit for this sending domain, else the default."""
+def _own_limit(tenant_id: str, domain: str) -> Optional[int]:
+    """The daily limit the workspace set for this sending domain, if it set one."""
     try:
         settings = _sb().table("tenant_email_settings").select("daily_limit").eq("tenant_id", tenant_id).eq("domain", domain).limit(1).execute().data or []
         if settings and settings[0].get("daily_limit") is not None:
             return max(0, int(settings[0]["daily_limit"]))
     except Exception:
         logger.warning("tenant email daily_limit lookup failed", exc_info=True)
-    return DEFAULT_DOMAIN_DAILY_CAP
+    return None
 
 
 def _new_sender_cap(tenant_id: str, domain: str, today: date) -> int:
@@ -181,24 +181,16 @@ def _new_sender_cap(tenant_id: str, domain: str, today: date) -> int:
 
 
 def warmup_cap(tenant_id: str, domain: str, today: Optional[date] = None) -> int:
-    """Cap for today. Linear ramp start_cap → full_cap across ramp_days."""
+    """Cap for today: the slow start, never past the workspace's own daily limit."""
     today = today or _now().date()
+    own = _own_limit(tenant_id, domain)
     try:
-        rows = (
-            _sb()
-            .table("domain_warmup")
-            .select("*")
-            .eq("tenant_id", tenant_id)
-            .eq("domain", domain)
-            .limit(1)
-            .execute()
-            .data
-            or []
-        )
+        rows = _sb().table("domain_warmup").select("*").eq("tenant_id", tenant_id).eq("domain", domain).limit(1).execute().data or []
     except Exception:
-        return DEFAULT_DOMAIN_DAILY_CAP
+        logger.warning("domain warm-up lookup failed", exc_info=True)
+        return min(DEFAULT_DOMAIN_DAILY_CAP if own is None else own, 10)
     if not rows:
-        return min(_configured_cap(tenant_id, domain), _new_sender_cap(tenant_id, domain, today))
+        return min(DEFAULT_DOMAIN_DAILY_CAP if own is None else own, _new_sender_cap(tenant_id, domain, today))
     w = rows[0]
     if w.get("paused"):
         return 0
@@ -210,9 +202,8 @@ def warmup_cap(tenant_id: str, domain: str, today: Optional[date] = None) -> int
     ramp = max(1, int(w.get("ramp_days") or 21))
     lo = int(w.get("start_cap") or 20)
     hi = int(w.get("full_cap") or DEFAULT_DOMAIN_DAILY_CAP)
-    if day_n >= ramp:
-        return hi
-    return int(lo + (hi - lo) * (day_n / ramp))
+    cap = hi if day_n >= ramp else int(lo + (hi - lo) * (day_n / ramp))
+    return cap if own is None else min(cap, own)
 
 
 def domain_sent_today(tenant_id: str, domain: str) -> int:
