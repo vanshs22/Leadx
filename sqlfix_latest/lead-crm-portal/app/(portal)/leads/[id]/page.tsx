@@ -204,14 +204,9 @@ export default function LeadDetailPage() {
     try {
       const r = await crmIntelligence.createAudit(getTenantId(), {
         lead_id: id,
-        title: `${l.name || "Prospect"} — Prospect Audit`,
-        sections: {
-          company: { name: l.name, city: l.city, state: l.state, website: l.website },
-          opportunity: (data as any).why_this_lead || {},
-          contactability: { email, phone, owner: l.owner_name || l.decision_maker_name },
-          signals: { rating: l.google_rating, reviews: l.review_count, booking: l.has_booking, sources: l.sources_hit },
-          pitch: l.pitch_line || l.talking_points,
-        },
+        title: l.name || "Prospect report",
+        // The prospect reads this page: facts and their sources only, never our notes or their contact details.
+        sections: { company: { name: l.name, city: l.city, state: l.state, website: l.website }, needs: l.needs || [] },
       });
       setAuditUrl(r.share_url || "");
       setMsg("Prospect audit created");

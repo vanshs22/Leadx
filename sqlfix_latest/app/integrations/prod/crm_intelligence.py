@@ -47,8 +47,12 @@ def create_audit(tenant_id: str, *, lead_id: str | None = None, company_id: str 
 
 
 def public_audit(token: str) -> dict | None:
-    rows=_sb().table("prospect_audits").select("id,title,summary,sections,expires_at,status,created_at").eq("public_token",token).eq("status","published").limit(1).execute().data or []
+    rows=_sb().table("prospect_audits").select("id,tenant_id,title,summary,sections,expires_at,status,created_at").eq("public_token",token).eq("status","published").limit(1).execute().data or []
     if not rows: return None
     row=rows[0]
     if row.get("expires_at") and row["expires_at"] < _now().isoformat(): return None
+    owner=(_sb().table("tenants").select("brand_name,brand_logo_url,brand_primary_color,brand_accent_color,report_footer").eq("id",row.pop("tenant_id",None)).limit(1).execute().data or [{}])[0]
+    if owner.get("brand_name"):
+        from app.integrations.prod.agency import sanitize_branding
+        row["brand"]=sanitize_branding(owner)
     return row

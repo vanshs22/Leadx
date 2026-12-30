@@ -52,32 +52,43 @@ export default function AuditPage() {
     );
   }
 
-  const s = d.sections || {};
+  const company = d.sections?.company || {};
+  const needs: Array<{ text: string; seen?: string; url?: string }> = d.sections?.needs || [];
+  const notes = Object.entries(d.sections || {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+  const brand = d.brand;
   return (
     <main className="min-h-screen bg-surface text-ink">
       <header className="border-b border-line bg-surface-2">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <AuditBrand />
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          {brand ? (
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element -- the agency's own logo, any https host */}
+              {brand.logo_url ? <img src={brand.logo_url} alt="" className="h-8 w-auto" /> : null}
+              <span className="brand-wordmark" style={{ color: brand.primary }}>{brand.name}</span>
+            </div>
+          ) : <AuditBrand />}
           <span className="badge-neutral">Shared report</span>
         </div>
       </header>
-      <div className="mx-auto max-w-4xl px-5 py-12 sm:px-8">
-        <div className="eyebrow text-brand-700 dark:text-brand-300">Acelune Prospect Audit</div>
-        <h1 className="mt-2 font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">{d.title || "Local growth audit"}</h1>
-        <p className="mt-3 max-w-2xl text-[0.9375rem] leading-7 text-ink-muted">A concise review of the prospect&apos;s digital presence and conversion opportunities.</p>
-        <div className="mt-8 grid gap-4 md:grid-cols-2">
-          {Object.entries(s).map(([k, v]: any) => (
-            <section key={k} className="card-pad">
-              <h2 className="label">{k.replace(/_/g, " ")}</h2>
-              <div className="mt-2 break-words text-sm leading-6 text-ink">{typeof v === "string" ? v : JSON.stringify(v)}</div>
-            </section>
-          ))}
-        </div>
-        <div className="mt-8 rounded-xl border border-brand-200 bg-brand-50 p-5 dark:border-brand-500/30 dark:bg-brand-500/10">
-          <h2 className="section-title">Recommended next step</h2>
-          <p className="mt-1.5 text-sm leading-6 text-ink-muted">Use the findings above to prioritize the highest-impact fixes and measure the change.</p>
-        </div>
-        <p className="mt-10 border-t border-line pt-5 text-xs text-ink-faint">Prepared with Acelune · agency revenue intelligence</p>
+      <div className="mx-auto max-w-3xl px-5 py-12 sm:px-8">
+        <h1 className="font-display text-[2rem] font-semibold leading-tight tracking-[-0.03em] text-ink sm:text-[2.5rem]">{d.title || "Prospect report"}</h1>
+        <p className="mt-2 text-sm text-ink-muted">{[company.city, company.state, company.website].filter(Boolean).join(" · ")}</p>
+        <h2 className="section-title mt-10">What we found</h2>
+        {needs.length ? (
+          <ul className="mt-4 space-y-3">
+            {needs.map((n) => (
+              <li key={n.text} className="card-pad">
+                <p className="text-sm font-medium text-ink">{n.text}</p>
+                <p className="mt-1 text-xs text-ink-faint">
+                  {n.seen ? `Seen ${new Date(n.seen).toLocaleDateString()}` : "Date not recorded"}
+                  {n.url && /^https?:\/\//i.test(n.url) ? <> · <a className="link" href={n.url} target="_blank" rel="noopener noreferrer">Where we saw it</a></> : null}
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="mt-3 text-sm text-ink-muted">No gaps were recorded for this business.</p>}
+        {notes.map(([k, v]) => <section key={k} className="card-pad mt-4"><h2 className="label">{k.replace(/_/g, " ")}</h2><p className="mt-2 break-words text-sm leading-6 text-ink">{v}</p></section>)}
+        <p className="mt-10 border-t border-line pt-5 text-xs text-ink-faint">{brand ? brand.footer || `Prepared by ${brand.name}` : "Prepared with Acelune"}</p>
       </div>
     </main>
   );
