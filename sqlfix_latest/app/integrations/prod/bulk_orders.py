@@ -97,6 +97,7 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
         "fingerprint": fingerprint(name, e164, website),
         "raw_data": {"source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "country": country, "category": raw.get("category"), "confidence": raw.get("confidence"),
                      **({"searched": raw["searched"]} if raw.get("searched") else {}),
+                     **({"opened_at": str(raw["opened_at"])[:10]} if raw.get("opened_at") else {}),
                      **({"owner_title": str(raw["owner_title"])[:120], "owner_title_of": raw["owner_name"]} if raw.get("owner_title") and raw.get("owner_name") else {}),
                      "social_links": {s["platform"]: s["url"] for s in map(classify_social, raw.get("socials") or []) if s}},
     }
@@ -343,10 +344,25 @@ async def _town_routes(order: dict, cities: list, budget: Optional[float] = None
     return await routes.town_directories(order["vertical"], "US", order["region"], biggest, **({"budget": budget} if budget else {}))
 
 
+async def _find_just_opened(order: dict) -> dict:
+    """Only licence registers say when a business opened, so only they are read."""
+    zone = await area.resolve(order["country"], order.get("region"), order.get("city"))
+    since = (datetime.now(timezone.utc) - timedelta(days=order["opened_within_days"])).date().isoformat()
+    rows = await routes.free_routes(order["vertical"], order["country"], order.get("region"), order.get("city"), budget=routes.sweep_seconds(),
+                                    just_opened=True)
+    raws = [r for r in rows if str(r.get("opened_at") or "")[:10] >= since and _inside(order, r, zone)]
+    await asyncio.to_thread(_save_items, order, raws)
+    change = {"scanned": len(raws), "source_done": True, "status": "delivering", "updated_at": _now()}
+    await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
+    return {**order, **change}
+
+
 async def _find(order: dict) -> dict:
     """Saved businesses first, then the next page of the free sources, then Maps. A repeat after a crash reads the same page,
     and rows that exist are left alone."""
     need = order["requested"] - order["delivered"]
+    if order.get("opened_within_days"):
+        return await _find_just_opened(order)
     size = need + need // 3 + 300
     zone = await area.resolve(order["country"], order.get("region"), order.get("city"))
     bank = {"p_order_id": order["id"], "p_n": size, "p_trades": same_trade(order["vertical"]),  # and the city's boroughs and neighbourhoods

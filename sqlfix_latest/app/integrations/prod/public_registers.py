@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import heapq
+import html
 import logging
 import os
 import re
 import time
+from pathlib import Path
 from urllib.parse import urljoin
 from typing import Any, Optional
 
@@ -18,15 +21,15 @@ import httpx
 
 from app.integrations.prod import egress
 from app.integrations.prod import world_registers
-from app.integrations.prod.city_records import _CORPORATE, NAICS, _pick, _quote, _title, person
+from app.integrations.prod.city_records import _CORPORATE, NAICS, _date, _get, _pick, _quote, _title, person
 
 logger = logging.getLogger("lead_engine.public_registers")
 
 MAX_ROWS = 50_000
 # words in the requested industry -> part of the Washington contractor specialty ("" = every contractor)
-WA_TRADES = {"contractor": "", "remodel": "", "plumb": "PLUMB", "hvac": "HVAC", "heating": "HVAC", "electric": "ELECTRIC", "roof": "ROOF",
+WA_TRADES = {"plumb": "PLUMB", "hvac": "HVAC", "heating": "HVAC", "electric": "ELECTRIC", "roof": "ROOF",
              "landscap": "LANDSCAP", "paint": "PAINT", "floor": "FLOOR", "fenc": "FENC", "concrete": "CONCRETE", "mason": "MASONRY",
-             "handyman": "HANDYMAN", "tree": "TREE", "drywall": "DRY WALL", "glaz": "GLAZ"}
+             "handyman": "HANDYMAN", "tree": "TREE", "drywall": "DRY WALL", "glaz": "GLAZ", "remodel": "", "contractor": ""}
 CHILDCARE = {"daycare": 1, "day care": 1, "child care": 1, "childcare": 1, "preschool": 1, "nursery": 1}
 # words in the requested industry -> Norwegian industry codes (NACE)
 NORWAY = {"dent": "86.230", "plumb": "43.221", "electric": "43.210", "hair": "96.210", "salon": "96.210", "barber": "96.210",
@@ -35,10 +38,12 @@ NORWAY = {"dent": "86.230", "plumb": "43.221", "electric": "43.210", "hair": "96
 
 
 def _row(source: str, key: Any, page: str, name: Any, *, street: Any = None, city: Any = None, region: str = "", postcode: Any = None,
-         phone: Any = None, email: Any = None, website: Any = None, owner: Optional[str] = None, category: Any = None) -> dict:
+         phone: Any = None, email: Any = None, website: Any = None, owner: Optional[str] = None, category: Any = None,
+         opened_at: Optional[str] = None) -> dict:
     return {"id": str(key), "source": source, "source_url": page, "name": _title(name), "street": _title(street) or None,
             "city": _title(city) or None, "region": region, "postcode": str(postcode or "")[:10] or None, "phone": phone,
-            "email": email, "website": website, "socials": [], "owner_name": owner, "category": category, "confidence": None}
+            "email": email, "website": website, "socials": [], "owner_name": owner, "category": category, "confidence": None,
+            **({"opened_at": opened_at} if opened_at else {})}
 
 
 async def _socrata(c: httpx.AsyncClient, host: str, dataset: str, where: str, order: str, limit: int) -> list[dict]:
@@ -122,6 +127,193 @@ async def _norway(c, industry, city, limit):
     return out
 
 
+# words in the requested industry -> words the registers write in their type or name columns
+TYPE_WORDS = {"plumb": ["PLUMB"], "hvac": ["HEAT", "AIR COND", "HVAC", "MECHANICAL"],
+              "heating": ["HEAT", "HVAC", "MECHANICAL"], "electric": ["ELECTRIC"], "roof": ["ROOF"], "paint": ["PAINT"], "landscap": ["LANDSCAP"],
+              "concrete": ["CONCRETE"], "floor": ["FLOOR"], "fenc": ["FENC"], "mason": ["MASON"], "handyman": ["HANDYMAN"], "locksmith": ["LOCKSMITH"],
+              "home inspect": ["INSPECT"], "remodel": ["CONTRACTOR", "REMODEL"], "contractor": ["CONTRACTOR"], "dent": ["DENT"], "law firm": ["ATTORNEY", "LAWYER"], "lawyer": ["ATTORNEY", "LAWYER"], "attorney": ["ATTORNEY", "LAWYER"], "restaurant": ["RESTAURANT"],
+              "salon": ["BEAUTY", "SALON"], "barber": ["BARBER"], "nail": ["NAIL"], "massage": ["MASSAGE"], "spa": ["MASSAGE", " SPA"], "real estate": ["REAL ESTATE"],
+              "realtor": ["REAL ESTATE"], "account": ["CPA", "ACCOUNT"], "clean": ["JANITOR", "CLEAN"], "janitor": ["JANITOR"], "vet": ["VETERINAR"],
+              "chiro": ["CHIROPRAC"], "gym": ["FITNESS"], "fitness": ["FITNESS"], "auto repair": ["AUTO REPAIR", "AUTOMOTIVE"], "mechanic": ["AUTO REPAIR", "AUTOMOTIVE"],
+              "insurance": ["INSURANCE"], "architect": ["ARCHITECT"], "engineer": ["ENGINEER"], "hotel": ["HOTEL"]}
+_BUILDING = ("contractor", "remodel", "plumb", "hvac", "heating", "electric", "roof", "paint", "landscap", "concrete", "floor", "fenc", "mason", "handyman")
+
+# Open registers read by one reader: a new city is one entry. ``look``: columns the trade is searched in. ``trades``: a register
+# of builders is only asked for building trades. ``group``: the register repeats a business, one row per permit.
+OPEN = {
+    "or_contractors": dict(host="data.oregon.gov", dataset="g77e-6bhs", region="OR", key="license_number", name="full_name", street="address", town="city",
+                           postcode="zip_code", phone="phone_number", owner="rmi_name", where="state='OR'", look=("endorsement_text", "full_name"),
+                           trades=_BUILDING + ("locksmith", "home inspect")),
+    "orlando": dict(host="data.cityoforlando.net", dataset="7388-4re5", region="FL", only="orlando", key="case_number", name="business_name",
+                    street="business_address", phone="phone", owner="business_owner_name", opened="business_open_date", where="license_status='Open'",
+                    look=("license_type",)),
+    "new_orleans": dict(host="data.nola.gov", dataset="iqay-p646", region="LA", only="new orleans", key="businesslicensenumber", name="businessname",
+                        street="businessaddress", town="city", postcode="zip", phone="businessphone", owner="ownername", opened="businessstartdate",
+                        look=("businesstype", "businessname")),
+    "ny_public_works": dict(host="data.ny.gov", dataset="i4jv-zkey", region="NY", key="certificate_number", name="dba_name", legal="business_name",
+                            street="address", town="city", postcode="zip_code", phone="phone", where="status='Active' and state='NY'",
+                            look=("business_name", "dba_name"), trades=_BUILDING),
+    "san_diego_permits": dict(host="internal-sandiegocounty.data.socrata.com", dataset="4ju2-mf55", region="CA", group="contractor_license_number",
+                              key="contractor_license_number", name="constractor_company_name", street="contractor_address_1", town="contractor_city",
+                              postcode="contractor_zip_code", phone="contractor_phone", email="contractor_email", owner="contractor_full_name", where="contractor_phone is not null",
+                              look=("constractor_company_name",), trades=_BUILDING),
+    "austin_permits": dict(host="datahub.austintexas.gov", dataset="3syk-w9eu", region="TX", group="contractor_company_name", key="contractor_company_name",
+                           name="contractor_company_name", town="contractor_city", postcode="contractor_zip", phone="contractor_phone",
+                           owner="contractor_full_name", where="contractor_phone is not null and issue_date > '{year_ago}'",
+                           look=("contractor_trade", "contractor_company_name"), trades=_BUILDING),
+}
+
+
+def _named(value: Any, business: str) -> Optional[str]:
+    """The owner column of a register, written "Last, First" or "First Last". None when it holds an organisation."""
+    text = str(value or "").strip()
+    if not text or re.search(r"\b(foundation|association|church|school|center|centre|ministry|club)\b", text, re.I) or text.lower() == business.lower():
+        return None
+    return person(text, business) if "," in text else _officer(text)["owner_name"]
+
+
+_CSLB_URL = "https://www.cslb.ca.gov/onlineservices/dataportal/ContractorList"
+# words in the requested industry -> California licence class ("" = every contractor)
+CSLB_CLASSES = {"plumb": "C36", "electric": "C10", "hvac": "C20", "heating": "C20", "roof": "C39", "paint": "C33", "landscap": "C27",
+                "floor": "C15", "concrete": "C8", "mason": "C29", "fenc": "C13", "drywall": "C9", "cabinet": "C6", "glaz": "C17",
+                "tile": "C54", "solar": "C46", "pool": "C53", "tree": "D49", "remodel": "B", "contractor": ""}
+
+
+def _cslb_file() -> Optional[Path]:
+    folder = os.getenv("LEADX_PLACES_DIR", "").strip()  # set on the server; without a folder to keep it in, the file is not fetched
+    return Path(folder) / "cslb-licences.csv" if folder else None
+
+
+def _form(page: str, target: str, extra: Optional[dict] = None) -> dict:
+    hidden = re.findall(r'<input type="hidden" name="([^"]+)" id="[^"]*" value="([^"]*)"', page)
+    return {name: html.unescape(value) for name, value in hidden} | {"__EVENTTARGET": target, "__EVENTARGUMENT": ""} | (extra or {})
+
+
+async def download_cslb() -> None:
+    """California's licence board offers its whole list as one file behind a form (about 80 MB)."""
+    path = _cslb_file()
+    # Monthly is enough for a licence list, and it goes through the proxy like every other read.
+    if not path or (path.exists() and time.time() - path.stat().st_mtime < 30 * 86400):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    async with egress.client(timeout=600, follow_redirects=True, headers={"User-Agent": "Acelune-Discovery/4.0"}) as c:
+        page = (await c.get(_CSLB_URL)).text
+        status = {"ctl00$MainContent$ddlStatus": "M"}
+        page = (await c.post(_CSLB_URL, data=_form(page, "ctl00$MainContent$ddlStatus", status))).text
+        async with c.stream("POST", _CSLB_URL, data=_form(page, "ctl00$MainContent$lbMasterCSV", status)) as r:
+            r.raise_for_status()
+            if "csv" not in r.headers.get("content-type", ""):
+                raise ValueError("licence file not offered")
+            with part.open("wb") as out:
+                async for chunk in r.aiter_bytes():
+                    out.write(chunk)
+    part.replace(path)
+
+
+def _cslb_rows(path: Path, code: str, city: str):
+    with path.open(encoding="utf-8", errors="replace", newline="") as f:
+        for r in csv.DictReader(f):
+            if r.get("PrimaryStatus") != "CLEAR" or (city and str(r.get("City") or "").upper() != city.upper()):
+                continue
+            if code and code not in {x.strip().replace("-", "") for x in str(r.get("Classifications(s)") or "").split("|")}:
+                continue
+            full, short = str(r.get("FullBusinessName") or ""), str(r.get("BusinessName") or "")
+            # A sole owner trading under their own name is written both ways round in the two name columns.
+            own = r.get("BusinessType") == "Sole Owner" and full and sorted(full.split()) == sorted(short.split())
+            number = r.get("LicenseNo")
+            yield _row("ca_contractors", number, f"https://www.cslb.ca.gov/OnlineServices/CheckLicenseII/LicenseDetail.aspx?LicNum={number}",
+                       full or short, street=r.get("MailingAddress"), city=r.get("City"), region="CA", postcode=r.get("ZIPCode"),
+                       phone=r.get("BusinessPhone"), owner=_officer(full)["owner_name"] if own else None, opened_at=_date(r.get("IssueDate")))
+
+
+async def _california_contractors(c, industry, city, limit):
+    code, path = _pick(CSLB_CLASSES, industry), _cslb_file()
+    if code is None or not path or not path.exists():
+        return []
+    # Newest first, so a short limit keeps the businesses licensed last.
+    return await asyncio.to_thread(heapq.nlargest, limit, _cslb_rows(path, code, city), lambda row: row.get("opened_at") or "")
+
+
+def _open_register(source: str):
+    spec = OPEN[source]
+
+    async def read(c, industry, city, limit):
+        words = _pick(TYPE_WORDS, industry)
+        if not words or (spec.get("trades") and not _pick(dict.fromkeys(spec["trades"], True), industry)):
+            return []
+        clauses = [spec["where"].format(year_ago=time.strftime("%Y-%m-%d", time.gmtime(time.time() - 365 * 86400)))] if spec.get("where") else []
+        if city:
+            if spec.get("only"):
+                if city.lower() != spec["only"]:
+                    return []
+            else:
+                clauses.append(f"upper({spec['town']})={_quote(city.upper())}")
+        if not (spec.get("trades") and _pick({"contractor": True}, industry) and words == TYPE_WORDS["contractor"]):  # every row is a contractor
+            clauses.append("(" + " or ".join(f"upper({column}) like {_quote('%' + word + '%')}" for column in spec["look"] for word in words) + ")")
+        query = {"where": " and ".join(clauses) or "1=1", "limit": str(limit)}
+        columns = [spec[k] for k in ("name", "legal", "street", "town", "postcode", "phone", "email", "owner", "opened") if spec.get(k)]
+        if group := spec.get("group"):
+            # "max_": an alias equal to a column name would make the service read that column in WHERE as the total.
+            query |= {"select": ", ".join([group, *(f"max({x}) as max_{x}" for x in columns if x != group)]), "group": group, "order": group}
+        out = []
+        for r in await _get(c, spec["host"], spec["dataset"], **query):
+            at = lambda k: r.get(spec.get(k) or "") or r.get(f"max_{spec.get(k)}")
+            name = at("name") or at("legal")
+            street = str(at("street") or "").split(",")[0]  # some registers put the city and state in the street
+            out.append(_row(source, at("key"), f"https://{spec['host']}/d/{spec['dataset']}", name, street=street,
+                            city=at("town") or str(spec.get("only") or "").title() or None, region=spec["region"], postcode=at("postcode"), phone=at("phone"),
+                            email=at("email"), owner=_named(at("owner"), str(name or "")), opened_at=_date(at("opened"))))
+        return out
+
+    read.__name__ = "_" + source
+    return read
+
+
+_FOOD_TYPES = {"restaurant": 1, "cafe": 1, "coffee": 1, "takeaway": 7843, "pub": 7844, "bar": 7844, "hotel": 7842}
+
+
+async def _uk_food(c, industry, city, limit):
+    """The UK food hygiene register (Open Government Licence), asked town by town."""
+    # whole words only: "bar" must not match "barber"
+    kind = next((v for k, v in _FOOD_TYPES.items() if re.search(rf"\b{k}s?\b", industry.lower())), None)
+    if not kind or not city:
+        return []
+    out: list[dict] = []
+    page, pages = 1, 1
+    while page <= pages and len(out) < limit:
+        r = await c.get("https://api.ratings.food.gov.uk/Establishments", headers={"x-api-version": "2", "Accept": "application/json"},
+                        params={"address": city, "businessTypeId": str(kind), "pageSize": "1000", "pageNumber": str(page)})
+        r.raise_for_status()
+        got = r.json()
+        pages = int((got.get("meta") or {}).get("totalPages") or 1)
+        out += [_row("uk_food", e.get("FHRSID"), f"https://ratings.food.gov.uk/business/{e.get('FHRSID')}", e.get("BusinessName"),
+                     street=e.get("AddressLine1") or e.get("AddressLine2"), city=city, postcode=e.get("PostCode"), phone=e.get("Phone") or None,
+                     category=e.get("BusinessType")) for e in got.get("establishments") or []]
+        page += 1
+    return out[:limit]
+
+
+async def check_registers() -> dict[str, str]:
+    """Ask each open register for one row, so a moved or closed one shows on the route page."""
+    async with egress.client(timeout=60) as client:
+        async def one(spec: dict) -> str:
+            try:
+                await _get(client, spec["host"], spec["dataset"], limit="1")
+                return ""
+            except Exception as exc:
+                return type(exc).__name__
+        errors = await asyncio.gather(*(one(spec) for spec in OPEN.values()))
+    results = dict(zip(OPEN, errors))
+    if _cslb_file():
+        try:
+            await download_cslb()
+            results["ca_contractors"] = ""
+        except Exception as exc:
+            results["ca_contractors"] = type(exc).__name__
+    return results
+
+
 # What each free source can fill in. The score is 25 for each of phone, email, owner and website it gives.
 CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25 * len(g.split())} for n, c, t, g in (
     ("Overture Maps", "Worldwide", "All", "phone email website"),
@@ -135,6 +327,14 @@ CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25
     ("Mexico DENUE", "Mexico", "Most trades", "phone email website"),
     ("BC city licences", "Canada: Burnaby, Victoria, Maple Ridge, Coquitlam, Delta", "Most trades", "phone email"),
     ("Calgary licences", "Canada: Calgary", "Salons and some trades", ""),
+    ("Oregon contractors", "US: Oregon", "Contractors", "phone owner"),
+    ("Orlando licences", "US: Orlando", "Most trades", "phone owner"),
+    ("New Orleans licences", "US: New Orleans", "Most trades", "phone owner"),
+    ("New York public works", "US: New York", "Contractors", "phone"),
+    ("San Diego permits", "US: San Diego County", "Contractors", "phone email owner"),
+    ("Austin permits", "US: Austin", "Contractors", "phone owner"),
+    ("California contractors", "US: California", "Contractors", "phone owner"),
+    ("UK food hygiene register", "United Kingdom", "Restaurants, pubs, takeaways, hotels", ""),
 )]
 
 
@@ -219,10 +419,13 @@ def _sources(country: str, region: Optional[str]) -> list:
     if country == "NO":
         return [_norway] if not region else []
     if country == "GB":
-        return world_registers.sources(country, region) + [_care_quality]
+        return world_registers.sources(country, region) + [_care_quality, _uk_food]
     if country != "US":
         return world_registers.sources(country, region)
     by_state = {"WA": [_washington_contractors, _seattle], "PA": [_pennsylvania_childcare], "NY": [_new_york_childcare]}
+    for source, spec in OPEN.items():
+        by_state.setdefault(spec["region"], []).append(_open_register(source))
+    by_state.setdefault("CA", []).append(_california_contractors)
     local = by_state.get(region.upper(), []) if region else [f for fs in by_state.values() for f in fs]
     return local + [_trucking((region or "").upper())]
 

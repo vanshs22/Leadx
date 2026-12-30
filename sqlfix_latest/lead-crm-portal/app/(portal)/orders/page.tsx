@@ -26,6 +26,7 @@ export default function OrdersPage() {
   const [offer, setOffer] = useState("");
   const [size, setSize] = useState(500);
   const [fillIn, setFillIn] = useState(true);
+  const [fresh, setFresh] = useState(false);
   const [count, setCount] = useState<Extract<BulkCount, { status: "ready" }> | null>(null);
   const [busy, setBusy] = useState<"" | "count" | "order">("");
   const [error, setError] = useState<unknown>(null);
@@ -93,7 +94,7 @@ export default function OrdersPage() {
   async function order() {
     setBusy("order"); setError(null);
     try {
-      await crmOrders.create(getTenantId(), { ...search, require_contact: contact, requested: size, fill_in: fillIn, offer_category: offer || undefined, key: key.current });
+      await crmOrders.create(getTenantId(), { ...search, require_contact: contact, requested: size, fill_in: fillIn, just_opened: fresh, offer_category: offer || undefined, key: key.current });
       setCount(null);
       setNotice("Order started. You can leave this page; it goes on without you.");
       await load();
@@ -184,6 +185,10 @@ export default function OrdersPage() {
             <label className="flex items-start gap-2 text-[0.8125rem] text-ink-muted">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-700" checked={fillIn} onChange={(e) => setFillIn(e.target.checked)} />
               <span><span className="font-medium text-ink">Read each website after delivery.</span> Adds owners, emails and reasons to contact while you work.</span>
+            </label>
+            <label className="flex items-start gap-2 text-[0.8125rem] text-ink-muted">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-brand-700" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
+              <span><span className="font-medium text-ink">Only businesses opened in the last 6 months.</span> Far fewer: only some city registers say when a business opened.</span>
             </label>
             {deliverable < size ? (
               <Notice tone="warning">{exist < size

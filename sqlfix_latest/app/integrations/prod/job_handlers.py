@@ -285,6 +285,18 @@ async def _bulk_ready(payload: dict) -> dict:
     return await ready(payload)
 
 
+@register("registers.check")
+async def _registers_check(payload: dict) -> dict:
+    from app.integrations.prod.exhaustive_discovery import _record_global_coverage
+    from app.integrations.prod.public_registers import check_registers
+
+    results = await check_registers()
+    for name, error in results.items():
+        await _record_global_coverage("register check", f"route:register:{name}", "all", "all", page_reached=1, raw_found=0 if error else 1,
+                                      unique_new=0, exhausted=False, error=error or None)
+    return {"ok": True, "failed": [name for name, error in results.items() if error]}
+
+
 @register("bank.topup")
 async def _bank_topup(payload: dict) -> dict:
     from app.integrations.prod.bulk_orders import topup

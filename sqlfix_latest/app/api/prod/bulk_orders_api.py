@@ -54,6 +54,7 @@ class Order(BaseModel):
     require_contact: Literal["any", "phone", "email", "website"] = "any"
     requested: int = Field(ge=1, le=50_000)
     fill_in: bool = True
+    just_opened: bool = False  # only businesses a licence register says opened in the last six months
     offer_category: Optional[str] = Field(default=None, pattern=r"^(websites|booking|seo_ads|local_services|recruiting|software|reviews|marketing)$", description="What the customer sells, so the same business is not handed to a rival seller.")
     key: str = Field(min_length=8, max_length=80, description="Same key, same order: a repeated click never orders twice.")
 
@@ -126,7 +127,9 @@ async def more(tenant_id: UUID, vertical: str = Query(min_length=2, max_length=8
 @router.post("/{tenant_id}/bulk-orders")
 def create(tenant_id: UUID, body: Order, ctx: TenantContext = Depends(require_writer)):
     assert_tenant_match(ctx, tenant_id)
-    wanted = body.model_dump(exclude={"key"})
+    wanted = body.model_dump(exclude={"key", "just_opened"})
+    if body.just_opened:
+        wanted["opened_within_days"] = 180
     wanted |= {"vertical": body.vertical.strip().lower(), "region": (body.region or "").upper() or None, "city": (body.city or "").strip() or None}
     try:
         return bulk_orders.receipt(bulk_orders.create(str(tenant_id), key=body.key, created_by=ctx.user_id, **wanted))

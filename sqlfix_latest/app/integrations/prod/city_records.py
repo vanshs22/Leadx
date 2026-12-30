@@ -159,12 +159,21 @@ _ZIP_BOROUGH = {"100": "Manhattan", "101": "Manhattan", "102": "Manhattan", "103
                 "111": "Queens", "113": "Queens", "114": "Queens", "116": "Queens"}
 
 
+# trade -> (the Department of Buildings licence types, what the holder is called)
+_NYC_LICENCES = {"plumber": (("MASTER PLUMBER",), "Licensed master plumber"),
+                 "electrician": (("ELECTRICAL FIRM", "ELECTRICAL CONTRACTOR"), "Licensed electrician"),
+                 "contractor": (("GENERAL CONTRACTOR",), "Licensed general contractor")}
+
+
 async def _new_york_city_plumbers(c, industry, city, limit):
-    """Every licensed master plumber, from the Department of Buildings: name, address, position, phone and email."""
+    """Licensed plumbers, electricians and general contractors, from the Department of Buildings: name, address, phone and email."""
     boroughs = _BOROUGHS.get(city.lower())
-    if canonical(industry) != "plumber" or not boroughs:
+    words = canonical(industry)
+    trade = "plumber" if "plumb" in words else "electrician" if "electric" in words else "contractor" if words in ("contractor", "general contractor") else None
+    if not trade or not boroughs:
         return []
-    rows = await _get(c, "data.cityofnewyork.us", "t8hj-ruu2", where="license_type='MASTER PLUMBER' and license_status='ACTIVE'", limit=limit)
+    kinds, title = _NYC_LICENCES[trade]
+    rows = await _get(c, "data.cityofnewyork.us", "t8hj-ruu2", where=f"license_type in ({','.join(map(_quote, kinds))}) and license_status='ACTIVE'", limit=limit)
     out: dict[str, dict] = {}
     for r in rows:
         name = str(r.get("business_name") or "").strip()
@@ -180,7 +189,7 @@ async def _new_york_city_plumbers(c, industry, city, limit):
         holder = f"{r.get('first_name') or ''} {r.get('last_name') or ''}".strip()
         out[name.lower()] = _row("nycdob", r.get("license_number"), name, address, city=town or None,
                                  phone=r.get("business_phone_number"), **_filed(r.get("business_email")),
-                                 **({"owner_name": _title(holder), "owner_title": "Licensed master plumber"} if holder else {}))
+                                 **({"owner_name": _title(holder), "owner_title": title} if holder else {}))
     return list(out.values())
 
 

@@ -51,7 +51,8 @@ def test_a_register_row_keeps_its_source_and_owner():
     assert (lead["source"], lead["owner_name"], lead["phone_e164"], lead["raw_data"]["source_id"]) == ("brreg", "Ada Afridi", "+4745632453", "brreg:927431416")
     # State registers where one exists, and the national ones: US motor carriers, England's care directory.
     assert [f.__name__ for f in _sources("US", "PA")] == ["_pennsylvania_childcare", "motor_carriers"]
-    assert [f.__name__ for f in _sources("US", "TX")] == ["motor_carriers"]
+    assert [f.__name__ for f in _sources("US", "TX")] == ["_austin_permits", "motor_carriers"]
+    assert [f.__name__ for f in _sources("US", "OH")] == ["motor_carriers"]
     assert "_care_quality" in [f.__name__ for f in _sources("GB", None)] and not _sources("DE", None)
 
 

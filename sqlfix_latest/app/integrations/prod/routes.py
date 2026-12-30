@@ -431,7 +431,8 @@ async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
             logger.warning("could not save %s found businesses: %s", len(leads[i:i + 200]), type(exc).__name__)
 
 
-async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = (), budget: Optional[float] = None) -> list[dict]:
+async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = (), budget: Optional[float] = None,
+                      just_opened: bool = False) -> list[dict]:
     """State registers, healthcare register, city licences, Companies House, directory sites and OpenStreetMap.
     A route that answered for this industry and place in the last 30 days is not asked again: the bank has its rows.
     ``budget`` is how long to wait. A source cut off by time is not remembered, so it is asked again."""
@@ -447,11 +448,12 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
 
     rows: list[dict] = []
     try:
-        if not only and await fresh("registers"):
+        if not only and (await fresh("registers") or just_opened):
             registers = await bulk_orders.register_places(industry, country, region, city)
             await remember("registers", len(registers))
             rows += registers
-        wanted = tuple([name for name in (only or FREE_ROUTES) if await fresh(name)])
+        # A "just opened" order keeps no opening dates from the bank, so the licence route is read again.
+        wanted = tuple([name for name in (only or FREE_ROUTES) if await fresh(name) or (just_opened and name == "city_records")])
         if wanted:
             stats: dict = {}
             got = await discover_free(industry, location, only=wanted, stats=stats, budget_seconds=budget or float(os.getenv("LEADX_FREE_DISCOVERY_SECONDS", "90")))
@@ -461,7 +463,7 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
             rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": _sources(r)[0], "found_in": _sources(r), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
                       "city": r.get("city"), "region": r.get("state") or region, "owner_name": r.get("owner_name"), "owner_title": r.get("owner_title"),
-                      "email_filed": r.get("email_filed"),
+                      "email_filed": r.get("email_filed"), "opened_at": r.get("opened_at"),
                       "source_url": r.get("source_url"), "socials": list((r.get("social_links") or {}).values())} for r in got]
     except Exception as exc:  # the order still gets everything the other routes found
         logger.warning("free routes failed: %s", type(exc).__name__)
@@ -580,6 +582,8 @@ def report(rows: list[dict], env: Optional[dict] = None, *, searchable: bool = F
     search_key = None if searchable or env.get("SEARXNG_URL") or env.get("SERPER_API_KEY") else "SERPER_API_KEY"
     out = [line(name, "free", 1, "COMPANIES_HOUSE_API_KEY" if name == "companies_house" and not env.get("COMPANIES_HOUSE_API_KEY") else None)
            for name in FREE_ROUTES]
+    from app.integrations.prod.public_registers import OPEN
+    out += [line(f"register:{name}", "free", 1, None) for name in [*OPEN, "ca_contractors"]]
     out += [line(domain, "search", len(names), search_key) for domain, names in lanes.items()]
     for source in DISCOVERY_SOURCES:
         if source.mode == "connector":

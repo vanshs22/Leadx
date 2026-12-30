@@ -1323,7 +1323,7 @@ export const crmOrders = {
     api<MorePlaces>(`/crm/${tenantId}/bulk-orders/more-places?${new URLSearchParams(search)}`, { cache: "no-store" }),
   count: (tenantId: string, search: BulkSearch) =>
     api<BulkCount>(`/crm/${tenantId}/bulk-orders/count?${new URLSearchParams(search)}`, { cache: "no-store" }),
-  create: (tenantId: string, body: BulkSearch & { require_contact: string; requested: number; fill_in: boolean; offer_category?: string; key: string }) =>
+  create: (tenantId: string, body: BulkSearch & { require_contact: string; requested: number; fill_in: boolean; offer_category?: string; just_opened?: boolean; key: string }) =>
     api<BulkOrder>(`/crm/${tenantId}/bulk-orders`, { method: "POST", body: JSON.stringify(body) }),
   list: (tenantId: string) => api<{ orders: BulkOrder[] }>(`/crm/${tenantId}/bulk-orders`, { cache: "no-store" }),
   dontSend: (tenantId: string, lines: string[]) =>
