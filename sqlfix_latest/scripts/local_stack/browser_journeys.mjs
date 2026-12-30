@@ -180,7 +180,7 @@ await step(C, "clients: add a client workspace, change its share, invite the cli
   await p.goto(BASE + "/settings/clients"); await settle(p);
   await p.getByLabel("Name").fill("Smile Client"); await p.getByLabel("List leads a month", { exact: true }).fill("50"); await p.getByLabel("Verified leads a month", { exact: true }).fill("20");
   await p.getByRole("button", { name: "Add client" }).click(); await expectText(p, "Client workspace created");
-  await p.getByLabel("Verified leads a month for Smile Client").fill("30"); await p.getByRole("button", { name: "Save" }).click(); await expectText(p, "now has 50 list and 30 verified");
+  await p.getByLabel("Verified leads a month for Smile Client").fill("30"); await p.getByRole("button", { name: "Save" }).click(); await expectText(p, "now has 50 list, 30 verified and 0 proven");
   const child = (await rest(`tenants?parent_tenant_id=eq.${seed.tenant_id}&select=leads_per_month_limit,list_leads_per_month_limit`))[0];
   if (child.leads_per_month_limit !== 30 || child.list_leads_per_month_limit !== 50) throw new Error(JSON.stringify(child));
   await p.getByLabel("Verified leads a month for Smile Client").fill("999999"); await p.getByRole("button", { name: "Save" }).click(); await expectText(p, "free to give away");
@@ -190,7 +190,7 @@ await step(C, "clients: add a client workspace, change its share, invite the cli
 });
 await step(C, "pricing: choosing a paid plan reaches Stripe checkout (stand-in)", async p => {
   await p.goto(BASE + "/pricing"); await settle(p);
-  await p.getByRole("button", { name: "Choose Growth" }).click(); await p.waitForURL(/\/checkout/, { timeout: 15000 }); await settle(p);
+  await p.getByRole("button", { name: "Choose Enriched" }).click(); await p.waitForURL(/\/checkout/, { timeout: 15000 }); await settle(p);
   await p.route(/stripe\.test/, r => r.fulfill({ contentType: "text/html", body: "Payment page" }));  // the provider's page is not on this machine
   const resp = p.waitForResponse(r => r.url().includes("/create-checkout-session"), { timeout: 20000 });
   await p.getByRole("button", { name: /Continue to secure payment|^Pay with Card$/ }).click(); const r = await resp;  // two ways to pay show one button each
