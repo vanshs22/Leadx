@@ -7,12 +7,15 @@ surface extensible without requiring a bespoke adapter for every SaaS tool.
 """
 from __future__ import annotations
 
+import html
 import logging
 import os
+import re
 import ssl
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 import asyncio
 import httpx
 from app.integrations.prod import data_keys
@@ -41,6 +44,8 @@ PROVIDERS = {
     **{key: {"name": name, "purpose": "Your own account, used for your leads before ours", "auth": "byok", "category": "data"}
        for key, name in (("apollo", "Apollo"), ("hunter", "Hunter"), ("peopledatalabs", "People Data Labs"),
                          ("fullenrich", "FullEnrich"), ("google_places", "Google Places"))},
+    "caldav": {"name": "CalDAV (Apple, Fastmail, Nextcloud)", "purpose": "Calendar / scheduling", "auth": "byok", "category": "productivity"},
+    "ics": {"name": "Calendar link (ICS)", "purpose": "Read busy times from a calendar's secret address", "auth": "byok", "category": "productivity"},
     "calcom": {"name": "Cal.com", "purpose": "Scheduling", "auth": "api_key_or_oauth", "category": "scheduling"},
     "notion": {"name": "Notion", "purpose": "Knowledge / records", "auth": "api_key_or_oauth", "category": "productivity"},
     "airtable": {"name": "Airtable", "purpose": "Database / operations", "auth": "api_key_or_oauth", "category": "data"},
@@ -197,6 +202,118 @@ def _refresh(row: dict, cfg: dict) -> dict:
         return cfg
 
 
+CALENDARS = ("google_calendar", "microsoft_calendar", "outlook", "caldav", "ics")
+
+
+def calendar_rows(tenant_id: str) -> list[dict]:
+    return _sb().table("integration_connections").select("*").eq("tenant_id", tenant_id).in_("provider", list(CALENDARS)) \
+        .eq("status", "connected").order("id").execute().data or []
+
+
+def _public(url: str) -> str:
+    from app.integrations.prod.net_safety import is_public_url
+    ok, why = is_public_url(url)
+    if not ok:
+        raise ValueError(f"calendar address refused: {why}")
+    return url
+
+
+def _dav(method: str, cfg: dict, url: str, body: str = "", headers: dict | None = None) -> httpx.Response:
+    auth = (str(cfg.get("username") or ""), str(cfg.get("password") or ""))
+    r = httpx.request(method, _public(url), auth=auth, content=body.encode(), headers=headers or {}, timeout=15)  # no redirects: the password stays on this host
+    r.raise_for_status()
+    return r
+
+
+def calendar_busy(row: dict, start: datetime, end: datetime, default_tz: str) -> list[tuple[datetime, datetime]]:
+    """Busy times of one connected calendar. Raises when it cannot be read. Blocking."""
+    from app.integrations.prod import booking
+    provider, cfg = row["provider"], _config(row)
+    token = {"Authorization": f"Bearer {cfg.get('access_token')}"}
+    at = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if provider == "ics":
+        url = str(cfg.get("url") or "").replace("webcal://", "https://")
+        for _ in range(4):
+            r = httpx.get(_public(url), timeout=15)
+            if r.status_code not in (301, 302, 303, 307, 308):
+                break
+            url = str(r.next_request.url)
+        r.raise_for_status()
+        if "BEGIN:VCALENDAR" not in r.text[:2000]:
+            raise ValueError("not a calendar file")
+        return booking.busy_from_ics(r.text, start, end, default_tz)
+    if provider == "caldav":
+        stamp = lambda d: d.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        query = ('<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-data/></d:prop>'
+                 '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
+                 f'<c:time-range start="{stamp(start)}" end="{stamp(end)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>')
+        r = _dav("REPORT", cfg, str(cfg.get("url") or ""), query, {"Depth": "1", "Content-Type": "application/xml; charset=utf-8"})
+        files = re.findall(r"<(?:\w+:)?calendar-data[^>]*>(.*?)</(?:\w+:)?calendar-data>", r.text, re.S)
+        return [span for f in files for span in booking.busy_from_ics(html.unescape(f), start, end, default_tz)]
+    if provider == "google_calendar":
+        r = httpx.post("https://www.googleapis.com/calendar/v3/freeBusy", headers=token, timeout=15,
+                       json={"timeMin": at(start), "timeMax": at(end), "items": [{"id": "primary"}]})
+        r.raise_for_status()
+        cal = r.json()["calendars"]["primary"]
+        if cal.get("errors"):
+            raise ValueError("calendar refused")
+        return [(datetime.fromisoformat(b["start"].replace("Z", "+00:00")), datetime.fromisoformat(b["end"].replace("Z", "+00:00"))) for b in cal.get("busy", [])]
+    out, url = [], "https://graph.microsoft.com/v1.0/me/calendarView"
+    params = {"startDateTime": at(start), "endDateTime": at(end), "$select": "start,end,showAs,isCancelled", "$top": "100"}
+    while url:
+        r = httpx.get(url, params=params, headers={**token, "Prefer": 'outlook.timezone="UTC"'}, timeout=15)
+        r.raise_for_status()
+        data = r.json()
+        for e in data.get("value", []):
+            if e.get("showAs") != "free" and not e.get("isCancelled"):
+                out.append(tuple(datetime.fromisoformat(e[k]["dateTime"][:19]).replace(tzinfo=timezone.utc) for k in ("start", "end")))
+        url, params = data.get("@odata.nextLink"), None
+        if url and not url.startswith("https://graph.microsoft.com/"):
+            raise ValueError("unexpected next page address")
+    return out
+
+
+def calendar_add(row: dict, event: dict, meeting: str = "") -> dict:
+    """Write one meeting. Returns {"id", "join_url"}; {} for a read-only calendar. Blocking."""
+    from app.integrations.prod import booking
+    provider, cfg = row["provider"], _config(row)
+    token = {"Authorization": f"Bearer {cfg.get('access_token')}"}
+    at = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    if provider == "caldav":
+        url = str(cfg.get("url") or "").rstrip("/") + f"/{event['uid']}.ics"
+        _dav("PUT", cfg, url, booking.ics_calendar([event]), {"Content-Type": "text/calendar; charset=utf-8"})
+        return {"id": event["uid"]}
+    if provider == "google_calendar":
+        body = {"summary": event["summary"], "description": event["description"], "location": event["location"],
+                "start": {"dateTime": at(event["start"]) + "Z"}, "end": {"dateTime": at(event["end"]) + "Z"}}
+        if meeting == "meet":
+            body["conferenceData"] = {"createRequest": {"requestId": event["uid"], "conferenceSolutionKey": {"type": "hangoutsMeet"}}}
+        r = httpx.post("https://www.googleapis.com/calendar/v3/calendars/primary/events", params={"conferenceDataVersion": 1}, headers=token, json=body, timeout=15)
+        r.raise_for_status()
+        return {"id": r.json()["id"], "join_url": r.json().get("hangoutLink")}
+    if provider in ("outlook", "microsoft_calendar"):
+        body = {"subject": event["summary"], "body": {"contentType": "text", "content": event["description"]},
+                "location": {"displayName": event["location"]}, "start": {"dateTime": at(event["start"]), "timeZone": "UTC"},
+                "end": {"dateTime": at(event["end"]), "timeZone": "UTC"}}
+        if meeting == "teams":
+            body |= {"isOnlineMeeting": True, "onlineMeetingProvider": "teamsForBusiness"}
+        r = httpx.post("https://graph.microsoft.com/v1.0/me/events", headers=token, json=body, timeout=15)
+        r.raise_for_status()
+        return {"id": r.json()["id"], "join_url": (r.json().get("onlineMeeting") or {}).get("joinUrl")}
+    return {}
+
+
+def calendar_remove(row: dict, ref: str) -> None:
+    provider, cfg = row["provider"], _config(row)
+    if provider == "caldav":
+        _dav("DELETE", cfg, str(cfg.get("url") or "").rstrip("/") + f"/{ref}.ics")
+        return
+    base = {"google_calendar": "https://www.googleapis.com/calendar/v3/calendars/primary/events/",
+            "outlook": "https://graph.microsoft.com/v1.0/me/events/", "microsoft_calendar": "https://graph.microsoft.com/v1.0/me/events/"}.get(provider)
+    if base:
+        httpx.delete(base + quote(ref, safe=""), headers={"Authorization": f"Bearer {cfg.get('access_token')}"}, timeout=15).raise_for_status()
+
+
 def customer_data_keys(tenant_id: str) -> dict[str, str]:
     """This workspace's own data provider keys, by the variable name each adapter reads. Blocking."""
     try:
@@ -335,6 +452,10 @@ async def test_connection(row: dict) -> dict:
         if provider == "slack" and cfg.get("webhook_url"):
             sent = await asyncio.to_thread(post_slack, cfg, "Acelune is connected to this channel.")
             return {"ok": sent, **({"message": "Sent a test message"} if sent else {"error": "Slack refused the webhook address"})}
+        if provider in ("caldav", "ics"):
+            now = datetime.now(timezone.utc)
+            found = await asyncio.to_thread(calendar_busy, row, now, now.replace(year=now.year + 1), "UTC")
+            return {"ok": True, "message": f"Calendar read: {len(found)} busy times in the next year"}
         async with httpx.AsyncClient(timeout=12, follow_redirects=False) as c:
             if provider == "google_calendar":
                 r = await c.get("https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1", headers={"Authorization": f"Bearer {auth}"})

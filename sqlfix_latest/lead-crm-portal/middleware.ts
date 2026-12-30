@@ -59,7 +59,7 @@ function isHttpsRequest(req: NextRequest) {
   return forwarded ? forwarded === "https" : req.nextUrl.protocol === "https:";
 }
 
-function csp(nonce: string, secureRequest: boolean) {
+function csp(nonce: string, secureRequest: boolean, embeddable = false) {
   const supabase = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, "");
   let supabaseOrigin = "";
   let supabaseWs = "";
@@ -68,14 +68,15 @@ function csp(nonce: string, secureRequest: boolean) {
     supabaseOrigin = parsed.origin;
     supabaseWs = parsed.origin.replace(/^http/, "ws");
   } catch {}
-  return ["default-src 'self'","base-uri 'self'","object-src 'none'","frame-ancestors 'none'","img-src 'self' data: blob: https:","font-src 'self' data: https:","style-src 'self' 'unsafe-inline'",`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,`connect-src 'self' ${supabaseOrigin} ${supabaseWs}`.trim(),"form-action 'self'","frame-src 'none'",...(secureRequest ? ["upgrade-insecure-requests"] : [])].join("; ");
+  return ["default-src 'self'","base-uri 'self'","object-src 'none'",embeddable ? "frame-ancestors *" : "frame-ancestors 'none'","img-src 'self' data: blob: https:","font-src 'self' data: https:","style-src 'self' 'unsafe-inline'",`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,`connect-src 'self' ${supabaseOrigin} ${supabaseWs}`.trim(),"form-action 'self'","frame-src 'none'",...(secureRequest ? ["upgrade-insecure-requests"] : [])].join("; ");
 }
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const secureRequest = isHttpsRequest(req);
-  const policy = csp(nonce, secureRequest);
+  const embeddable = /^\/book\/[0-9a-f-]{36}$/i.test(pathname); // a customer's website may frame their booking page, nothing else
+  const policy = csp(nonce, secureRequest, embeddable);
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", policy);
@@ -93,7 +94,7 @@ export async function middleware(req: NextRequest) {
     if (pathname === "/crm" || (pathname.startsWith("/crm/") && PORTAL_ROUTES.has(pathname.slice(5).split("/")[0]))) {
       const url=req.nextUrl.clone(); url.pathname=pathname === "/crm" ? "/dashboard" : pathname.slice(4); res=NextResponse.redirect(url,308); res.headers.set("Content-Security-Policy",policy); return res;
     }
-    const publicPath = [...PUBLIC].some(p => p === pathname || (p === "/audit" && pathname.startsWith("/audit/"))) || pathname.startsWith("/industries/") || pathname.startsWith("/.well-known/");
+    const publicPath = [...PUBLIC].some(p => p === pathname || (p === "/audit" && pathname.startsWith("/audit/"))) || pathname.startsWith("/industries/") || pathname.startsWith("/book/") || pathname.startsWith("/.well-known/");
     const protectedPath = pathname.startsWith("/admin") || (pathname.startsWith("/") && !publicPath && !pathname.startsWith("/_next/") && !pathname.startsWith("/api/"));
     if (protectedPath && pathname !== "/admin/login") {
       const session = await sessionStatus(req);
@@ -117,7 +118,7 @@ export async function middleware(req: NextRequest) {
   }
   res.headers.set("Content-Security-Policy",policy);
   res.headers.set("X-Content-Type-Options","nosniff");
-  res.headers.set("X-Frame-Options","DENY");
+  if (!embeddable) res.headers.set("X-Frame-Options","DENY");
   res.headers.set("Referrer-Policy","strict-origin-when-cross-origin");
   res.headers.set("Permissions-Policy","camera=(), microphone=(), geolocation=()");
   if (secureRequest) res.headers.set("Strict-Transport-Security","max-age=31536000; includeSubDomains");

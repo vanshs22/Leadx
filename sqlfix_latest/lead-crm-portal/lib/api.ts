@@ -1299,10 +1299,17 @@ export async function whenReady<T extends { status: string }>(ask: () => Promise
   throw new Error("Counting took too long. Try again in a minute.");
 }
 
-export interface CalendarItem { id: string; assignment_id: string | null; title: string; due_at: string; booking: boolean; lead: string | null }
+export interface CalendarItem { id: string; assignment_id: string | null; title: string; due_at: string; booking: boolean; lead: string | null; ref?: string | null; ends_at?: string | null }
+export interface MeetingType { id: string; active: boolean; title: string; minutes: number; path: string }
+export interface BookingSetup { items: MeetingType[]; calendars: { id: string; name: string; provider: string; error?: string | null }[]; feed_path: string }
 
 export const crmCalendar = {
-  list: (tenantId: string) => api<{ items: CalendarItem[] }>(`/crm/${tenantId}/calendar`, { cache: "no-store" }),
+  list: (tenantId: string, range?: { since: string; until: string }) =>
+    api<{ items: CalendarItem[] }>(`/crm/${tenantId}/calendar${range ? `?${new URLSearchParams(range)}` : ""}`, { cache: "no-store" }),
+  types: (tenantId: string) => api<BookingSetup>(`/crm/${tenantId}/booking-types`, { cache: "no-store" }),
+  addType: (tenantId: string, body: Record<string, unknown>) => api<{ id: string }>(`/crm/${tenantId}/booking-types`, { method: "POST", body: JSON.stringify(body) }),
+  setType: (tenantId: string, id: string, body: Record<string, unknown>) => api<{ ok: boolean }>(`/crm/${tenantId}/booking-types/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  act: (tenantId: string, ref: string, action: "cancel" | "no-show") => api<{ ok: boolean }>(`/crm/${tenantId}/bookings/${ref}/${action}`, { method: "POST", body: "{}" }),
   webhook: (tenantId: string) => api<{ path: string; secret: string }>(`/crm/${tenantId}/booking-webhook`, { cache: "no-store" }),
 };
 

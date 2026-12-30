@@ -43,16 +43,30 @@ def booking_webhook(tenant_id: UUID, ctx: TenantContext = Depends(require_admin)
 
 
 @router.get("/crm/{tenant_id}/calendar")
-async def calendar(tenant_id: UUID, ctx: TenantContext = Depends(require_tenant)):
-    """Booked calls and dated tasks from yesterday on."""
+async def calendar(tenant_id: UUID, since: datetime | None = None, until: datetime | None = None, ctx: TenantContext = Depends(require_tenant)):
+    """Booked calls and dated tasks: from yesterday on, or between since and until."""
     assert_tenant_match(ctx, tenant_id)
-    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-    rows = (await aexec(_sb().table("lead_tasks").select("id,assignment_id,lead_id,title,description,due_at,priority").eq("tenant_id", str(tenant_id))
-                        .eq("status", "open").gte("due_at", since).order("due_at").limit(200))).data or []
+    query = _sb().table("lead_tasks").select("id,assignment_id,lead_id,title,description,due_at,priority").eq("tenant_id", str(tenant_id)) \
+        .eq("status", "open").gte("due_at", (since or datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
+    if until:
+        query = query.lte("due_at", until.isoformat())
+    rows = (await aexec(query.order("due_at").limit(1000))).data or []
     ids = [r["lead_id"] for r in rows if r.get("lead_id")]
     names = {str(x["id"]): x.get("name") for x in ((await aexec(_sb().table("leads_global").select("id,name").in_("id", ids))).data or [] if ids else [])}
+    refs = [str(r["description"])[4:] for r in rows if str(r.get("description") or "").startswith("cal:")]
+    refs = [x for x in refs if _is_uuid(x)]  # our own bookings are numbered with a UUID; Cal.com's are not
+    ends = {str(x["ref"]): x["ends_at"] for x in ((await aexec(_sb().table("leadx_bookings").select("ref,ends_at").eq("tenant_id", str(tenant_id)).in_("ref", refs))).data or [] if refs else [])}
     return {"items": [{"id": r["id"], "assignment_id": r.get("assignment_id"), "title": r.get("title"), "due_at": r.get("due_at"),
-                       "booking": str(r.get("description") or "").startswith("cal:"), "lead": names.get(str(r.get("lead_id")))} for r in rows]}
+                       "booking": str(r.get("description") or "").startswith("cal:"), "lead": names.get(str(r.get("lead_id"))),
+                       "ref": ref if (ref := str(r.get("description") or "")[4:]) in ends else None, "ends_at": ends.get(ref)} for r in rows]}
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        UUID(value)
+        return True
+    except ValueError:
+        return False
 
 
 async def _assignments(tenant_id: str, email: str) -> list[dict]:

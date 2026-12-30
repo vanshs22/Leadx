@@ -231,6 +231,13 @@ async def _csv_import(payload: dict) -> dict:
     )
 
 
+@register("bookings.remind")
+async def _bookings_remind(payload: dict) -> dict:
+    from app.api.prod.booking_pages_api import send_reminders
+
+    return {"sent": await send_reminders()}
+
+
 @register("lead.recheck")
 async def _lead_recheck(payload: dict) -> dict:
     from app.integrations.prod.qa import recheck_bad_lead

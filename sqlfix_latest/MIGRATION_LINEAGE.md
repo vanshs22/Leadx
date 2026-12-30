@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **74 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **75 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -54,3 +54,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261231000200_leadx_areas.sql` — a new table for city boundaries already looked up; only the service role can use it. Additive.
 - `20261231000300_leadx_order_progress.sql` — order search progress column, sources in the order receipt. Additive.
 - `20261231000400_leadx_connectors_write.sql` — more data providers in the key pool, a write permission on customer API keys. Additive.
+- `20261231000500_leadx_booking.sql` — meeting types and bookings for our own booking pages; the database refuses overlapping confirmed meetings per host. Additive.

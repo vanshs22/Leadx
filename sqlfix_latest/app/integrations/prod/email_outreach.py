@@ -107,7 +107,13 @@ def _sb():
 def booking_link(tenant_id: str) -> str:
     """The customer's meeting booking page, or "" when none is saved."""
     rows = _sb().table("tenant_email_settings").select("booking_url").eq("tenant_id", tenant_id).limit(1).execute().data or []
-    return str((rows[0] if rows else {}).get("booking_url") or "")
+    if url := str((rows[0] if rows else {}).get("booking_url") or ""):
+        return url
+    try:  # no link of their own: our booking page, when they made one
+        from app.api.prod.booking_pages_api import default_page
+        return default_page(tenant_id)
+    except Exception:
+        return ""
 
 
 def render_merge(text: str, lead: dict[str, Any], extra: Optional[dict] = None) -> str:

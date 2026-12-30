@@ -1,28 +1,36 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useState } from "react";
-import { PageHeader, Panel, StatusBadge } from "@/components/ui/Primitives";
-import { EmptyState, ErrorState, LoadingRows } from "@/components/ui/States";
+import dayGridPlugin from "@fullcalendar/daygrid";
+import FullCalendar from "@fullcalendar/react";
+import timeGridPlugin from "@fullcalendar/timegrid";
+import { useRouter } from "next/navigation";
+import { useCallback, useRef, useState } from "react";
+import { MeetingTypes } from "@/components/calendar/MeetingTypes";
+import { PageHeader, Panel } from "@/components/ui/Primitives";
+import { ErrorState } from "@/components/ui/States";
 import { crmCalendar, type CalendarItem } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { useLiveLoader } from "@/lib/live";
 import { getTenantId } from "@/lib/tenant";
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-
 export default function CalendarPage() {
-  const [items, setItems] = useState<CalendarItem[] | null>(null);
+  const router = useRouter();
+  const [items, setItems] = useState<CalendarItem[]>([]);
+  const [picked, setPicked] = useState<CalendarItem | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [hook, setHook] = useState<{ url: string; secret: string } | null>(null);
   const [hookError, setHookError] = useState<unknown>(null);
+  const range = useRef<{ since: string; until: string } | null>(null);
 
   const load = useCallback(async () => {
-    try { setItems((await crmCalendar.list(getTenantId())).items); setError(null); } catch (caught) { setError(caught); }
+    try { setItems((await crmCalendar.list(getTenantId(), range.current || undefined)).items); setError(null); } catch (caught) { setError(caught); }
   }, []);
   useLiveLoader(load);
 
+  async function act(ref: string, action: "cancel" | "no-show") {
+    if (action === "cancel" && !window.confirm("Cancel this meeting and tell the guest?")) return;
+    try { await crmCalendar.act(getTenantId(), ref, action); setPicked(null); await load(); } catch (caught) { setError(caught); }
+  }
   async function connect() {
     setHookError(null);
     try {
@@ -30,30 +38,34 @@ export default function CalendarPage() {
       setHook({ url: new URL(`${getApiBase()}${r.path}`, window.location.origin).href, secret: r.secret });
     } catch (caught) { setHookError(caught); }
   }
-
-  const days = (items || []).reduce<Record<string, CalendarItem[]>>((all, item) => ({ ...all, [day(item.due_at)]: [...(all[day(item.due_at)] || []), item] }), {});
+  const narrow = typeof window !== "undefined" && window.innerWidth < 640;
 
   return (
-    <div className="page max-w-4xl">
-      <PageHeader eyebrow="Your week" title="Calendar" description="Booked calls and tasks with a date." />
+    <div className="page">
+      <PageHeader eyebrow="Your time" title="Calendar" description="Booked calls and tasks with a date." />
       {error ? <ErrorState error={error} onRetry={() => void load()} /> : null}
-      {items === null && !error ? <div className="card"><LoadingRows rows={3} cols={3} /></div> : null}
-      {items && !items.length ? <div className="card-pad"><EmptyState title="Nothing booked yet" hint="Calls booked through Cal.com and tasks with a date show here." /></div> : null}
-      {Object.entries(days).map(([label, rows]) => (
-        <Panel key={label} title={label} bodyClassName="p-0">
-          <ul className="divide-y divide-line">
-            {rows.map((item) => (
-              <li key={item.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-[0.8125rem]">
-                <span className="w-16 tabular-nums text-ink-muted">{time(item.due_at)}</span>
-                <span className="min-w-0 flex-1 text-ink">{item.title}{item.lead ? <span className="text-ink-muted"> · {item.lead}</span> : null}</span>
-                {item.booking ? <StatusBadge status="scheduled" label="Booked call" /> : null}
-                {item.assignment_id ? <Link className="link" href={`/leads/${item.assignment_id}`}>Open lead</Link> : null}
-              </li>
-            ))}
-          </ul>
+      {picked ? (
+        <Panel title={picked.title} description={new Date(picked.due_at).toLocaleString()}>
+          <div className="flex flex-wrap gap-2">
+            {picked.assignment_id ? <button type="button" className="btn-primary btn-sm" onClick={() => router.push(`/leads/${picked.assignment_id}`)}>Open lead</button> : null}
+            {picked.ref ? <><button type="button" className="btn-secondary btn-sm" onClick={() => void act(picked.ref!, "no-show")}>Did not show</button><button type="button" className="btn-secondary btn-sm" onClick={() => void act(picked.ref!, "cancel")}>Cancel meeting</button></> : null}
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setPicked(null)}>Close</button>
+          </div>
         </Panel>
-      ))}
-      <Panel title="Connect Cal.com" description="Bookings then appear here, move the lead forward and stop the emails to that person.">
+      ) : null}
+      <div className="card-pad calendar">
+        <FullCalendar
+          plugins={[dayGridPlugin, timeGridPlugin]}
+          initialView={narrow ? "timeGridDay" : "timeGridWeek"}
+          headerToolbar={{ left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay" }}
+          firstDay={1} height="auto" nowIndicator scrollTime="08:00:00"
+          datesSet={(e) => { range.current = { since: e.start.toISOString(), until: e.end.toISOString() }; void load(); }}
+          events={items.map((i) => ({ id: i.id, title: i.lead ? `${i.title} · ${i.lead}` : i.title, start: i.due_at, end: i.ends_at || undefined }))}
+          eventClick={(e) => setPicked(items.find((i) => i.id === e.event.id) || null)}
+        />
+      </div>
+      <MeetingTypes />
+      <Panel title="Connect Cal.com" description="Already on Cal.com? Its bookings appear here too.">
         {hook ? (
           <div className="space-y-3 text-[0.8125rem]">
             <p className="text-ink-muted">In Cal.com open Settings, Developer, Webhooks, New. Paste both values and choose booking created, rescheduled and cancelled.</p>
