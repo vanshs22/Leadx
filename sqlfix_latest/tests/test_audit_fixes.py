@@ -118,7 +118,7 @@ def test_first_delivery_does_not_wait_for_slow_sources_when_map_data_is_enough(m
     assert asked == waits
 
 
-@pytest.mark.parametrize("budget,remembered", [(12.0, []), (None, ["route:directories"])])
+@pytest.mark.parametrize("budget,remembered", [(12.0, []), (None, [])])
 def test_a_source_cut_off_early_is_asked_again(monkeypatch, budget, remembered):
     from app.integrations.prod import free_discovery, routes
     saved = []
@@ -162,7 +162,7 @@ def test_one_slow_website_does_not_hold_back_the_others(monkeypatch):
     assert got["enriched"] == 20 and saved[-1] == "0"
 
 
-@pytest.mark.parametrize("city,read", [(None, [("CO", ["Denver", "Boulder"], {})]), ("Denver", [])])
+@pytest.mark.parametrize("city,read", [(None, [("CO", ["Denver", "Boulder"], {"budget": 900.0})]), ("Denver", [])])
 def test_the_background_search_reads_the_town_directories_in_full(monkeypatch, city, read):
     from app.integrations.prod import bulk_orders, routes
     asked = []

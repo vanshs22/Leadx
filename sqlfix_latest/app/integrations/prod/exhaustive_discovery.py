@@ -315,7 +315,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
                                  max_calls: Optional[int] = None, country: Optional[str] = None) -> list[dict]:
     """Page through Maps for each search term until a page brings nothing new.
 
-    Every page is a paid call: ``max_calls`` is the order's budget, ``max_pages`` (SERPER_MAX_PAGES, 10) the depth per term.
+    Every page is a paid call: ``max_calls`` is the order's budget, ``max_pages`` (SERPER_MAX_PAGES, 50) only stops an endless list.
     """
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("serper_maps")
@@ -323,7 +323,7 @@ async def serper_maps_exhaustive(industry: str, location: str, queries: list[str
     seen: set[str] = set()
     route_events: list[dict[str, Any]] = []
     matrix = list({q.strip().lower(): q.strip() for q in (queries or [industry]) if q and q.strip()}.values())
-    configured = max_pages if max_pages is not None else int(os.getenv("SERPER_MAX_PAGES") or 10)
+    configured = max_pages if max_pages is not None else int(os.getenv("SERPER_MAX_PAGES") or 50)
     calls = 0
     # A search run to its end lately is not paid for again: its places come from what was saved.
     saved = await _saved_places(industry, location)

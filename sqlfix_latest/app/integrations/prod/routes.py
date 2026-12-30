@@ -129,6 +129,14 @@ def _all(query) -> list[dict]:
     return rows
 
 
+def _pages_read(industry: str, location: str) -> dict[str, int]:
+    """Searches read part of the way: the last page reached."""
+    from app.memory.supabase_client import get_supabase
+    rows = _all(lambda: get_supabase().table("global_discovery_coverage").select("query_key,page_reached,exhausted").match(
+        {"vertical_key": industry.strip().lower(), "source": "lane_search", "location_key": location.strip().lower()}))
+    return {r["query_key"]: int(r.get("page_reached") or 0) for r in rows if not r.get("exhausted")}
+
+
 def _done_searches(industry: str, location: str, source: str) -> set[str]:
     from app.memory.supabase_client import get_supabase
     since = (datetime.now(timezone.utc) - timedelta(days=int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30")))).isoformat()
@@ -158,20 +166,27 @@ def _claim_searches(industry: str, location: str, todo: list[str], size: int, li
     sb, now = get_supabase(), datetime.now(timezone.utc)
     month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     place_key = {"vertical_key": industry.strip().lower(), "source": "lane_search", "location_key": location.strip().lower()}
-    rows = {r["query_key"]: r for r in _all(lambda: sb.table("global_discovery_coverage").select("id,query_key,last_run_at,last_error,exhausted,calls").match(place_key))}
+    rows = {r["query_key"]: r for r in _all(lambda: sb.table("global_discovery_coverage").select("id,query_key,last_run_at,last_error,exhausted,calls,page_reached").match(place_key))}
 
     def ran(row: dict) -> datetime:
         return datetime.fromisoformat(row["last_run_at"].replace("Z", "+00:00"))
 
-    free = [q for q in todo if not ((row := rows.get(_key(q))) and row.get("last_error") == CLAIMED and ran(row) > now - timedelta(hours=1))][:size]
+    def stuck(q: str) -> bool:  # refused part of the way last time: the others go first
+        row = rows.get(_key(q)) or {}
+        return bool(row.get("page_reached") and row.get("last_error"))
+
+    free = sorted((q for q in todo if not ((row := rows.get(_key(q))) and row.get("last_error") == CLAIMED and ran(row) > now - timedelta(hours=1))),
+                  key=stuck)[:size]
     claim = {"exhausted": False, "last_error": CLAIMED, "last_run_at": now.isoformat()}
     new = [{**place_key, "query_key": _key(q), **claim, "calls": 1} for q in free if _key(q) not in rows]
     won = {r["query_key"] for r in sb.table("global_discovery_coverage").upsert(
         new, on_conflict="vertical_key,source,location_key,query_key", ignore_duplicates=True).execute().data or []} if new else set()
     for row in (rows[_key(q)] for q in free if _key(q) in rows):
         calls = (int(row.get("calls") or 0) if ran(row) >= month else 0) + 1
+        # A search finished or left long ago starts again at page one.
+        old = row.get("exhausted") or ran(row) < now - timedelta(days=int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30")))
         # Only if nobody took it since it was read.
-        if sb.table("global_discovery_coverage").update({**claim, "calls": calls}).eq("id", row["id"]).eq("last_run_at", row["last_run_at"]).execute().data:
+        if sb.table("global_discovery_coverage").update({**claim, "calls": calls, **({"page_reached": 0} if old else {})}).eq("id", row["id"]).eq("last_run_at", row["last_run_at"]).execute().data:
             won.add(row["query_key"])
     batch = [q for q in free if _key(q) in won]
     if limit and batch:  # counted after claiming, so every other order's claims are in the count
@@ -205,19 +220,32 @@ def _paid_search_on() -> bool:
     return paid_fallback_mode() != "never" and os.getenv("LEADX_SEARCH_PAID_FALLBACK", "1") != "0"
 
 
-async def _search(query: str, paid: bool = True) -> list[dict]:
-    """Raises when the search service fails, so a failed search is never remembered as an empty one."""
+def _last_page() -> int:
+    """How deep one search may go. A paid page costs a credit, so it has its own, lower limit."""
+    if searxng_url():
+        return int(os.getenv("LEADX_SEARCH_MAX_PAGES", "50"))
+    return int(os.getenv("LEADX_LANE_PAID_PAGES", "10"))
+
+
+async def _search(query: str, paid: bool = True, start: int = 1) -> list[dict]:
+    """The next few pages of one search, from ``start``. Raises when the service fails on the first of them,
+    so a failed search is never remembered as an empty one."""
+    pages = int(os.getenv("LEADX_SEARCH_PAGES_PER_RUN", "5"))
     if searxng_url():
         fallback = paid and _paid_search_on()
         try:
-            rows = await searxng_search(query, 1, strict=True)
+            rows = await searxng_search(query, pages, strict=True, start_page=start)
         except Exception:
             if not fallback or not await has_key("serper"):
                 raise
         else:
-            if rows or not fallback or not await has_key("serper"):
+            # An empty later page is the end of the list, not a reason to pay.
+            if rows or start > 1 or not fallback or not await has_key("serper"):
                 return rows
-    return await serper_search(query, 1, strict=True)
+    paid_left = int(os.getenv("LEADX_LANE_PAID_PAGES", "10")) - start + 1
+    if paid_left < 1:
+        return []
+    return await serper_search(query, min(pages, paid_left), strict=True, start_page=start)
 
 
 async def _find_websites(rows: list[dict]) -> None:
@@ -264,13 +292,21 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     # The free service's engines refuse a burst, so it is asked two at a time. The paid one paces itself.
     gate = asyncio.Semaphore(2 if searxng_url() else len(batch))
 
+    try:
+        reached = await asyncio.to_thread(_pages_read, industry, location) if claimed else {}
+    except Exception as exc:
+        logger.warning("could not read the pages reached: %s", type(exc).__name__)
+        reached = {}
+
     async def ask(q: str) -> list[dict]:
         async with gate:
-            return await (_search(q) if paid and q not in free_only else _search(q, False))
+            start = reached.get(_key(q), 0) + 1
+            later = {"start": start} if start > 1 else {}
+            return await (_search(q, **later) if paid and q not in free_only else _search(q, False, **later))
 
     results = await asyncio.gather(*(ask(q) for q in batch), return_exceptions=True)
     failed = [r for r in results if isinstance(r, BaseException)]
-    found, lists = [], []
+    found, lists, partly = [], [], {}
     for query, rows in zip(batch, results):
         if isinstance(rows, BaseException):
             continue
@@ -278,7 +314,16 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         got = [b for b in (business(r, industry, country, region, town) for r in rows) if b]
         lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry) and _names_town(r, town)]
         found += got
-        await _record_global_coverage(industry, "lane_search", location, query, page_reached=1, raw_found=len(got), unique_new=0, exhausted=True, calls=0 if claimed else 1)
+        start = reached.get(_key(query), 0) + 1
+        go_on = getattr(rows, "next_page", None)
+        last = go_on - 1 if go_on else start + max(1, getattr(rows, "pages", 1)) - 1
+        finished = go_on is None or go_on > _last_page()
+        if not finished and last >= start:
+            partly[_key(query)] = last
+        # Each paid page is a call of its own against the monthly limit; the claim already counted one.
+        extra = max(0, getattr(rows, "pages", 1) - 1) if getattr(rows, "paid", False) else 0
+        await _record_global_coverage(industry, "lane_search", location, query, page_reached=last, raw_found=len(got), unique_new=0,
+                                      exhausted=finished, calls=extra if claimed else extra + 1)
     if failed:
         if claimed:
             await asyncio.to_thread(_release_searches, industry, location, [q for q, r in zip(batch, results) if isinstance(r, BaseException)], "search failed")
@@ -290,7 +335,9 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     # Stop unless this batch is now remembered. A service that is down or out of credit, or a memory that cannot be
     # written, would otherwise ask for the same searches forever, and pay for them each time.
     remembered = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
-    return found, len(todo) > len(batch) and any(_key(q) in remembered for q in batch)
+    saved = await asyncio.to_thread(_pages_read, industry, location) if partly else {}
+    went_on = any(saved.get(q, 0) >= page for q, page in partly.items())
+    return found, went_on or (len(todo) > len(batch) and any(_key(q) in remembered for q in batch))
 
 
 async def search_location(industry: str, location: str, *, allow_paid_fallback: bool = True) -> list[dict]:
@@ -327,9 +374,9 @@ async def search_location(industry: str, location: str, *, allow_paid_fallback: 
 async def _read_lists(urls: list[str], country: str, region: Optional[str], city: Optional[str]) -> list[dict]:
     """Businesses on "top dentists in ..." pages. The directory reader checks robots.txt and stops at blocks."""
     from app.integrations.prod.directory_discovery import crawl_seed
-    urls = urls[:int(os.getenv("LEADX_LIST_PAGES", "10"))]
+    urls = urls[:int(os.getenv("LEADX_LIST_PAGES", "100"))]
     seen: set[str] = set()
-    pages = await asyncio.gather(*(crawl_seed(url, seen=seen, cap=50) for url in urls), return_exceptions=True)
+    pages = await asyncio.gather(*(crawl_seed(url, seen=seen, cap=1000) for url in urls), return_exceptions=True)
     rows = []
     for url, page in zip(urls, pages):
         for rec in page if isinstance(page, list) else []:
@@ -377,7 +424,7 @@ async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
 async def free_routes(industry: str, country: str, region: Optional[str], city: Optional[str], *, only: tuple = (), budget: Optional[float] = None) -> list[dict]:
     """State registers, healthcare register, city licences, Companies House, directory sites and OpenStreetMap.
     A route that answered for this industry and place in the last 30 days is not asked again: the bank has its rows.
-    ``budget`` is a shorter wait for an order that is ready to deliver: a source it cuts off is not remembered, so it is asked again."""
+    ``budget`` is how long to wait. A source cut off by time is not remembered, so it is asked again."""
     from app.integrations.prod import bulk_orders
     from app.integrations.prod.free_discovery import discover_free
     location = place(country, region, city)
@@ -399,7 +446,7 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
             stats: dict = {}
             got = await discover_free(industry, location, only=wanted, stats=stats, budget_seconds=budget or float(os.getenv("LEADX_FREE_DISCOVERY_SECONDS", "90")))
             for name in wanted:
-                if name in stats and not (budget and stats[name].get("timed_out")):
+                if name in stats and not stats[name].get("timed_out"):
                     await remember(name, int(stats[name].get("rows") or 0), stats[name].get("error"))
             rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": _sources(r)[0], "found_in": _sources(r), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
@@ -410,6 +457,11 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
         logger.warning("free routes failed: %s", type(exc).__name__)
     await save_to_bank(rows, industry, country)
     return rows
+
+
+def sweep_seconds() -> float:
+    """The background read waits far longer than an order that is ready to deliver, so long lists are read to the end."""
+    return float(os.getenv("LEADX_SWEEP_SECONDS", "900"))
 
 
 async def town_directories(industry: str, country: str, region: str, towns: list[str], *, budget: Optional[float] = None) -> list[dict]:
@@ -438,7 +490,7 @@ async def every_town_directory(industry: str, country: str, region: Optional[str
     batch = todo[:int(os.getenv("LEADX_DIRECTORY_TOWNS", "5"))]
     if not batch:
         return False
-    await town_directories(industry, country, region, batch)
+    await town_directories(industry, country, region, batch, budget=sweep_seconds())
     after = await asyncio.to_thread(_places_read, industry, "route:directories")
     # A batch that could not be read at all would be picked again for ever: stop until the next order.
     return len(todo) > len(batch) and any(place(country, region, t).lower() in after for t in batch)

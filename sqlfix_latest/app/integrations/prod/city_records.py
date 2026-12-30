@@ -3,7 +3,7 @@
 They add what map data lacks: the owner's name, a licensed phone number and the date the business opened. A record without a
 phone is mostly evidence for a business another source also found (see free_discovery.keep_row).
 
-Env: SOCRATA_APP_TOKEN (optional, higher rate limit), LEADX_CITY_RECORDS_MAX (2000 rows per dataset).
+Env: SOCRATA_APP_TOKEN (optional, higher rate limit), LEADX_CITY_RECORDS_MAX (100000 rows per dataset).
 """
 from __future__ import annotations
 
@@ -89,9 +89,21 @@ def _row(dataset: str, key: Any, name: Any, address: str, **extra: Any) -> dict:
 
 
 async def _get(client: httpx.AsyncClient, host: str, dataset: str, **query: str) -> list[dict]:
-    r = await client.get(f"https://{host}/resource/{dataset}.json", params={f"${k}": v for k, v in query.items()})
-    r.raise_for_status()
-    return r.json()
+    """Every matching row up to ``limit``, a page at a time."""
+    total = int(query.pop("limit", 0) or 1000)
+    if "group" not in query:
+        query.setdefault("order", ":id")  # pages only line up in a fixed order
+    rows: list[dict] = []
+    while len(rows) < total:
+        size = min(2000, total - len(rows))
+        r = await client.get(f"https://{host}/resource/{dataset}.json",
+                             params={f"${k}": v for k, v in {**query, "limit": str(size), "offset": str(len(rows))}.items()})
+        r.raise_for_status()
+        page = r.json()
+        rows += page
+        if len(page) < size:
+            break
+    return rows
 
 
 async def _texas(c, industry, city, limit):
@@ -229,7 +241,7 @@ async def city_records(industry: str, location: str) -> list[dict]:
     datasets = _datasets(m.group(1).strip(), m.group(2).upper()) if m else []
     if not datasets:
         return []
-    city, limit = m.group(1).strip().title(), os.getenv("LEADX_CITY_RECORDS_MAX", "2000")
+    city, limit = m.group(1).strip().title(), os.getenv("LEADX_CITY_RECORDS_MAX", "100000")
     token = os.getenv("SOCRATA_APP_TOKEN", "").strip()
     async with egress.client(timeout=30, headers={"X-App-Token": token} if token else {}) as client:
         results = await asyncio.gather(*(fn(client, industry or "", city, limit) for fn in datasets), return_exceptions=True)

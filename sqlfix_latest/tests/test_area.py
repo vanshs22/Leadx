@@ -98,7 +98,7 @@ def test_directories_are_read_town_by_town_until_none_is_left(monkeypatch):
     async def spots(*a):
         return ["Astoria", "Flushing", "Jamaica"], []
 
-    async def directories(industry, country, region, towns):
+    async def directories(industry, country, region, towns, **_):
         read.update(f"{t}, {region}".lower() for t in towns)
 
     monkeypatch.setattr(open_data, "sub_places", spots)

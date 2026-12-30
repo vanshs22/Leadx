@@ -5,7 +5,7 @@ Paging stops when a page is empty or adds no new URL.
 
 Env:
   SEARXNG_URL               base URL of a SearXNG instance with the json format enabled
-  LEADX_SEARCH_MAX_PAGES    SearXNG pages per query (default 3)
+  LEADX_SEARCH_MAX_PAGES    SearXNG pages per query at most (default 50); paging ends earlier when nothing new comes
   LEADX_SEARCH_PAID_FALLBACK  1 (default) lets Serper fill in when SearXNG returned nothing
   LEADX_SEARCH_PAID_MAX_PAGES Serper pages per query when used (default 1, credits are scarce)
 """
@@ -31,32 +31,46 @@ def norm_url(url: str) -> str:
     return urlunsplit((p.scheme.lower(), p.netloc.lower().removeprefix("www."), p.path.rstrip("/"), p.query, ""))
 
 
+class Results(list):
+    """Search rows, plus where the reading stopped: ``next_page`` is None at the end, ``pages`` is how many were asked."""
+    next_page: Optional[int] = None
+    pages: int = 0
+    paid: bool = False
+
+
 def searxng_url() -> str:
     return (os.getenv("SEARXNG_URL") or "").strip().rstrip("/")
 
 
-async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict: bool = False) -> list[dict]:
-    """``strict`` raises when the service fails or its engines all refuse, so that is not remembered as "nothing found"."""
+async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict: bool = False, start_page: int = 1) -> Results:
+    """Page after page until one brings nothing new; ``max_pages`` only stops an endless list.
+    ``strict`` raises when the service fails or its engines all refuse, so that is not remembered as "nothing found"."""
     base = searxng_url()
     q = (query or "").strip()
+    out = Results()
     if not base or len(q) < 2:
-        return []
-    pages = max_pages or int(os.getenv("LEADX_SEARCH_MAX_PAGES", "3"))
-    out: list[dict] = []
+        return out
+    pages = max_pages or int(os.getenv("LEADX_SEARCH_MAX_PAGES", "50"))
     seen: set[str] = set()
     async with httpx.AsyncClient(timeout=float(os.getenv("SEARXNG_TIMEOUT", "30"))) as client:
-        for page in range(1, max(1, pages) + 1):
+        for page in range(start_page, start_page + max(1, pages)):
+            out.pages += 1
             try:
-                r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
-                r.raise_for_status()
-                data = r.json() or {}
-                rows = data.get("results") or []
-                if strict and page == 1 and not rows and data.get("unresponsive_engines"):
-                    raise RuntimeError("the search engines did not answer")
+                for attempt in (1, 2):
+                    r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
+                    r.raise_for_status()
+                    data = r.json() or {}
+                    rows = data.get("results") or []
+                    if rows or not data.get("unresponsive_engines"):
+                        break
+                    if attempt == 2:  # refused is not the end; the proxy gives the retry another address
+                        raise RuntimeError("the search engines did not answer")
+                    await asyncio.sleep(float(os.getenv("LEADX_SEARCH_RETRY_SECONDS", "3")))
             except Exception as exc:
-                if strict and page == 1:
+                if strict and page == start_page:
                     raise
                 logger.warning("searxng page %s failed: %s", page, type(exc).__name__)
+                out.next_page = page
                 break
             fresh = 0
             for row in rows:
@@ -70,6 +84,8 @@ async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict:
                             "snippet": row.get("content") or "", "engine": row.get("engine") or "searxng"})
             if not fresh:
                 break
+        else:
+            out.next_page = start_page + max(1, pages)
     return out
 
 
@@ -94,14 +110,16 @@ def _serper_client() -> httpx.AsyncClient:
     return _serper_state["client"]
 
 
-async def serper_search(query: str, max_pages: int = 1, *, strict: bool = False) -> list[dict]:
+async def serper_search(query: str, max_pages: int = 1, *, strict: bool = False, start_page: int = 1) -> Results:
     """``strict`` raises when the service fails, for callers that must tell a failure from an empty answer."""
     q = (query or "").strip()
+    out = Results()
+    out.paid = True
     if len(q) < 2:
-        return []
-    out: list[dict] = []
+        return out
     seen: set[str] = set()
-    for page in range(1, max(1, max_pages) + 1):
+    for page in range(start_page, start_page + max(1, max_pages)):
+        out.pages += 1
         async def _call(api_key: str, _page: int = page) -> list[dict]:
             # Paced and retried here so a burst of concurrent leads is not read as a quota error (which would cool the key for 30 min).
             for attempt in range(3):
@@ -120,8 +138,9 @@ async def serper_search(query: str, max_pages: int = 1, *, strict: bool = False)
             rows = await with_key_rotation("serper", _call)
         except Exception as exc:
             logger.warning("serper search failed: %s", type(exc).__name__)
-            if strict:
+            if strict and page == start_page:
                 raise
+            out.next_page = page
             break
         fresh = 0
         for row in rows:
@@ -132,6 +151,8 @@ async def serper_search(query: str, max_pages: int = 1, *, strict: bool = False)
                 out.append({**row, "snippet": row.get("snippet") or ""})
         if not fresh:
             break
+    else:
+        out.next_page = start_page + max(1, max_pages)
     return out
 
 

@@ -44,7 +44,7 @@ def _nppes_row(r: dict) -> Optional[dict]:
             "website": None, "email": None}
 
 
-async def nppes_organizations(industry: str, location: str, *, max_rows: int = 1200) -> list[dict]:
+async def nppes_organizations(industry: str, location: str) -> list[dict]:
     from app.integrations.prod.open_data import _ALIASES
     m = _US_LOC.match(location or "")
     key = _ALIASES.get((industry or "").strip().lower(), (industry or "").strip().lower().replace(" ", ""))
@@ -53,25 +53,35 @@ async def nppes_organizations(industry: str, location: str, *, max_rows: int = 1
     if not (m or whole_state) or not tax:
         return []
     city, state = (m.group(1).strip(), m.group(2).upper()) if m else ("", whole_state.group(1))
-    out: list[dict] = []
+    out: dict[str, dict] = {}
     async with egress.client(timeout=30) as c:
-        for desc in tax:
-            for skip in range(0, min(max_rows, 1200), 200):  # API allows skip <= 1000
+
+        async def read(desc: str, zips: str = "") -> None:
+            for skip in range(0, 1200, 200):  # the register gives no more than 1,200 for one question
                 try:
                     r = await c.get(NPPES_URL, params={"version": "2.1", **({"city": city} if city else {}), "state": state, "taxonomy_description": desc,
+                                                       **({"postal_code": f"{zips}*"} if zips else {}),
                                                        "enumeration_type": "NPI-2", "limit": 200, "skip": skip})
                     r.raise_for_status()
                     page = (r.json() or {}).get("results") or []
                 except Exception as exc:
                     logger.warning("nppes failed: %s", type(exc).__name__)
-                    break
-                out += [x for x in (_nppes_row(p) for p in page) if x]
+                    return
+                for row in (_nppes_row(p) for p in page):
+                    if row:
+                        out[row["id"]] = row
                 if len(page) < 200:
-                    break
-    return out
+                    return
+            if len(zips) < 4:  # full to the ceiling: ask again ZIP range by ZIP range, narrower each time
+                for narrower in ([f"{zips}{n}" for n in range(10)] if zips else [f"{n:02d}" for n in range(100)]):
+                    await read(desc, narrower)
+
+        for desc in tax:
+            await read(desc)
+    return list(out.values())
 
 
-async def companies_house(industry: str, location: str, *, max_rows: int = 500) -> list[dict]:
+async def companies_house(industry: str, location: str, *, max_rows: int = 10000) -> list[dict]:
     key = (os.getenv("COMPANIES_HOUSE_API_KEY") or "").strip()
     if not key:
         return []

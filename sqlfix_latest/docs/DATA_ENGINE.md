@@ -181,7 +181,7 @@ alternative sources (alt_recovery): discovery hints -> Internet Archive snapshot
 | `LEADX_HTTP2` | 1 | HTTP/2 on the shared client when `h2` is installed (HTTP/1.1 otherwise); 0 forces HTTP/1.1 for A/B tests |
 | `LEADX_DISCOVERY_DNS_CHECK`, `LEADX_DISCOVERY_DNS_CONCURRENCY` | 1, 32 | `free_discovery.drop_dead_domains`: rows whose website name does not exist are dropped (counter `discovery_dead_domain`); rows without a website are kept |
 | `SOCRATA_APP_TOKEN` | empty | optional free token for a higher request limit on the licence records |
-| `LEADX_CITY_RECORDS_MAX` | 2000 | most licence rows read per dataset and location |
+| `LEADX_CITY_RECORDS_MAX` | 100000 | most licence rows read per dataset and location |
 | `LEADX_BUYING_SIGNALS` | 1 | hiring and new-website signals ("why now") on enriched leads; 0 turns them off |
 | `LEADX_DEFERRED_ENRICH_CONCURRENCY` | 8 | websites read at once by the `leads.enrich_deferred` job, which enriches leads that were delivered before their website was read |
 | `LEADX_CRAWL_MAX_PAGES`, `LEADX_CRAWL_BUDGET_S` | 12, 25 | secondary pages per site (homepage links + sitemap.xml URLs, robots.txt Disallow honored, contact/about/team/service/location first) and the per-site time budget; `raw_extraction.crawl` and `pages_crawled` record what was read |

@@ -9,7 +9,7 @@ Compliance controls (all env):
   LEADX_DIRECTORY_ROBOTS     respect (default) | ignore
   LEADX_DIRECTORY_POLICY     JSON per domain: {"yellowpages.com": {"robots": "ignore", "min_interval": 3, "enabled": false}}
   LEADX_DIRECTORY_MIN_INTERVAL seconds between requests to one domain (default 1.5; 6 for yellowpages.com)
-  LEADX_DIRECTORY_MAX_PAGES  pages per seed (default 50)   LEADX_DIRECTORY_MAX_LEADS per run (default 2000)
+  LEADX_DIRECTORY_MAX_PAGES  pages per seed (default 500)   LEADX_DIRECTORY_MAX_LEADS per run (default 20000)
   LEADX_DIRECTORY_DETAIL_FETCH detail pages per domain to fetch for a missing website (default 60)
   LEADX_DIRECTORY_BREAKER    consecutive block responses before a domain is skipped (default 3)
   LEADX_DIRECTORY_DOMAINS    comma list of directory domains to search through SearXNG
@@ -258,7 +258,8 @@ async def crawl_seed(url: str, *, seen: set[str], cap: int, sink: Optional[list]
     """Walk a seed's pagination; stop at no-new-results, no next link, a page cap or the lead cap."""
     out: list[dict] = []
     visited: set[str] = set()
-    max_pages = int(os.getenv("LEADX_DIRECTORY_MAX_PAGES", "50"))
+    max_pages = int(os.getenv("LEADX_DIRECTORY_MAX_PAGES", "500"))  # only stops an endless list
+    listed: set[str] = set()  # this listing's own names: another listing having them does not end this one
     page_url: Optional[str] = url
     while page_url and len(visited) < max_pages and len(out) < cap and norm_url(page_url) not in visited:
         visited.add(norm_url(page_url))
@@ -270,13 +271,16 @@ async def crawl_seed(url: str, *, seen: set[str], cap: int, sink: Optional[list]
         fresh = 0
         for rec in parsed["businesses"]:
             k = _key(rec)
-            if k and k not in seen:
+            if not k or k in listed:
+                continue
+            listed.add(k)
+            fresh += 1
+            if k not in seen:
                 seen.add(k)
                 rec["directory"] = domain
                 out.append(rec)
                 if sink is not None:
                     sink.append(rec)
-                fresh += 1
         if not fresh:
             break
         page_url = parsed["next_url"]
@@ -311,7 +315,7 @@ async def discover_directories(industry: str, location: str, sink: Optional[list
     Records are also appended to ``sink`` as they are found, so a caller that cancels on a time budget keeps the partial result."""
     if os.getenv("LEADX_DIRECTORY_SCRAPING", "1") == "0":
         return []
-    cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "2000"))
+    cap = int(os.getenv("LEADX_DIRECTORY_MAX_LEADS", "20000"))
     urls = list(dict.fromkeys(seeds(industry, location) + await searched_seeds(industry, location)))
     by_domain: dict[str, list[str]] = {}
     for u in urls:

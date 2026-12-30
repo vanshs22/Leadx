@@ -437,10 +437,10 @@ async def sweep(payload: dict) -> dict:
     if not order:
         return {"ok": True, "status": "missing"}
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
-    await routes.free_routes(*where)
+    await routes.free_routes(*where, budget=routes.sweep_seconds())
     rows = await asyncio.to_thread(lambda: _sb().table("bulk_order_items").select("city:lead->>city").eq("order_id", order["id"])
                                    .limit(1000).execute().data or [])
-    await _town_routes(order, [r.get("city") for r in rows])  # in full: the first delivery only waited a short time for them
+    await _town_routes(order, [r.get("city") for r in rows], routes.sweep_seconds())  # in full: the first delivery only waited a short time for them
     await routes.paid_connectors(*where)
     more_towns = await routes.every_town_directory(*where)
     _, more = await routes.search_lanes(*where)
