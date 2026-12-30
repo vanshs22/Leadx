@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { crm } from "@/lib/api";
+import { crm, crmWork } from "@/lib/api";
+import { ReplyActions } from "@/components/replies/ReplyActions";
 import { getTenantId } from "@/lib/tenant";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { useLiveLoader } from "@/lib/live";
@@ -10,16 +11,6 @@ import { EmptyState, ErrorState, LoadingRows, PollingDeadlineState } from "@/com
 import { PageHeader, FilterBar, Badge, StatusBadge, type Tone } from "@/components/ui/Primitives";
 import { FreshnessNote } from "@/components/ui/SurfaceMeta";
 import { Icon } from "@/components/ui/Icon";
-
-const DRAFTS: Record<string, string> = {
-  positive: "Good to hear from you. Which day and time suit you for a 10 minute call?",
-  question: "Thanks for asking. In short: ",
-  negative: "Understood, and thanks for telling me. I will not follow up.",
-};
-
-/** Opens the person's own mail program with a first line to edit. Nothing is sent from here. */
-const draft = (to: string, subject: string | undefined, category: string) =>
-  `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(`Re: ${(subject || "").replace(/^re:\s*/i, "")}`)}&body=${encodeURIComponent(`Hi,\n\n${DRAFTS[category] || "Thanks for your reply."}\n`)}`;
 
 /** Intent chip tone per API category: interest = emerald, objection = rust, question = navy. */
 const CATEGORY_TONE: Record<string, Tone> = {
@@ -52,6 +43,9 @@ function formatReceived(value?: string | null): { short: string; full: string } 
 export default function RepliesPage() {
   const [replies, setReplies] = useState<any[]>([]);
   const [filter, setFilter] = useState("");
+  const [view, setView] = useState<"open" | "snoozed" | "done">("open");
+  const [team, setTeam] = useState<string[]>([]);
+  useEffect(() => { crmWork.routing(getTenantId()).then((r) => setTeam(r.teammates)).catch(() => {}); }, []);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -66,6 +60,10 @@ export default function RepliesPage() {
   useLiveLoader(load, 30_000, [refreshKey], { onDeadline: () => setDeadline(true) });
   useCrmChange(() => { void load(); }, { tables: ["email_replies", "email_sequence_sends", "lead_outcome_events"] });
 
+  // People who want to talk first, then questions, then the rest; newest first inside each.
+  const rank: Record<string, number> = { positive: 0, question: 1, unclassified: 2, negative: 3, opt_out: 4 };
+  const state = (r: any) => r.metadata?.done ? "done" : r.metadata?.snoozed_until && new Date(r.metadata.snoozed_until) > new Date() ? "snoozed" : "open";
+  const shown = replies.filter((r) => state(r) === view).sort((a, b) => (rank[a.category] ?? 2) - (rank[b.category] ?? 2) || String(b.received_at).localeCompare(String(a.received_at)));
   const counts = replies.reduce((acc: Record<string, number>, r) => { acc[r.category] = (acc[r.category] || 0) + 1; return acc; }, {});
   const refresh = () => { setDeadline(false); setRefreshKey((value) => value + 1); };
 
@@ -77,14 +75,17 @@ export default function RepliesPage() {
         {["", "positive", "negative", "question", "opt_out", "unclassified"].map((category) => <button type="button" aria-pressed={filter === category} aria-label={`Filter replies by ${category || "all categories"}`} key={category || "all"} onClick={() => setFilter(category)} className={filter === category ? "tab-active" : "tab"}>{category ? CATEGORY_LABEL[category] : "All"}{category && counts[category] ? <span className="ml-1.5 tabular-nums text-ink-faint">{counts[category]}</span> : null}</button>)}
       </div>
     </FilterBar>
-    {loading && !replies.length ? <div className="card"><LoadingRows rows={4} cols={3} /></div> : error && !replies.length ? <ErrorState error={error} onRetry={refresh} /> : replies.length === 0 ? <div className="card"><EmptyState title="No replies in this view" hint={filter ? "Try All or wait for a new inbound response." : "Replies appear when the connected mailbox reports them."} icon={<Icon name="reply" size={18} />} /></div> : <section className="panel" aria-label="Reply inbox">
+    <div className="tabs flex-wrap" role="group" aria-label="Which replies to show">
+      {(["open", "snoozed", "done"] as const).map((v) => <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)} className={view === v ? "tab-active" : "tab"}>{v === "open" ? "To answer" : v === "snoozed" ? "Snoozed" : "Done"}<span className="ml-1.5 tabular-nums text-ink-faint">{replies.filter((r) => state(r) === v).length}</span></button>)}
+    </div>
+    {loading && !replies.length ? <div className="card"><LoadingRows rows={4} cols={3} /></div> : error && !replies.length ? <ErrorState error={error} onRetry={refresh} /> : shown.length === 0 ? <div className="card"><EmptyState title="No replies in this view" hint={filter ? "Try All or wait for a new inbound response." : "Replies appear when the connected mailbox reports them."} icon={<Icon name="reply" size={18} />} /></div> : <section className="panel" aria-label="Reply inbox">
       {error ? <div className="border-b border-line p-4"><ErrorState error={error} onRetry={refresh} /></div> : null}
       <div className="panel-header">
         <h2 className="panel-title">Inbox</h2>
-        <span className="text-xs tabular-nums text-ink-faint">{replies.length} {replies.length === 1 ? "reply" : "replies"}</span>
+        <span className="text-xs tabular-nums text-ink-faint">{shown.length} {shown.length === 1 ? "reply" : "replies"}</span>
       </div>
       <ul className="divide-y divide-line">
-        {replies.map((reply) => {
+        {shown.map((reply) => {
           const category = reply.category || "unclassified";
           const when = formatReceived(reply.received_at);
           const sender = reply.from_email || "Sender unavailable";
@@ -105,9 +106,9 @@ export default function RepliesPage() {
                   {reply.status ? <StatusBadge status={reply.status} /> : <span>Status: unavailable</span>}
                   <span>Sequence: {reply.sequence_id ? "linked" : "not linked"}</span>
                   <span>Automation: {reply.automation_run_id ? "linked" : "not linked"}</span>
-                  {reply.from_email && category !== "opt_out" ? <a className="link text-xs" href={draft(reply.from_email, reply.subject, category)}>Draft a reply</a> : null}
                   {reply.assignment_id ? <Link href={`/leads/${reply.assignment_id}`} className="link ml-auto inline-flex items-center gap-1 text-xs">Open lead <Icon name="arrow" size={12} /></Link> : null}
                 </div>
+                <ReplyActions reply={reply} team={team} canAnswer={Boolean(reply.from_email) && category !== "opt_out"} onChange={load} />
               </div>
             </article>
           </li>;

@@ -66,7 +66,7 @@ def create_sequence(tenant_id: str, name: str, steps: list[dict]) -> dict:
             "body_text": str(step.get("body_text") or ""),
         })
 
-    _add_second_subjects(normalized, steps)
+    _add_optional_columns(normalized, steps)
     sb = _sb()
     seq_rows = sb.table("email_sequences").insert({
         "tenant_id": tenant_id, "name": name, "status": "active",
@@ -88,12 +88,54 @@ def create_sequence(tenant_id: str, name: str, steps: list[dict]) -> dict:
     return {"ok": True, **seq, "steps": normalized}
 
 
-def _add_second_subjects(rows: list[dict], steps: list[dict]) -> None:
-    """Give every row the column only when some step uses it, so sequences still save before the database file is applied."""
-    second = [str(step.get("subject_b") or "").strip() or None for step in steps]
-    if any(second):
-        for row, subject_b in zip(rows, second):
-            row["subject_b"] = subject_b
+CONDITIONS = ("has_website", "no_website", "low_rating", "few_reviews")
+
+
+def _add_optional_columns(rows: list[dict], steps: list[dict]) -> None:
+    """Give every row a column only when some step uses it, so sequences still save before the database file is applied."""
+    for name in ("subject_b", "only_if"):
+        values = [str(step.get(name) or "").strip() or None for step in steps]
+        if name == "only_if":
+            values = [v if v in CONDITIONS else None for v in values]
+        if any(values):
+            for row, value in zip(rows, values):
+                row[name] = value
+
+
+def step_applies(only_if: Optional[str], lead: dict) -> bool:
+    """Whether a step limited to some leads is meant for this one."""
+    if only_if == "has_website":
+        return bool(lead.get("website"))
+    if only_if == "no_website":
+        return not lead.get("website")
+    if only_if == "low_rating":
+        return lead.get("google_rating") is not None and float(lead["google_rating"]) < 4.0
+    if only_if == "few_reviews":
+        return int(lead.get("review_count") or 0) < 20
+    return True
+
+
+def pick_winner(first: Optional[dict], second: Optional[dict]) -> Optional[str]:
+    """The better subject once both had a fair run and one is clearly ahead on replies, else None."""
+    if not first or not second or min(first["sent"], second["sent"]) < 50:
+        return None
+    best, other = sorted((first, second), key=lambda r: -r["replied"] / r["sent"])
+    if best["replied"] >= 3 and best["replied"] / best["sent"] >= 1.5 * other["replied"] / other["sent"]:
+        return best["subject"]
+    return None
+
+
+def _winner(tenant_id: str, sequence_id: str, step: dict) -> Optional[str]:
+    try:
+        sb = _sb()
+        # shortcut: judged on the latest 400 enrollments, so the query address stays short.
+        rows = (sb.table("email_sequence_enrollments").select("id,assignment_id,status").eq("tenant_id", tenant_id)
+                .eq("sequence_id", sequence_id).order("updated_at", desc=True).limit(400).execute().data or [])
+        stats = {r["subject"]: r for r in sequence_stats(sb, tenant_id, rows)["subjects"] if r["step"] == int(step["step_number"])}
+        return pick_winner(stats.get(step["subject"]), stats.get(step["subject_b"]))
+    except Exception as exc:  # no verdict: keep testing both
+        logger.debug("subject winner not judged: %s", type(exc).__name__)
+        return None
 
 
 def _variant(step: dict, enrollment_id: str) -> dict:
@@ -123,7 +165,7 @@ def update_sequence(tenant_id: str, sequence_id: str, name: str, steps: list[dic
         if delay < 0 or delay > 365:
             return {"ok": False, "error": f"invalid_delay_step_{i}"}
         normalized.append({"step_number": i, "delay_days": delay, "subject": subject, "body_html": body_html, "body_text": str(step.get("body_text") or "")})
-    _add_second_subjects(normalized, steps)
+    _add_optional_columns(normalized, steps)
     sb = _sb()
     existing = sb.table("email_sequences").select("*").eq("id", sequence_id).eq("tenant_id", tenant_id).limit(1).execute().data or []
     if not existing:
@@ -134,11 +176,12 @@ def update_sequence(tenant_id: str, sequence_id: str, name: str, steps: list[dic
     # Overwrite first, then drop the extra tail: a failure in between never leaves a live sequence without steps.
     sb.table("email_sequence_steps").upsert([{"sequence_id": sequence_id, **row} for row in normalized], on_conflict="sequence_id,step_number").execute()
     sb.table("email_sequence_steps").delete().eq("sequence_id", sequence_id).gt("step_number", len(normalized)).execute()
-    if "subject_b" not in normalized[0]:
-        try:  # clear second subjects that were removed; the column is missing until its database file is applied
-            sb.table("email_sequence_steps").update({"subject_b": None}).eq("sequence_id", sequence_id).execute()
-        except Exception as exc:
-            logger.debug("subject_b not cleared: %s", type(exc).__name__)
+    for column in ("subject_b", "only_if"):
+        if column not in normalized[0]:
+            try:  # clear values that were removed; the column is missing until its database file is applied
+                sb.table("email_sequence_steps").update({column: None}).eq("sequence_id", sequence_id).execute()
+            except Exception as exc:
+                logger.debug("%s not cleared: %s", column, type(exc).__name__)
     return {"ok": True, **updated[0], "steps": normalized, "authoritative": True}
 
 
@@ -416,6 +459,7 @@ async def process_due_sends(limit: int = 200) -> dict:
            .eq("status", "active").lte("next_send_at", now).order("next_send_at").limit(limit))).data or [])
 
     sent = stopped = errors = deferred = 0
+    winners: dict[tuple, Optional[str]] = {}
     defer_reasons: dict[str, int] = {}
     for enr in due:
         if not (await offload(_claim, enr["id"])):
@@ -489,9 +533,22 @@ async def process_due_sends(limit: int = 200) -> dict:
             if not step or (enr.get("campaign_id") and step_no > MAX_CAMPAIGN_STEPS):
                 (await aexec(_sb().table("email_sequence_enrollments").update({"status": "completed", "next_send_at": None, "locked_at": None, "locked_by": None}).eq("id", enr["id"]).eq("status", "sending")))
                 continue
-            step = _variant(step, enr["id"])
-
             lead = await _lead_for_assignment(enr["assignment_id"])
+            if step.get("only_if") and lead and not step_applies(step["only_if"], lead):
+                following = next((s for s in steps if int(s["step_number"]) == step_no + 1), None)
+                had = (await aexec(_sb().table("email_sequence_sends").select("id").eq("enrollment_id", enr["id"]).limit(1))).data
+                gap = int(following.get("delay_days") or 0) if following and had else 0
+                (await aexec(_sb().table("email_sequence_enrollments").update({
+                    "current_step": step_no, "status": "active" if following else "completed",
+                    "next_send_at": _iso(_now() + timedelta(days=gap)) if following else None,
+                    "locked_at": None, "locked_by": None,
+                }).eq("id", enr["id"]).eq("status", "sending")))
+                continue
+            if step.get("subject_b"):
+                key = (enr["sequence_id"], step_no)
+                if key not in winners:
+                    winners[key] = await offload(_winner, enr["tenant_id"], enr["sequence_id"], step)
+                step = {**step, "subject": winners[key]} if winners[key] else _variant(step, enr["id"])
             if enr.get("campaign_id") and bool(campaign_policy.get("require_verified_email", True)):
                 # One definition of "verified" (contact_state.email_level) over the evidence the pipeline actually stored.
                 from app.integrations.prod.contact_state import email_level

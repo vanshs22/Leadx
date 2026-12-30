@@ -5,7 +5,10 @@ import asyncio
 from bank_sql import sql
 from e2e_lib import seed_tenant
 
+from fastapi import HTTPException
+
 from app.api.prod import crm_tools_api as tools
+from app.integrations.prod import email_outreach, sequences
 from app.middleware.auth import TenantContext
 
 
@@ -38,7 +41,38 @@ def main() -> None:
     sql(f"update lead_assignments set last_replied_at = now() where id = '{aids[0]}'")
     result = asyncio.run(tools.by_source(tid, 30, ctx))["sources"]
     assert result == [{"source": "osm", "leads": 9, "replied": 1, "meetings": 0, "won": 0, "revenue": 0.0}], result
+    email_checks(tid, ctx, aids[0])
     print("crm checks passed")
+
+
+def email_checks(tid: str, ctx: TenantContext, assignment: str) -> None:
+    rid = sql(f"insert into email_replies (tenant_id,assignment_id,from_email,subject,message_id,metadata,category) values ('{tid}','{assignment}','guest@example.org','Quote','<m1@x>','{{\"to\":\"me@shop.example\"}}','question') returning id").split()[0]
+    asyncio.run(tools.set_reply(tid, rid, tools.ReplyState(snooze_days=3, assigned_to="a@example.com"), ctx))
+    sent = []
+
+    async def fake(tenant_id, to, subject, markup, text, **kw):
+        sent.append((to, subject, kw.get("extra_headers")))
+        return {"ok": True}
+
+    email_outreach.send_for_tenant = fake
+    assert asyncio.run(tools.answer_reply(tid, rid, tools.ReplyText(body="Tuesday works"), ctx))["sent"]
+    assert sent == [("guest@example.org", "Re: Quote", {"In-Reply-To": "<m1@x>", "References": "<m1@x>"})], sent
+    try:
+        asyncio.run(tools.answer_reply(tid, rid, tools.ReplyText(body="again"), ctx))
+    except HTTPException as exc:
+        assert exc.status_code == 409
+    else:
+        raise AssertionError("answered twice")
+    assert sql(f"select metadata->>'done', metadata->>'assigned_to' from email_replies where id='{rid}'") == "true|a@example.com"
+
+    step = {"subject": "No site?", "body_html": "<p>x</p>", "only_if": "no_website"}
+    seq = asyncio.run(sequences.create_sequence(tid, "Branch", [step, {"subject": "All", "body_html": "<p>y</p>", "delay_days": 3}]))
+    sql(f"update leads_global set website='https://a.example' where id in (select lead_id from lead_assignments where id='{assignment}')")
+    sql(f"insert into email_sequence_enrollments (tenant_id,sequence_id,assignment_id,current_step,next_send_at,status) values ('{tid}','{seq['id']}','{assignment}',0,now(),'active')")
+    sql(f"delete from email_replies where tenant_id='{tid}'")
+    asyncio.run(sequences.process_due_sends())
+    row = sql(f"select current_step, status, next_send_at <= now() from email_sequence_enrollments where sequence_id='{seq['id']}'")
+    assert row == "1|active|t", row
 
 
 if __name__ == "__main__":

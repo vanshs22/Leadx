@@ -132,9 +132,50 @@ def local_now(lead: dict[str, Any], now: Optional[datetime] = None) -> datetime:
     return base.astimezone(ZoneInfo(_iana_timezone(lead)))
 
 
+def _easter(year: int) -> date:
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    offset = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    n = h + offset - 7 * ((a + 11 * h + 22 * offset) // 451) + 114
+    return date(year, n // 31, n % 31 + 1)
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """The n-th weekday of a month (Monday 0); n = -1 is the last one."""
+    if n < 0:
+        last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+        return last - timedelta(days=(last.weekday() - weekday) % 7)
+    first = date(year, month, 1)
+    return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def is_holiday(day: date, zone: str) -> bool:
+    """US federal and England bank holidays, judged from the lead's time zone. Other places have none here."""
+    y = day.year
+    if zone == "Europe/London":
+        easter = _easter(y)
+        moving = {easter - timedelta(days=2), easter + timedelta(days=1), _nth_weekday(y, 5, 0, 1), _nth_weekday(y, 5, 0, -1), _nth_weekday(y, 8, 0, -1)}
+        fixed = [date(y, 1, 1), date(y, 12, 25), date(y, 12, 26)]
+    elif zone.startswith(("America/", "Pacific/Honolulu")):
+        moving = {_nth_weekday(y, 1, 0, 3), _nth_weekday(y, 2, 0, 3), _nth_weekday(y, 5, 0, -1), _nth_weekday(y, 9, 0, 1), _nth_weekday(y, 11, 3, 4)}
+        fixed = [date(y, 1, 1), date(y, 6, 19), date(y, 7, 4), date(y, 11, 11), date(y, 12, 25)]
+    else:
+        return False
+    for f in fixed:  # a weekend holiday is taken on a weekday beside it
+        if zone == "Europe/London":
+            while f.weekday() >= 5 or f in moving:
+                f += timedelta(days=1)
+        elif f.weekday() >= 5:
+            f += timedelta(days=-1 if f.weekday() == 5 else 1)
+        moving.add(f)
+    return day in moving
+
+
 def is_business_hours(lead: dict[str, Any], now: Optional[datetime] = None) -> bool:
     lt = local_now(lead, now)
     if not SEND_WEEKENDS and lt.weekday() >= 5:
+        return False
+    if is_holiday(lt.date(), _iana_timezone(lead)):
         return False
     return BUSINESS_START_HOUR <= lt.hour < BUSINESS_END_HOUR
 
@@ -147,7 +188,7 @@ def next_business_window(lead: dict[str, Any], now: Optional[datetime] = None) -
     lt = now.astimezone(tz)
     candidate = lt.replace(hour=BUSINESS_START_HOUR, minute=0, second=0, microsecond=0)
     if lt.hour >= BUSINESS_START_HOUR: candidate += timedelta(days=1)
-    while not SEND_WEEKENDS and candidate.weekday() >= 5: candidate += timedelta(days=1)
+    while (not SEND_WEEKENDS and candidate.weekday() >= 5) or is_holiday(candidate.date(), _iana_timezone(lead)): candidate += timedelta(days=1)
     return candidate.astimezone(timezone.utc)
 
 

@@ -1,4 +1,4 @@
-"""CRM tools: routing rules, bulk edit, lead fields, calls and texts, results by source, the summary email."""
+"""CRM tools: routing rules, bulk edit, lead fields, calls and texts, the reply inbox, results by source, the summary email."""
 from __future__ import annotations
 
 import asyncio
@@ -37,6 +37,19 @@ def _ids(values: list[str]) -> list[str]:
 async def _teammates(tenant_id: str) -> set[str]:
     rows = (await aexec(_sb().table("tenant_members").select("email,status,role").eq("tenant_id", tenant_id))).data or []
     return {str(r.get("email") or "").lower() for r in rows if r.get("status") == "active" and r.get("role") != "viewer"} - {""}
+
+
+async def _note(tenant_id: str, assignment_id: str, lead_id: str, kind: str, title: str, body: str, actor: str, meta: Optional[dict] = None) -> None:
+    """Put it on the lead's timeline. The message has already gone, so a failure here is logged and not raised."""
+    try:
+        actor_id: Optional[str] = str(UUID(actor))
+    except ValueError:
+        actor_id = None
+    try:
+        await aexec(_sb().table("lead_activities").insert({"tenant_id": tenant_id, "assignment_id": assignment_id, "lead_id": lead_id, "activity_type": kind,
+                                                           "title": title[:200], "body": body, "meta": meta or {}, "actor_id": actor_id}))
+    except Exception as exc:
+        logger.warning("timeline entry not saved: %s", type(exc).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -206,10 +219,84 @@ async def message_lead(tenant_id: UUID, assignment_id: UUID, body: Message, ctx:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     title = {"sms": "Text sent", "whatsapp": "WhatsApp sent", "call": "Call started"}[body.channel]
-    await aexec(_sb().table("lead_activities").insert({"tenant_id": tid, "assignment_id": aid, "lead_id": mine[0]["lead_id"],
-                                                       "activity_type": "call" if body.channel == "call" else "note", "title": title, "body": body.body.strip(),
-                                                       "meta": {"twilio_sid": sid}, "actor_id": ctx.user_id}))
+    await _note(tid, aid, mine[0]["lead_id"], "call" if body.channel == "call" else "note", title, body.body.strip(), ctx.user_id, {"twilio_sid": sid})
     return {"ok": True, "title": title}
+
+
+# ---------------------------------------------------------------------------
+# The reply inbox
+
+class ReplyState(BaseModel):
+    snooze_days: Optional[int] = Field(default=None, ge=0, le=90)
+    assigned_to: Optional[str] = Field(default=None, max_length=200)
+    done: Optional[bool] = None
+
+
+class ReplyText(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+
+async def _reply(tenant_id: str, reply_id: UUID) -> dict:
+    rows = (await aexec(_sb().table("email_replies").select("*").eq("id", str(reply_id)).eq("tenant_id", tenant_id).limit(1))).data or []
+    if not rows:
+        raise HTTPException(404, "Reply not found")
+    return rows[0]
+
+
+async def _keep(row: dict, **changes) -> None:
+    await aexec(_sb().table("email_replies").update({"metadata": {**(row.get("metadata") or {}), **changes}}).eq("id", row["id"]).eq("tenant_id", row["tenant_id"]))
+
+
+@router.patch("/crm/{tenant_id}/replies/{reply_id}")
+async def set_reply(tenant_id: UUID, reply_id: UUID, body: ReplyState, ctx: TenantContext = Depends(require_tenant)):
+    assert_tenant_match(ctx, tenant_id)
+    row = await _reply(str(tenant_id), reply_id)
+    changes: dict = {}
+    if body.snooze_days is not None:
+        changes["snoozed_until"] = (datetime.now(timezone.utc) + timedelta(days=body.snooze_days)).isoformat() if body.snooze_days else None
+    if body.assigned_to is not None:
+        who = body.assigned_to.strip().lower()
+        if who and who not in await _teammates(str(tenant_id)):
+            raise HTTPException(422, "Not an active teammate")
+        changes["assigned_to"] = who or None
+    if body.done is not None:
+        changes["done"] = body.done
+    await _keep(row, **changes)
+    return {"ok": True}
+
+
+@router.post("/crm/{tenant_id}/replies/{reply_id}/send")
+async def answer_reply(tenant_id: UUID, reply_id: UUID, body: ReplyText, ctx: TenantContext = Depends(require_tenant)):
+    """One answer to one person who wrote to you, in the same conversation, from the mailbox they wrote to."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod import email_outreach, mailboxes
+    from app.middleware.rate_limit import check_rate_limit_async
+    tid = str(tenant_id)
+    await check_rate_limit_async(tid, "answer_reply", 100, 3600)
+    row = await _reply(tid, reply_id)
+    meta, to = row.get("metadata") or {}, str(row.get("from_email") or "")
+    if row.get("category") == "opt_out" or await email_outreach.is_email_opted_out(tid, to):
+        raise HTTPException(409, "This person asked not to be emailed")
+    if meta.get("answered_at"):
+        raise HTTPException(409, "This reply was already answered")
+    now = datetime.now(timezone.utc).isoformat()
+    await _keep(row, answered_at=now, done=True)  # first: a second click must not send twice
+    subject = "Re: " + re.sub(r"^\s*re:\s*", "", str(row.get("subject") or ""), flags=re.I)
+    markup = "<p>" + html.escape(body.body.strip()).replace("\n", "<br>") + "</p>"
+    headers = {"In-Reply-To": row["message_id"], "References": row["message_id"]} if row.get("message_id") else None
+    boxes = await asyncio.to_thread(mailboxes.saved, tid)
+    box = next((cfg for _, cfg in boxes if str(cfg.get("from_email") or "").lower() == meta.get("to")), None)
+    if box:
+        result = await asyncio.to_thread(email_outreach.send_via_smtp_sync, to, subject, markup, body.body.strip(), None, None, None, headers, box)
+    else:
+        result = await email_outreach.send_for_tenant(tid, to, subject, markup, body.body.strip(), extra_headers=headers)
+    if not (result.get("ok") or result.get("uncertain")):
+        await _keep(row, answered_at=None, done=False)
+        raise HTTPException(422, f"Not sent: {str(result.get('error') or 'the mail server refused it')[:200]}")
+    if row.get("assignment_id"):
+        lead = (await aexec(_sb().table("lead_assignments").select("lead_id").eq("id", row["assignment_id"]).eq("tenant_id", tid).limit(1))).data or [{}]
+        await _note(tid, row["assignment_id"], lead[0].get("lead_id"), "email", f"Answered: {subject}", body.body.strip(), ctx.user_id)
+    return {"ok": True, "sent": bool(result.get("ok")), "message": "Sent" if result.get("ok") else "Handed to the mail server, but it did not confirm"}
 
 
 # ---------------------------------------------------------------------------

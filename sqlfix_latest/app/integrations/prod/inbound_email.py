@@ -318,6 +318,7 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
         "reply_score": intelligence["reply_score"],
         "urgency": intelligence["urgency"],
         "next_action": intelligence["next_action"],
+        "metadata": {"to": parseaddr(to_header)[1].strip().lower()},  # an answer goes out from the mailbox it was sent to
     }
     await aexec(sb.table("email_replies").insert(reply))
 

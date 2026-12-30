@@ -1990,6 +1990,7 @@ class SequenceStepBody(BaseModel):
     body_text: Optional[str] = ""
     delay_days: int = 0
     subject_b: Optional[str] = None
+    only_if: Optional[str] = None
 
 
 class CreateSequenceBody(BaseModel):

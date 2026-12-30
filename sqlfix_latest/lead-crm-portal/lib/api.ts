@@ -1312,6 +1312,10 @@ export const crmWork = {
     api<{ ok: boolean; updated: number }>(`/crm/${tenantId}/leads/bulk-update`, { method: "POST", body: JSON.stringify(body) }),
   message: (tenantId: string, assignmentId: string, body: { channel: string; body: string }) => api<{ ok: boolean; title: string }>(`/crm/${tenantId}/leads/${assignmentId}/message`, { method: "POST", body: JSON.stringify(body) }),
   bySource: (tenantId: string) => api<{ sources: SourceResult[] }>(`/crm/${tenantId}/reports/by-source`, { cache: "no-store" }),
+  setReply: (tenantId: string, replyId: string, body: { snooze_days?: number; assigned_to?: string; done?: boolean }) =>
+    api<{ ok: boolean }>(`/crm/${tenantId}/replies/${replyId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  answerReply: (tenantId: string, replyId: string, body: string) =>
+    api<{ ok: boolean; message: string }>(`/crm/${tenantId}/replies/${replyId}/send`, { method: "POST", body: JSON.stringify({ body }) }),
   testAutomation: (tenantId: string, id: string, assignment_id: string) =>
     api<{ matched: boolean; failed: string[]; would_run: string[]; lead: string | null }>(`/crm/${tenantId}/automations/${id}/test`, { method: "POST", body: JSON.stringify({ assignment_id }) }),
 };

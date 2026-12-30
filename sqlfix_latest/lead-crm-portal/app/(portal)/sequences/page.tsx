@@ -10,7 +10,7 @@ import { useLiveLoader } from "@/lib/live";
 import { PageHeader, Panel, StatCard, StatGrid, StatusBadge } from "@/components/ui/Primitives";
 import { Icon } from "@/components/ui/Icon";
 
-type Step = { subject: string; body_html: string; delay_days: number; subject_b?: string };
+type Step = { subject: string; body_html: string; delay_days: number; subject_b?: string; only_if?: string | null };
 
 /** Inline "unavailable" marker for table cells (UnavailableNote is a block). */
 function Missing({ label }: { label: string }) {
@@ -274,6 +274,15 @@ export default function SequencesPage() {
                           value={s.subject_b || ""}
                           onChange={(e) => updateStep(i, { subject_b: e.target.value })}
                         />
+                        {s.subject_b ? <p className="field-hint">Once each has had 50 sends and one clearly gets more replies, only that one is used.</p> : null}
+                        <label className="sr-only" htmlFor={`seq-only-${i}`}>Step {i + 1} which leads</label>
+                        <select id={`seq-only-${i}`} className="select mt-2" value={s.only_if || ""} onChange={(e) => updateStep(i, { only_if: e.target.value || null })}>
+                          <option value="">Send to every lead</option>
+                          <option value="has_website">Only leads with a website</option>
+                          <option value="no_website">Only leads without a website</option>
+                          <option value="low_rating">Only leads rated under 4 stars</option>
+                          <option value="few_reviews">Only leads with under 20 reviews</option>
+                        </select>
                       </div>
                       <div>
                         <label className="sr-only" htmlFor={`seq-body-${i}`}>Step {i + 1} body HTML</label>

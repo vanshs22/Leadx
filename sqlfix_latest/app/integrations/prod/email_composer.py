@@ -195,6 +195,10 @@ def check_body(body_html: str, *, known_tags: Optional[list[str]] = None) -> dic
         issues.append({"level": "success", "message": "No problems found."})
 
     score = max(0, min(100, score))
+    tells = ai_tells(_MERGE_TAG.sub("x", _strip_html(body_html)))
+    if tells:
+        score -= min(30, 10 * len(tells))
+        issues.append({"level": "warning", "message": "Reads as machine-written: " + ", ".join(tells[:4]) + "."})
     return {
         "score": score,
         "words": wc,
