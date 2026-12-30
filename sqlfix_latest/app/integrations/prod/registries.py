@@ -14,6 +14,7 @@ from typing import Optional
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.city_records import person
 
 logger = logging.getLogger("lead_engine.registries")
@@ -53,7 +54,7 @@ async def nppes_organizations(industry: str, location: str, *, max_rows: int = 1
         return []
     city, state = (m.group(1).strip(), m.group(2).upper()) if m else ("", whole_state.group(1))
     out: list[dict] = []
-    async with httpx.AsyncClient(timeout=30) as c:
+    async with egress.client(timeout=30) as c:
         for desc in tax:
             for skip in range(0, min(max_rows, 1200), 200):  # API allows skip <= 1000
                 try:
@@ -75,7 +76,7 @@ async def companies_house(industry: str, location: str, *, max_rows: int = 500) 
     if not key:
         return []
     out: list[dict] = []
-    async with httpx.AsyncClient(timeout=30, auth=(key, "")) as c:
+    async with egress.client(timeout=30, auth=(key, "")) as c:
         for start in range(0, max_rows, 100):
             try:
                 r = await c.get("https://api.company-information.service.gov.uk/search/companies",

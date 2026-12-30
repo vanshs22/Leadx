@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.local_signals import Observation, build_signals, detect_job_postings, detect_site_gaps
 
 logger = logging.getLogger("lead_engine.buying_signals")
@@ -191,7 +192,7 @@ async def collect(lead: dict) -> list[dict]:
         observations.append(Observation("tools_in_use", hiring.get("seen_at"), "company_website", lead.get("website"), 0.8,
                                         {"tools": ", ".join(hiring["tools"][:4])}))
     if os.getenv("LEADX_BUYING_SIGNALS", "1") != "0":
-        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
+        async with egress.client(timeout=10, follow_redirects=True) as client:
             tasks = [_jobs(client, k, t) for k, t in hiring.get("boards") or [] if k in _BOARD_API]
             results = await asyncio.gather(_domain_created(client, str(lead.get("website_domain") or "")), *tasks, return_exceptions=True)
         for r in results:

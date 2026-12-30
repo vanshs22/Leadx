@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.utils import extract_domain, fingerprint, normalize_phone, to_e164
 
 logger = logging.getLogger("lead_engine.discovery_sources")
@@ -58,7 +59,7 @@ async def _request(method: str, url: str, *, headers: dict | None = None, params
                    json: dict | None = None, timeout: float = 30) -> dict:
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("external_lead_generation")
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+    async with egress.client(timeout=timeout, follow_redirects=False) as client:
         r = await client.request(method, url, headers=headers, params=params, json=json)
         if r.status_code >= 400:
             raise RuntimeError(f"{r.status_code}: {r.text[:240]}")
@@ -189,7 +190,7 @@ async def dataforseo(industry: str, location: str, query: str | None = None, pag
     if city: body["filters"] = [["address_info.city", "=", city]]
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("external_lead_generation")
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with egress.client(timeout=60) as client:
         r = await client.post("https://api.dataforseo.com/v3/business_data/business_listings/search/live", auth=(login, password), json=[body])
     r.raise_for_status()
     from app.integrations.prod import data_keys

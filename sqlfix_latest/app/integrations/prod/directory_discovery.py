@@ -31,8 +31,8 @@ from typing import Optional
 from urllib import robotparser
 from urllib.parse import quote_plus, urlsplit
 
+from app.integrations.prod import egress
 from app.integrations.prod.directory_extract import parse_detail_page, parse_directory_page
-from app.integrations.prod import geonix_client
 from app.integrations.prod.industry_terms import canonical
 from app.integrations.prod.web_search import norm_url, web_search
 
@@ -101,7 +101,7 @@ async def _robots_ok(url: str, domain: str) -> bool:
         rp = robotparser.RobotFileParser()
         try:
             import httpx
-            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": _UA}, follow_redirects=True) as c:
+            async with egress.client(timeout=10, headers={"User-Agent": _UA}, follow_redirects=True) as c:
                 r = await c.get(f"{sp.scheme}://{host}/robots.txt")
             if r.status_code in (401, 403):
                 rp.disallow_all = True
@@ -126,6 +126,7 @@ async def _proxy_fetch(url: str, proxy: str) -> dict:
                 if await assert_public_url(url):
                     break
                 r = await c.get(url)
+                egress.count(len(r.content))
                 location = r.headers.get("location")
                 if not (300 <= r.status_code < 400 and location):
                     ok = r.status_code < 300
@@ -155,7 +156,10 @@ async def fetch_page(url: str) -> Optional[str]:
         delay = _last_hit.get(domain, 0) + wait - time.monotonic()
         if delay > 0:
             await asyncio.sleep(delay)
-        proxy = os.getenv("LEADX_DIRECTORY_PROXY") or await asyncio.to_thread(geonix_client.gateway_url)
+        try:
+            proxy = await asyncio.to_thread(egress.proxy_for, url)
+        except egress.ProxyDown:
+            return None
         if proxy:
             res = await _proxy_fetch(url, proxy)
         else:

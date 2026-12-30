@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import quote, urlparse
 
+from app.integrations.prod import egress
 from app.integrations.prod.entity_resolution import names_compatible
 from app.integrations.prod.net_safety import safe_get
 
@@ -141,7 +142,7 @@ async def _osm(h: dict) -> list[dict]:
     q = f"{h['name']} {h.get('city') or ''}".strip()
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": os.getenv("LEADX_HTTP_UA", "Acelune/1.0 (+contact)")}) as c:
+        async with egress.client(timeout=20, headers={"User-Agent": os.getenv("LEADX_HTTP_UA", "Acelune/1.0 (+contact)")}) as c:
             r = await c.get(base, params={"q": q, "format": "jsonv2", "extratags": 1, "addressdetails": 1, "limit": 5})
             rows = r.json() if r.status_code == 200 else []
     except Exception as exc:
@@ -212,7 +213,7 @@ async def _places(h: dict) -> list[dict]:
         return []
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=15) as c:
+        async with egress.client(timeout=15) as c:
             r = await c.post("https://places.googleapis.com/v1/places:searchText", headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri"},
                              json={"textQuery": f"{h['name']} {h.get('address') or h.get('city') or ''}", "maxResultCount": 3})
             rows = (r.json() or {}).get("places", []) if r.status_code == 200 else []

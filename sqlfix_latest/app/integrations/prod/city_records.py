@@ -17,6 +17,8 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.city_records")
 
 _US_LOC = re.compile(r"^\s*([A-Za-z.' -]+?)\s*,\s*([A-Za-z]{2})\b")
@@ -181,7 +183,7 @@ async def city_records(industry: str, location: str) -> list[dict]:
         return []
     city, limit = m.group(1).strip().title(), os.getenv("LEADX_CITY_RECORDS_MAX", "2000")
     token = os.getenv("SOCRATA_APP_TOKEN", "").strip()
-    async with httpx.AsyncClient(timeout=30, headers={"X-App-Token": token} if token else {}) as client:
+    async with egress.client(timeout=30, headers={"X-App-Token": token} if token else {}) as client:
         results = await asyncio.gather(*(fn(client, industry or "", city, limit) for fn in datasets), return_exceptions=True)
     failed = [r for r in results if isinstance(r, BaseException)]
     for exc in failed:

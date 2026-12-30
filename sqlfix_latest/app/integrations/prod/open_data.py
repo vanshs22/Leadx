@@ -20,6 +20,8 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.open_data")
 
 # industry keyword -> Overture taxonomy.primary / category fragments (ilike, '_' separated)
@@ -77,7 +79,7 @@ async def latest_release() -> str:
     if release and time.monotonic() - at < 86_400:
         return release
     try:
-        async with httpx.AsyncClient(timeout=15) as c:
+        async with egress.client(timeout=15) as c:
             release = (await c.get("https://stac.overturemaps.org/catalog.json")).json()["latest"]
     except Exception as exc:
         logger.warning("overture release lookup failed (%s); listing the data bucket", type(exc).__name__)

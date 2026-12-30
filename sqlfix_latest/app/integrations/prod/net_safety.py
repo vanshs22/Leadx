@@ -33,6 +33,8 @@ import socket
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.net_safety")
 
 _BLOCKED_HOST_SUFFIXES = (
@@ -205,7 +207,7 @@ def _shared_client(host: str = ""):
     i = hash(host) % _SHARDS
     c = pools.get(i)
     if c is None or c.is_closed:
-        c = pools[i] = httpx.AsyncClient(
+        c = pools[i] = egress.client(
             follow_redirects=False, http2=_http2_on(),
             limits=httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=30),
         )

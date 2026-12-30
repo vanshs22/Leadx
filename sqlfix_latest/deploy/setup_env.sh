@@ -63,7 +63,7 @@ EMAIL_FROM=Acelune <no-reply@$host>
 # Free app token from data.transportation.gov (your profile, developer settings). Without it the trucking data may refuse the server.
 #SOCRATA_APP_TOKEN=
 
-# Optional paid proxy for directory pages: paste your gateway URL, or a Geonix residential API key.
+# Optional paid proxy. Once set, every search and website visit goes through it. Paste your gateway URL, or a Geonix key.
 #LEADX_DIRECTORY_PROXY=
 #GEONIX_API_KEY=
 #ERROR_REPORT_DSN=

@@ -1854,8 +1854,9 @@ def list_sources():
 @router.get("/admin/routes")
 async def list_routes():
     """Every discovery route: works, needs key, blocked, failed, no results or not run yet."""
+    from app.integrations.prod import egress
     from app.integrations.prod.routes import route_status
-    return {"routes": await route_status()}
+    return {"routes": await route_status(), "proxy": await asyncio.to_thread(egress.status)}
 
 
 def _fill_rates(rows: list[dict]) -> list[dict]:

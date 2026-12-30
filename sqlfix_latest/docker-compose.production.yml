@@ -79,6 +79,7 @@ x-optional-settings: &optional-settings
   FSQ_API_KEY:
   FULLENRICH_API_KEY:
   GEONIX_API_KEY:
+  LEADX_PROXY_MB_PER_DAY:
   GEONIX_COUNTRY:
   GEONIX_GATEWAY_HOST:
   GEONIX_GATEWAY_PORT:
@@ -420,6 +421,7 @@ services:
       LEAD_ENGINE_SERVICE_KEY: ${LEAD_ENGINE_SERVICE_KEY:?set a service key}
       LEADX_REDIS_NAMESPACE: ${LEADX_REDIS_NAMESPACE:?set a unique production Redis namespace}
       LEADX_PROCESS: worker
+      LEADX_EGRESS_PORT: "3128"
       LEADX_PLACES_DIR: /var/lib/leadx/places
       WORKER_ID: ${WORKER_ID:?set a unique production worker identity}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-3}
@@ -538,6 +540,7 @@ services:
       CHROMEDRIVER_PATH: /usr/bin/chromedriver
       CHROME_SINGLE_PROCESS: "0"
       LINKEDIN_PAGE_WAIT: "2.5"
+      LINKEDIN_PROXY_SERVER: http://worker:3128
     networks: [internal, egress]
     restart: "unless-stopped"
     mem_limit: 1024m

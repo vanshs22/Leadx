@@ -14,6 +14,7 @@ business on earth.
 """
 from __future__ import annotations
 
+from app.integrations.prod import egress
 from app.services.aio import to_async
 import asyncio
 import logging
@@ -157,7 +158,7 @@ async def _public_city_expansion(location: str) -> list[str]:
     south,west,north,east=bbox
     q=f'[out:json][timeout:120];(node["place"~"^(city|town|village|municipality)$"]["name"]({south},{west},{north},{east});way["place"~"^(city|town|village|municipality)$"]["name"]({south},{west},{north},{east}););out center tags;'
     try:
-        async with httpx.AsyncClient(timeout=140, headers=HTTP_HEADERS) as client:
+        async with egress.client(timeout=140, headers=HTTP_HEADERS) as client:
             els=(await _overpass_post(client,q)).get("elements") or []
         names=[]; seen=set()
         for el in els:
@@ -292,7 +293,7 @@ async def _serper_maps_page(key: str, query: str, location: str, page: int, num:
     """One page of Maps places (Serper gives 10 a page, so ``num`` is not sent). One retry on a server error."""
     from app.integrations.prod.discovery_runtime import assert_provider_allowed
     assert_provider_allowed("serper_maps")
-    async with httpx.AsyncClient(timeout=45) as client:
+    async with egress.client(timeout=45) as client:
         for attempt in (1, 2):
             try:
                 r = await client.post(
@@ -418,7 +419,7 @@ async def serper_web_exhaustive(industry: str, location: str, queries: list[str]
                 break
             try:
                 async def _call(key: str) -> list[dict]:
-                    async with httpx.AsyncClient(timeout=35) as client:
+                    async with egress.client(timeout=35) as client:
                         r = await client.post(
                             SERPER_SEARCH,
                             headers={"X-API-KEY": key, "Content-Type": "application/json"},
@@ -502,7 +503,7 @@ async def _geocode_uncached(location: str) -> Optional[tuple[float, float, float
     assert_provider_allowed("maps")
     try:
         headers = HTTP_HEADERS
-        async with httpx.AsyncClient(timeout=20, headers=headers) as client:
+        async with egress.client(timeout=20, headers=headers) as client:
             r = await client.get(NOMINATIM_URL, params={"q": location, "format": "json", "limit": 1})
             r.raise_for_status()
             rows = r.json() or []
@@ -574,7 +575,7 @@ async def osm_exhaustive(industry: str, location: str) -> list[dict]:
                 clauses.append(f'way["{key}"="{value}"]["name"]({south},{west},{north},{east});')
         query = "[out:json][timeout:30];(" + "".join(clauses) + ");out center tags;"
         try:
-            async with httpx.AsyncClient(timeout=float(os.getenv("OSM_REQUEST_TIMEOUT", "35")), headers=HTTP_HEADERS) as client:
+            async with egress.client(timeout=float(os.getenv("OSM_REQUEST_TIMEOUT", "35")), headers=HTTP_HEADERS) as client:
                 elements = (await _overpass_post(client, query)).get("elements") or []
         except Exception as e:
             failure_count += 1
@@ -615,7 +616,7 @@ async def google_places_exhaustive(industry: str, location: str, queries: list[s
             if token:
                 body["pageToken"] = token
             try:
-                async with httpx.AsyncClient(timeout=35) as client:
+                async with egress.client(timeout=35) as client:
                     r = await client.post(GOOGLE_PLACES_URL, headers=headers, json=body)
                     r.raise_for_status(); data = r.json() or {}
             except Exception as e:
@@ -657,7 +658,7 @@ async def foursquare_exhaustive(industry: str, location: str, queries: list[str]
         radius = int(min(100000, max(500, math.hypot((north-south)*111000, (east-west)*111000) / 2)))
         for q in queries:
             try:
-                async with httpx.AsyncClient(timeout=35) as client:
+                async with egress.client(timeout=35) as client:
                     r = await client.get(FSQ_SEARCH_URL, headers={"Authorization": f"Bearer {api_key}", "X-Places-Api-Version": "2025-06-17"}, params={"ll": f"{lat},{lon}", "radius": radius, "query": q, "limit": 50, "fields": "fsq_place_id,name,location,tel,website,rating,stats"})
                     r.raise_for_status(); rows = (r.json() or {}).get("results") or []
             except Exception as e:

@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
 from app.integrations.prod.utils import (
     normalize_phone, to_e164, extract_domain, fingerprint,
@@ -86,7 +87,7 @@ async def _decodo_search(query: str, num: int = 10) -> list[dict]:
     if not key or len((query or "").strip()) < 2:
         return []
     try:
-        async with httpx.AsyncClient(timeout=35) as client:
+        async with egress.client(timeout=35) as client:
             r = await client.post(
                 os.getenv("DECODO_API_BASE_URL", "https://data.decodo.com/v1").rstrip("/") + "/search",
                 headers={"Authorization": f"Bearer {key}", "Accept": "application/json", "Content-Type": "application/json"},
@@ -126,7 +127,7 @@ async def _serper_maps(query: str, location: str, num: int = 20, page: int = 1) 
         payload = {"q": q}
         if page > 1:
             payload["page"] = int(page)
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with egress.client(timeout=30) as client:
             r = await client.post(
                 SERPER_MAPS,
                 headers={"X-API-KEY": api_key, "Content-Type": "application/json"},

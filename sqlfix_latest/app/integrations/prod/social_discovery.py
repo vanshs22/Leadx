@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
 from app.integrations.prod.utils import fingerprint, extract_domain
 
@@ -50,6 +51,7 @@ def get_logged_in_instaloader():
         quiet=True,
         max_connection_attempts=1,
     )
+    egress.route_instaloader(L)
     try:
         L.context.max_connection_attempts = 1
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
@@ -62,6 +64,7 @@ def get_logged_in_instaloader():
         loaded = False
         try:
             L.load_session_from_file(user, session_file)
+            egress.route_instaloader(L)  # loading a saved session replaces the requests session
             loaded = True
             logger.info("instagram session loaded for %s", user)
         except Exception:
@@ -418,7 +421,7 @@ async def discover_linkedin_via_scraper(
             "Content-Type": "application/json",
         }
         found: list[dict] = []
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with egress.client(timeout=90.0) as client:
             # company-search
             try:
                 r = await client.post(

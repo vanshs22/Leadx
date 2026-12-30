@@ -50,6 +50,9 @@ def _chrome_options(single_process: bool | None = None) -> Options:
     opts = Options()
     opts.binary_location = CHROME_BIN
     opts.page_load_strategy = "eager"
+    proxy = os.getenv("LINKEDIN_PROXY_SERVER", "").strip()  # our worker's forwarder: proxy when set up, direct when not
+    if proxy:
+        opts.add_argument(f"--proxy-server={proxy}")
     for arg in (
         "--headless=new",
         "--no-sandbox",

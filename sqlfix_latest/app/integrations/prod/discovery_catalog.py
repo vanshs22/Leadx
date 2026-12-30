@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.key_pool import with_key_rotation
 from app.integrations.prod.utils import extract_domain, fingerprint, normalize_phone, to_e164
 
@@ -363,7 +364,7 @@ async def _search_domain(source: DiscoverySource, industry: str, location: str, 
         return []
 
     async def call(api_key: str) -> list[dict]:
-        async with httpx.AsyncClient(timeout=25) as client:
+        async with egress.client(timeout=25) as client:
             r = await client.post(
                 "https://google.serper.dev/search",
                 headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
@@ -433,7 +434,7 @@ async def _connector_call(source: DiscoverySource, industry: str, location: str,
     payload = {"industry": industry, "location": location, "query": query, "page": page, "per_page": int(os.getenv("CORE_ENGINE_CONNECTOR_PAGE_SIZE", "50"))}
     headers = {"Content-Type": "application/json", "X-API-Key": key, "Authorization": f"Bearer {key}"}
     try:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+        async with egress.client(timeout=30, follow_redirects=False) as client:
             r = await client.post(url, headers=headers, json=payload)
             r.raise_for_status()
             data = r.json() if r.content else {}

@@ -11,6 +11,8 @@ import logging
 import sys
 import time
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.reader_check")
 _STATIC, _RENDERED = "plain-reader-ok", "script-reader-ok"
 # Normal page length and structure: Crawl4AI reports a very small page as a block page.
@@ -31,7 +33,7 @@ async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
 
 async def _direct(url: str) -> str:
     import httpx
-    async with httpx.AsyncClient(trust_env=False) as client:
+    async with egress.client(trust_env=False) as client:
         return (await client.get(url)).text
 
 

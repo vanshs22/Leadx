@@ -13,6 +13,8 @@ import re
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.verify")
 
 # Cache MX results in-process to avoid hammering DNS
@@ -107,7 +109,7 @@ async def verify_phone_twilio(phone_e164: str) -> dict:
     try:
         import httpx
         url = f"https://lookups.twilio.com/v2/PhoneNumbers/{digits}"
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with egress.client(timeout=15) as client:
             r = await client.get(
                 url,
                 params={"Fields": "line_type_intelligence"},

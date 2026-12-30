@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod import world_registers
 from app.integrations.prod.city_records import _CORPORATE, NAICS, _pick, _quote, _title, person
 
@@ -232,7 +233,7 @@ async def register_places(industry: str, country: str, region: Optional[str] = N
     if not sources:
         return []
     token = os.getenv("SOCRATA_APP_TOKEN", "").strip()
-    async with httpx.AsyncClient(timeout=60, headers={"X-App-Token": token} if token else {}) as client:
+    async with egress.client(timeout=60, headers={"X-App-Token": token} if token else {}) as client:
         results = await asyncio.gather(*(f(client, industry, (city or "").strip(), limit) for f in sources), return_exceptions=True)
     for f, got in zip(sources, results):
         if isinstance(got, BaseException):

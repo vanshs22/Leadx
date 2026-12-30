@@ -532,8 +532,7 @@ async def _heartbeat_loop(concurrency: int, kinds: list[str] | None, policy=None
 
 
 async def _loop(concurrency: int, kinds: list[str] | None, policy=None) -> None:
-    from app.integrations.prod import jobs
-    import app.integrations.prod.job_handlers  # noqa: F401  registers handlers
+    from app.integrations.prod import egress, job_handlers, jobs  # importing job_handlers registers them
 
     wid = _worker_id()
     failure_policy = _queue_failure_policy(policy)
@@ -551,8 +550,15 @@ async def _loop(concurrency: int, kinds: list[str] | None, policy=None) -> None:
             await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
             continue
 
+        claim = kinds
+        if not await asyncio.to_thread(egress.ready):  # proxy down: site-reading work waits in the queue
+            claim = [k for k in (kinds or job_handlers.registered_kinds()) if k not in job_handlers.READS_SITES]
+            if not claim:
+                await asyncio.sleep(30)
+                continue
+
         try:
-            job = await asyncio.to_thread(jobs.claim_next, wid, kinds)
+            job = await asyncio.to_thread(jobs.claim_next, wid, claim)
         except jobs.QueueDependencyError as exc:
             emit_telemetry(
                 logger, logging.ERROR, "worker.queue_dependency_failed",
@@ -649,6 +655,11 @@ async def main_async(concurrency: int, kinds: list[str] | None) -> None:
             )
         if failure_policy == "stop":
             raise RuntimeError("worker durable queue capability unavailable") from exc
+
+    forwarder = None
+    if os.getenv("LEADX_EGRESS_PORT"):  # the search server and the LinkedIn browser go out through this
+        from app.integrations.prod.egress import serve_forwarder
+        forwarder = await serve_forwarder(int(os.environ["LEADX_EGRESS_PORT"]))
 
     await asyncio.gather(
         _loop(concurrency, kinds, policy),

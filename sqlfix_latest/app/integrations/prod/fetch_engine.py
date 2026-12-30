@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
+from app.integrations.prod import egress
 from app.integrations.prod.fetch_classify import Verdict, classify_error, classify_response, visible_text_len
 from app.integrations.prod.net_safety import assert_public_url, safe_get
 
@@ -191,7 +192,9 @@ class Engine:
         current = url
         page = None
         for _ in range(6):
-            page = await fetcher.get(current, timeout=timeout, follow_redirects=False, stealthy_headers=False, headers=HEADERS)
+            proxy = await asyncio.to_thread(egress.proxy_for, current)
+            page = await fetcher.get(current, timeout=timeout, follow_redirects=False, stealthy_headers=False, headers=HEADERS,
+                                     **({"proxy": proxy} if proxy else {}))
             loc = (getattr(page, "headers", None) or {}).get("location")
             if getattr(page, "status", None) in (301, 302, 303, 307, 308) and loc:
                 current = urljoin(current, str(loc))
@@ -227,7 +230,11 @@ class Engine:
         (including sub-requests and redirects) is checked as a public URL, same as the HTTP path.
         shortcut: Chromium re-resolves DNS after our check (rebinding window), same limit as any pre-resolved check; upgrade by running the browser in a network namespace without private routes."""
         browser = await self._get_browser()
-        ctx = await browser.new_context(java_script_enabled=True, ignore_https_errors=False, service_workers="block")
+        proxy = await asyncio.to_thread(egress.browser_proxy, url)
+        ctx = await browser.new_context(java_script_enabled=True, ignore_https_errors=False, service_workers="block",
+                                        **({"proxy": proxy} if proxy else {}))
+        if proxy:  # shortcut: counts declared sizes only; the provider's remaining traffic is the exact figure
+            ctx.on("response", lambda r: egress.count(int(r.headers.get("content-length") or 0)))
         try:  # route() does not see WebSockets; a hostile page must not be able to open one to an internal host
             await ctx.route_web_socket("**/*", lambda ws: asyncio.ensure_future(ws.close()))
         except AttributeError:

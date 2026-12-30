@@ -312,6 +312,13 @@ async def _reviews_mine(payload: dict) -> dict:
     )
 
 
+# Jobs that read other people's sites. The worker leaves them queued while a proxy is set up and cannot be used.
+READS_SITES = frozenset({
+    "pipeline.run", "pipeline.run_all_icps", "leads.reverify", "leads.enrich_deferred", "bulk.run", "bulk.fill", "bulk.sweep",
+    "operator.prospect", "reviews.mine", "autonomous.campaign_run", "signals.refresh",
+})
+
+
 def registered_kinds() -> list[str]:
     from app.integrations.prod.jobs import HANDLERS
 

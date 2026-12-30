@@ -10,6 +10,7 @@ Fills owner / linkedin_url / instagram / website from social when site is thin.
 """
 from __future__ import annotations
 
+from app.integrations.prod import egress
 from app.services.aio import aexec, to_async
 import asyncio
 import logging
@@ -99,7 +100,7 @@ async def enrich_linkedin_deep(
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with egress.client(timeout=30.0) as client:
             try:
                 h = await client.get(f"{LINKEDIN_SERVICE_URL}/health")
                 if h.status_code != 200:
@@ -245,6 +246,7 @@ def _instagram_sync(handle: str) -> dict[str, Any]:
             download_comments=False, save_metadata=False, quiet=True,
             max_connection_attempts=1,
         )
+    egress.route_instaloader(L)  # after the fallback above, so no loader is left unrouted
     try:
         L.context.max_connection_attempts = 1
     except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)

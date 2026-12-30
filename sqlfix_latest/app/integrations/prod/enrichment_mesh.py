@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urljoin, urlparse
 
+from app.integrations.prod import egress
 from app.integrations.prod.enricher import fetch_scrapling, fetch_crawl4ai, home_allowed, _parse_content, _merge_parsed
 from app.integrations.prod.net_safety import assert_public_url
 from app.integrations.prod.utils import extract_domain, extract_emails, extract_phones, is_valid_email, normalize_phone
@@ -295,7 +296,7 @@ async def _native_apollo(lead: dict[str, Any], fields: list[str]) -> dict[str, A
     out: dict[str, Any] = {}
     headers = {"x-api-key": key, "Content-Type": "application/json", "Cache-Control": "no-cache"}
     wanted = set(fields)
-    async with httpx.AsyncClient(timeout=35, follow_redirects=False) as client:
+    async with egress.client(timeout=35, follow_redirects=False) as client:
         if wanted & {"employee_count", "revenue", "industry", "description", "founded_year", "linkedin_url", "website"}:
             domain = extract_domain(str(lead.get("website") or ""))
             params = {"domain": domain} if domain else {"name": lead.get("name")}
@@ -357,7 +358,7 @@ async def _native_hunter(lead: dict[str, Any], fields: list[str]) -> dict[str, A
     import httpx
     out: dict[str, Any] = {}
     domain = extract_domain(str(lead.get("website") or ""))
-    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+    async with egress.client(timeout=30, follow_redirects=False) as client:
         if domain and (set(fields) & {"email", "owner_name", "phone", "industry", "employee_count"}):
             r = await client.get("https://api.hunter.io/v2/domain-search", params={"domain": domain, "api_key": key, "limit": 10, "offset": 0})
             if r.status_code < 400 and r.content:
@@ -408,7 +409,7 @@ async def _native_serper(lead: dict[str, Any], fields: list[str]) -> dict[str, A
     else:
         queries += [f'"{name}" {city} contact email phone', f'"{name}" {city} owner founder CEO']
     out: dict[str, Any] = {"_evidence_urls": []}
-    async with httpx.AsyncClient(timeout=25, follow_redirects=False) as client:
+    async with egress.client(timeout=25, follow_redirects=False) as client:
         for q in queries[:3]:
             r = await client.post("https://google.serper.dev/search", headers={"X-API-KEY": key, "Content-Type": "application/json"}, json={"q": q, "num": 10})
             if r.status_code >= 400:
@@ -454,7 +455,7 @@ async def _generic_connector(spec: EnrichmentProviderSpec, lead: dict[str, Any],
 
     async def _request() -> dict[str, Any]:
         t0 = time.monotonic()
-        async with httpx.AsyncClient(timeout=45, follow_redirects=False) as client:
+        async with egress.client(timeout=45, follow_redirects=False) as client:
             r = await client.post(endpoint, json=payload, headers=headers)
             if r.status_code >= 400:
                 return {"_error": f"http_{r.status_code}", "_latency_ms": int((time.monotonic() - t0) * 1000)}

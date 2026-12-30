@@ -20,6 +20,7 @@ import re
 from typing import Optional
 from urllib.parse import urljoin, urlparse
 
+from app.integrations.prod import egress
 from app.integrations.prod.key_pool import with_key_rotation, KeyPoolExhausted
 from app.integrations.prod.utils import (
     extract_emails, extract_phones, is_valid_email, normalize_phone, extract_domain,
@@ -177,8 +178,10 @@ async def fetch_scrapling(url: str, timeout: int = 20, light: bool = False) -> d
         current = url
         page = None
         for _hop in range(6):
+            proxy = await asyncio.to_thread(egress.proxy_for, current)
             page = await fetcher.get(
-                current, timeout=timeout, follow_redirects=False, stealthy_headers=False, headers=_FETCH_HEADERS
+                current, timeout=timeout, follow_redirects=False, stealthy_headers=False, headers=_FETCH_HEADERS,
+                **({"proxy": proxy} if proxy else {}),
             )
             code = getattr(page, "status", None)
             loc = None
@@ -233,9 +236,10 @@ def ensure_crawl4ai_dir() -> None:
             continue
 
 
-def crawl4ai_browser_config():
+def crawl4ai_browser_config(url: str = ""):
     from crawl4ai import BrowserConfig
-    config = BrowserConfig(browser_type="chromium", headless=True, verbose=False)
+    proxy = egress.browser_proxy(url) if url else None
+    config = BrowserConfig(browser_type="chromium", headless=True, verbose=False, **({"proxy_config": proxy} if proxy else {}))
     # Crawl4AI defaults to the installed Google Chrome channel; use the
     # Playwright-managed Chromium binary instead.
     config.chrome_channel = None
@@ -259,7 +263,8 @@ async def fetch_crawl4ai(url: str) -> dict:
     try:
         ensure_crawl4ai_dir()
         from crawl4ai import AsyncWebCrawler, CacheMode, CrawlerRunConfig
-        async with AsyncWebCrawler(config=crawl4ai_browser_config(), verbose=False) as crawler:
+        browser_config = await asyncio.to_thread(crawl4ai_browser_config, url)
+        async with AsyncWebCrawler(config=browser_config, verbose=False) as crawler:
             seen: dict[str, bool] = {}
 
             async def gate(route):  # same per-request SSRF gate as fetch_engine._browser_fetch: redirects and subrequests included
@@ -353,6 +358,10 @@ async def fetch_firecrawl(url: str) -> dict:
     self_hosted = firecrawl_self_hosted_url()
     assert_provider_allowed("self_hosted_firecrawl" if self_hosted else "paid_enrichment")
     out: dict = {"ok": False, "html": "", "markdown": "", "url": url}
+    if self_hosted and egress.configured():
+        # shortcut: a self-hosted Firecrawl reads from its own address, so it is off while a proxy is set up
+        out["error"] = "blocked:self_hosted_firecrawl_has_no_proxy"
+        return out
     blocked = await assert_public_url(url)
     if blocked:
         out["error"] = f"blocked:{blocked}"
@@ -360,7 +369,7 @@ async def fetch_firecrawl(url: str) -> dict:
 
     async def _call(api_key: str):
         import httpx
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with egress.client(timeout=60.0) as client:
             resp = await client.post(
                 f"{self_hosted or 'https://api.firecrawl.dev'}/v2/scrape",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -1290,7 +1299,7 @@ async def _resolve_website(name: str, city: Optional[str] = None) -> Optional[st
         import httpx
 
         async def _call(api_key: str):
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with egress.client(timeout=15) as client:
                 r = await client.post(
                     "https://google.serper.dev/search",
                     headers={"X-API-KEY": api_key, "Content-Type": "application/json"},

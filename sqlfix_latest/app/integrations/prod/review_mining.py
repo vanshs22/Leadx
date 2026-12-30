@@ -17,6 +17,7 @@ over leads that actually got assigned, not over every raw discovery hit.
 """
 from __future__ import annotations
 
+from app.integrations.prod import egress
 from app.services.aio import aexec, gather_limited
 import logging
 import os
@@ -53,7 +54,7 @@ async def fetch_reviews(lead: dict[str, Any]) -> list[str]:
         body["cid"] = cid
 
     async def _call(api_key: str) -> list[str]:
-        async with httpx.AsyncClient(timeout=25) as client:
+        async with egress.client(timeout=25) as client:
             r = await client.post(
                 SERPER_REVIEWS,
                 headers={"X-API-KEY": api_key, "Content-Type": "application/json"},

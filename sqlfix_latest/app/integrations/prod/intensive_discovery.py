@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.net_safety import assert_public_url
 from app.integrations.prod.utils import extract_domain
 
@@ -75,7 +76,7 @@ async def validate_source_domain(domain: str, timeout: float = 8.0) -> dict[str,
     if blocked:
         return {"valid": False, "domain": domain, "reason": blocked}
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": "Acelune-Discovery/4.0"}) as client:
+        async with egress.client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "Acelune-Discovery/4.0"}) as client:
             r = await client.get(url)
         final_domain = extract_domain(str(r.url)) or ""
         ok = r.status_code < 500 and bool(final_domain)

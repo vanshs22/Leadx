@@ -10,6 +10,8 @@ import os
 
 import httpx
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.geo_subareas")
 _CACHE: dict[str, list[str]] = {}
 _RANK = {"city": 0, "town": 1, "suburb": 2, "village": 3, "neighbourhood": 4}  # bigger places first: more businesses per call
@@ -50,7 +52,7 @@ async def sub_areas(location: str, limit: int | None = None) -> list[str]:
         pad = float(os.getenv("LEADX_SUBAREA_PAD_DEG", "0.2"))  # about 20 km, so neighbouring towns are included
         s, w, n, e = box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad
         q = (f'[out:json][timeout:60];node["place"~"^(city|town|suburb|village|neighbourhood)$"]["name"]({s},{w},{n},{e});out tags 400;')
-        async with httpx.AsyncClient(timeout=70) as client:
+        async with egress.client(timeout=70) as client:
             data = await _overpass_post(client, q)
         names = _rank_names(data.get("elements") or [], loc, limit)
     except Exception as exc:  # the main location still runs; the sweep is an extra
@@ -77,7 +79,7 @@ async def zip_codes(location: str, limit: int | None = None) -> list[str]:
     key = f"{city.lower()}|{state}"
     if key not in _ZIP_CACHE:
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with egress.client(timeout=15) as client:
                 r = await client.get(f"https://api.zippopotam.us/us/{state.lower()}/{city.lower().replace(' ', '%20')}")
             places = (r.json() or {}).get("places") or [] if r.status_code == 200 else []
             _ZIP_CACHE[key] = sorted({str(p.get("post code") or "") for p in places if str(p.get("post code") or "").isdigit()})

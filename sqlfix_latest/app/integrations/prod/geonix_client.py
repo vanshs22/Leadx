@@ -1,6 +1,6 @@
-"""Read-only Geonix residential API helper: turns ``GEONIX_API_KEY`` into one gateway address for directory pages.
+"""Read-only Geonix residential API helper: turns ``GEONIX_API_KEY`` into the gateway address ``egress`` routes through.
 
-One session id is chosen when the process starts and is not changed after a refusal. Only the list, download and
+``egress`` swaps the session id for each website. Only the list, download and
 package-info endpoints are called, never orders. The API key is part of the URL path, so it is masked in every log line,
 including httpx's own. The username format is not in Geonix's public docs: check it against the dashboard and set
 ``GEONIX_USERNAME_TEMPLATE``, ``GEONIX_GATEWAY_HOST`` or ``GEONIX_GATEWAY_PORT`` if yours differ.
@@ -36,6 +36,7 @@ _gateway_cache = ""
 _gateway_loaded_at = 0.0
 _CACHE_TTL = 300.0
 _SESSION = secrets.token_hex(8)
+_traffic_left: Optional[int] = None
 _LOW_BYTES = 300 * 1024 * 1024  # warn under ~0.3 GB remaining
 
 
@@ -52,9 +53,10 @@ def configured() -> bool:
 
 
 def reset_state() -> None:
-    global _gateway_cache, _gateway_loaded_at
+    global _gateway_cache, _gateway_loaded_at, _traffic_left
     _gateway_cache = ""
     _gateway_loaded_at = 0.0
+    _traffic_left = None
 
 
 def live_calls_allowed() -> bool:
@@ -92,6 +94,16 @@ def redact_text(text: str) -> str:
         raw = raw.replace(key, "***")
         raw = raw.replace(quote(key, safe=""), "***")
     return _KEY_IN_PATH.sub(r"\1***", raw)
+
+
+def with_session(gateway: str, session: str) -> str:
+    """The same gateway under another session name, which the provider answers from another address."""
+    return gateway.replace(_SESSION, session).replace("{session}", session)
+
+
+def traffic_left() -> Optional[int]:
+    """Bytes left on the package at the last look; None when unknown."""
+    return _traffic_left
 
 
 def _country() -> str:
@@ -238,6 +250,8 @@ def package_info() -> dict:
     except (TypeError, ValueError):
         limit, used = 0, 0
     remaining = max(0, limit - used)
+    global _traffic_left
+    _traffic_left = remaining if limit else None
     low = bool(limit and remaining < max(_LOW_BYTES, limit // 10))
     if low:
         logger.warning("geonix residential traffic is low (%s bytes remaining)", remaining)

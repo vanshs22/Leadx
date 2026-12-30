@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.enricher import enrich_one
 from app.integrations.prod.social_enrich import social_enrich_lead
 from app.integrations.prod.linkedin_lookup import lookup_linkedin_company
@@ -51,7 +52,7 @@ async def _google_research(name: str, city: str | None, website: str | None) -> 
 
     async def search(q: str) -> list[dict]:
         async def call(key: str):
-            async with httpx.AsyncClient(timeout=18) as client:
+            async with egress.client(timeout=18) as client:
                 r = await client.post(
                     "https://google.serper.dev/search",
                     headers={"X-API-KEY": key, "Content-Type": "application/json"},

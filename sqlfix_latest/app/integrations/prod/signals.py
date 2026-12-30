@@ -9,6 +9,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from app.integrations.prod import egress
+
 logger = logging.getLogger("lead_engine.signals")
 
 # Known tech fingerprints in HTML / scripts
@@ -212,7 +214,7 @@ async def _llm_sentiment(reviews: list[str]) -> Optional[dict]:
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
         try:
-            async with httpx.AsyncClient(timeout=20) as client:
+            async with egress.client(timeout=20) as client:
                 r = await client.post(
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={"Authorization": f"Bearer {groq_key}"},

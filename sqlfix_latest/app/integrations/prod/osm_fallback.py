@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from app.integrations.prod import egress
 from app.integrations.prod.utils import extract_domain, fingerprint, normalize_phone, to_e164
 from app.integrations.prod.discovery_runtime import annotate_route_result, route_cell_id
 
@@ -54,7 +55,7 @@ async def discover_osm_businesses(industry: str, location: str, *, limit: int = 
     seen: set[str] = set()
     headers = {"User-Agent": os.getenv("OSM_USER_AGENT", "Acelune/1.0 OSM discovery")}
     try:
-        async with httpx.AsyncClient(timeout=20, headers=headers, trust_env=False) as client:
+        async with egress.client(timeout=20, headers=headers, trust_env=False) as client:
             for query in _queries(industry, location):
                 response = None
                 for attempt in range(3):
