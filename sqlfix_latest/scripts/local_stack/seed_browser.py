@@ -25,3 +25,6 @@ def lead(name, city, cat, tier, score, site=None, email=None, phone=None):
 out["lead_bright"] = lead("Austin Bright Dental", "Austin", "dental", "A", 85, "https://brightdental.test", "info@brightdental.test", "5125550111")
 lead("Dallas Dental Care", "Dallas", "dental", "B", 60); lead("Austin Iron Gym", "Austin", "gym", "C", 30, "https://irongym.test")
 json.dump(out, open(os.environ.get("SEED_OUT", "/projects/sandbox/.tools/browser_seed.json"), "w"))
+# a booking page, so the public and calendar pages have something to show
+from app.integrations.prod import booking
+db("POST", "leadx_booking_types", json={"tenant_id": t["id"], "settings": booking.BookingType(title="Intro call", hosts=[{"email": "client@leadx.test"}], hours={str(d): [("09:00", "17:00")] for d in range(7)}).model_dump(mode="json")})

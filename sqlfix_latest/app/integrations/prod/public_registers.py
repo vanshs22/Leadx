@@ -433,7 +433,7 @@ def _sources(country: str, region: Optional[str]) -> list:
 async def register_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None, *, limit: int = MAX_ROWS) -> list[dict]:
     """Rows from every register that covers the search. One that fails is logged and left out."""
     sources = _sources(country, region)
-    if not sources:
+    if not sources or os.getenv("LEADX_REGISTERS", "1") == "0":
         return []
     token = os.getenv("SOCRATA_APP_TOKEN", "").strip()
     async with egress.client(timeout=60, headers={"X-App-Token": token} if token else {}) as client:
