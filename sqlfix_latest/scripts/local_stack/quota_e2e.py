@@ -4,11 +4,15 @@ Proves: two quotas do not touch each other, parallel requests never pass the lim
 an agency and its clients together never pass the agency's limit, and a bad lead is credited once and only up to the monthly cap, and "exclusivity not set" means shared.
 """
 import os
+import subprocess
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
+import psycopg2
 
 if "127.0.0.1" not in os.environ.get("SUPABASE_URL", ""):
     raise SystemExit("local test database only")
@@ -210,3 +214,90 @@ with ThreadPoolExecutor(2) as pool:
     given = list(pool.map(lambda k: rpc("leadx_set_client_quota", p_parent=agency, p_client=k, p_verified=0, p_list=0, p_proven=15), kids))
 assert sorted(g["ok"] for g in given) == [False, True] and left(agency, "proven") == 5, (given, quota(agency))
 print("proven: an agency cannot give the same leads twice: ok")
+
+# 7. Leads from a client's own packs and credits are not charged to the agency; plan leads it used before the pack are.
+agency = tenant(100, 100, plan="agency", proven_leads_per_month_limit=100)
+kid, kid2 = (tenant(0, 0, plan="starter", parent_tenant_id=agency) for _ in range(2))
+pack = lambda tid, kind, n: rpc("leadx_add_lead_pack", p_tenant_id=tid, p_payment_ref=f"pack:{uuid.uuid4()}", p_kind=kind, p_leads=n, p_amount=100, p_currency="USD")
+for kind in ("verified", "list", "proven"):
+    assert pack(kid, kind, 5)
+    if kind == "list":
+        http.patch(f"usage_log?tenant_id=eq.{kid}", json={"list_delivered": 5})
+    else:
+        assert all(rpc("reserve_tenant_lead_slot", p_tenant_id=kid, p_kind=kind) for _ in range(5))
+    assert (left(kid, kind), left(agency, kind)) == (0, 100), (kind, quota(agency))
+share = lambda n: rpc("leadx_set_client_quota", p_parent=agency, p_client=kid2, p_verified=n, p_list=0)["ok"]
+assert share(50) and all(rpc("reserve_tenant_lead_slot", p_tenant_id=kid2) for _ in range(50)) and share(0) and left(agency) == 50
+assert pack(kid2, "verified", 5) and (left(kid2), left(agency)) == (5, 50), quota(agency)
+assert all(rpc("reserve_tenant_lead_slot", p_tenant_id=kid2) for _ in range(5)) and (left(kid2), left(agency)) == (0, 50), quota(agency)
+print("a client's own packs are not charged to the agency: ok")
+
+# 8. One booking, one entry.
+with ThreadPoolExecutor(8) as pool:
+    codes = list(pool.map(lambda _: http.post("lead_tasks", json={"tenant_id": agency, "title": "Call", "description": "cal:u1"}).status_code, range(8)))
+assert sorted(codes) == [201] + [409] * 7, codes
+for _ in range(2):  # other tasks may repeat, and another workspace has its own bookings
+    add("lead_tasks", tenant_id=agency, title="Call", description="call back")
+add("lead_tasks", tenant_id=kid, title="Call", description="cal:u1")
+print("a booking is stored once: ok")
+
+# 9. The three-levels migration on a database that already has customers.
+root = Path(__file__).resolve().parents[2]
+files = sorted((root / "supabase" / "migrations").glob("*.sql"))
+at = next(i for i, f in enumerate(files) if f.name.endswith("_leadx_three_levels.sql"))
+psql = [os.environ["PB"] + "/psql", "-h", "127.0.0.1", "-p", os.environ["PGPORT"], "-U", "postgres", "-q"]
+subprocess.run([*psql, "-c", "drop database if exists leadx_upgrade", "-c", "create database leadx_upgrade template template0 encoding 'UTF8' lc_collate 'C' lc_ctype 'C'"], check=True, capture_output=True)
+subprocess.run([*psql, "-d", "leadx_upgrade", "-f", str(root / "scripts/local_stack/supabase_shim.sql")], capture_output=True)
+subprocess.run([*psql, "-v", "ON_ERROR_STOP=1", "-d", "leadx_upgrade", *(a for f in files[:at] for a in ("-f", str(f)))], check=True, capture_output=True)
+connect = lambda: psycopg2.connect(host="127.0.0.1", port=os.environ["PGPORT"], user="postgres", dbname="leadx_upgrade")
+site, ops = connect(), connect()
+
+
+def sql(text, *values):
+    with site.cursor() as cur:
+        cur.execute(text, values)
+        rows = cur.fetchall() if cur.description else []
+    site.commit()
+    return rows
+
+
+def migrate():  # as scripts/apply_supabase_schema.py does it
+    try:
+        with ops.cursor() as cur:
+            cur.execute(files[at].read_text())
+        ops.commit()
+    except psycopg2.Error:
+        ops.rollback()
+        raise
+
+
+old, new = str(uuid.uuid4()), str(uuid.uuid4())
+sql("INSERT INTO tenants (id, name, slug, plan) VALUES (%s, 'Old', 'old', 'agency')", old)
+sql("INSERT INTO icp_profiles (tenant_id, name, vertical, geo) VALUES (%s, 'x', 'dentist', '[]')", old)
+with site.cursor() as cur, ops.cursor() as limit:  # a slow read on the live site
+    limit.execute("SET statement_timeout = '20s'")
+    ops.commit()
+    cur.execute("SELECT 1 FROM tenants")
+    began = time.time()
+    try:
+        migrate()
+        raise SystemExit("the migration ran through a lock")
+    except psycopg2.errors.LockNotAvailable:
+        assert time.time() - began < 10
+site.commit()
+migrate()
+sql("INSERT INTO tenants (id, name, slug, plan) VALUES (%s, 'New', 'new', 'agency')", new)
+assert sql("SELECT require_need FROM icp_profiles") == [(False,)]
+sql("UPDATE icp_profiles SET require_need = true")
+migrate()                                                                # again: nothing changes
+assert sql("SELECT require_need FROM icp_profiles") == [(True,)]
+sql("INSERT INTO icp_profiles (tenant_id, name, vertical, geo) VALUES (%s, 'y', 'dentist', '[]')", new)
+assert sql("SELECT require_need FROM icp_profiles WHERE tenant_id = %s", new) == [(None,)]
+names = "tenants_plan_check_15_4 tenants_pending_plan_check_15_5 crypto_payments_plan_check crypto_payments_pack_kind_check lead_pack_purchases_kind_check tenants_proven_leads_per_month_limit_check quota_reservations_kind_check lead_assignments_quota_kind_check bulk_orders_opened_within_days_check".split()
+assert sql("SELECT count(*) FROM pg_constraint WHERE conname = ANY(%s) AND convalidated", names) == [(len(names),)]
+carried = lambda tid: sql("SELECT carried FROM leadx_unused_proven(%s)", tid)[0][0]
+for months, expected in ((0, (0, 0)), (1, (0, 1500)), (2, (1500, 1500))):  # months after the migration: (existing workspace, signed up in the month of the migration)
+    assert (carried(old), carried(new)) == expected, (months, carried(old), carried(new))
+    sql("UPDATE tenants SET proven_since = proven_since - interval '1 month'")
+site.close(), ops.close()
+print("migration of a live database: ok")

@@ -20,6 +20,15 @@ def test_the_database_and_the_catalog_give_the_same_number_of_proven_leads():
     assert {k: int(n) for k, n in re.findall(r"WHEN '(\w+)' THEN (\d+)", body)} == {k: v["proven_leads_per_month"] for k, v in PLANS.items()}
 
 
+def test_the_migration_checks_existing_rows_without_blocking_the_site():
+    short, checks = re.split(r"(?m)^COMMIT;$", re.sub(r"--.*", "", SQL))
+    assert re.search(r"SET lock_timeout = '5s';\s*BEGIN;", short)
+    assert not re.search(r"ADD COLUMN[^,;]*\bCHECK\b", short)
+    added = re.findall(r"ALTER TABLE public\.(\w+)\s+ADD CONSTRAINT (\w+)([^;]*);", SQL)
+    assert len(added) == 9 and all(rule.endswith(" NOT VALID") for _, _, rule in added)
+    assert re.findall(r"ALTER TABLE public\.(\w+) VALIDATE CONSTRAINT (\w+);", checks) == [(table, name) for table, name, _ in added] and "VALIDATE" not in short
+
+
 def test_proof_is_the_default_only_for_the_plans_that_sell_it():
     assert {p for p in PLANS if wants_proof(p, None)} == {"proven", "agency", "managed"}
     assert wants_proof("free", True) and not wants_proof("proven", False)

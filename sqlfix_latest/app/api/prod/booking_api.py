@@ -77,12 +77,18 @@ async def _booked(tenant_id: str, uid: str, old_uid: str, payload: dict) -> None
     mine = await _assignments(tenant_id, email) if email else []
     lead = mine[0] if mine else {}
     title = f"Call: {str(guest.get('name') or email or 'booked meeting')[:120]}"
-    old = (await aexec(_sb().table("lead_tasks").select("id").eq("tenant_id", tenant_id).in_("description", [f"cal:{uid}", f"cal:{old_uid or uid}"]).limit(1))).data
+    old = (await aexec(_sb().table("lead_tasks").select("id,description").eq("tenant_id", tenant_id).in_("description", [f"cal:{uid}", f"cal:{old_uid or uid}"]).limit(2))).data
     if old:
+        old.sort(key=lambda t: t["description"] != f"cal:{uid}")  # the booking's own entry first: an id is stored once
         await aexec(_sb().table("lead_tasks").update({"due_at": start, "description": f"cal:{uid}"}).eq("id", old[0]["id"]))
         return
-    await aexec(_sb().table("lead_tasks").insert({"tenant_id": tenant_id, "assignment_id": lead.get("id"), "lead_id": lead.get("lead_id"), "title": title,
-                                                  "description": f"cal:{uid}", "due_at": start, "priority": "high", "status": "open"}))
+    try:
+        await aexec(_sb().table("lead_tasks").insert({"tenant_id": tenant_id, "assignment_id": lead.get("id"), "lead_id": lead.get("lead_id"), "title": title,
+                                                      "description": f"cal:{uid}", "due_at": start, "priority": "high", "status": "open"}))
+    except Exception as exc:
+        if getattr(exc, "code", "") == "23505":  # the same notice arrived twice at once; the other one does the rest
+            return
+        raise
     stage = (await aexec(_sb().table("pipeline_stages").select("id,slug").eq("tenant_id", tenant_id).eq("slug", "qualified").limit(1))).data
     for a in mine:
         aid = str(a["id"])
