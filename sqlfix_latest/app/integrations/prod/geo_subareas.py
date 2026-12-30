@@ -39,7 +39,7 @@ def _rank_names(elements: list[dict], location: str, limit: int) -> list[str]:
 async def sub_areas(location: str, limit: int | None = None) -> list[str]:
     from app.integrations.prod.exhaustive_discovery import _geocode, _overpass_post
     loc = (location or "").strip()
-    limit = limit or int(os.getenv("LEADX_SUBAREA_MAX", "60"))
+    limit = limit or int(os.getenv("LEADX_SUBAREA_MAX", "1000"))
     key = f"{loc.lower()}|{limit}"
     if not loc or int(os.getenv("LEADX_SUBAREA_SWEEP", "1")) == 0:
         return []
@@ -51,7 +51,7 @@ async def sub_areas(location: str, limit: int | None = None) -> list[str]:
             return []
         pad = float(os.getenv("LEADX_SUBAREA_PAD_DEG", "0.2"))  # about 20 km, so neighbouring towns are included
         s, w, n, e = box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad
-        q = (f'[out:json][timeout:60];node["place"~"^(city|town|suburb|village|neighbourhood)$"]["name"]({s},{w},{n},{e});out tags 400;')
+        q = (f'[out:json][timeout:60];node["place"~"^(city|town|suburb|village|neighbourhood)$"]["name"]({s},{w},{n},{e});out tags 2000;')
         async with egress.client(timeout=70) as client:
             data = await _overpass_post(client, q)
         names = _rank_names(data.get("elements") or [], loc, limit)
@@ -72,7 +72,7 @@ async def zip_codes(location: str, limit: int | None = None) -> list[str]:
     Best effort: [] for non-US or unparseable locations or on any failure."""
     import re
     m = re.fullmatch(r"\s*([^,]+?)\s*,\s*([A-Za-z]{2})\s*", location or "")
-    limit = limit or int(os.getenv("LEADX_ZIP_MAX", "60"))
+    limit = limit or int(os.getenv("LEADX_ZIP_MAX", "1000"))
     if not m or int(os.getenv("LEADX_ZIP_SWEEP", "1")) == 0:
         return []
     city, state = m.group(1), m.group(2).upper()

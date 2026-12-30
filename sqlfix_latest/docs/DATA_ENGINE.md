@@ -27,6 +27,12 @@ free discovery (osm lane)  Overture | NPPES | Companies House | directories | OS
 | Web search | `web_search.py` | any | SearXNG first, every page until no new URL; Serper only if SearXNG returns nothing. Also feeds social profile search and per-lead contact lookup. |
 | OSM | `exhaustive_discovery.py` | global | Overpass, falling back to Nominatim. |
 
+### Whole-area orders (`area.py`, `open_data.sub_places`)
+- A city is its boundary (all boroughs and neighbourhoods), not the text of an address. State orders select by state.
+- Searches, US directory pages and paid map searches go on to every town, neighbourhood and postcode inside the place, a batch at a time, and remember what was read.
+- Paid map searches stop at two calls for every ten businesses ordered, over the whole order.
+- Not swept: whole-country orders (the map data still covers them). A US city named without a state that several states have is matched by name.
+
 ### Source tiers
 
 | Tier | Sources | Default | Why |

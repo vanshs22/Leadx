@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import fake_serper  # noqa: E402
 from app.integrations.prod import bulk_orders as bo  # noqa: E402
+from app.integrations.prod import open_data  # noqa: E402
 
 SIZE = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 50_000
 SOURCE = SIZE * 2
@@ -40,7 +41,11 @@ async def fake_registers(vertical, country, region=None, city=None):
              "phone": f"+1509624{n:04d}", "owner_name": f"Alex Owner{n}", "region": "WA", "city": "Spokane"} for n in range(3)]
 
 
-bo.country_places, bo.register_places = fake_source, fake_registers
+async def fake_sub_places(industry, country, region=None, city=None):  # the real list comes from the map data
+    return [], [("Spokane", "99201")]
+
+
+bo.country_places, bo.register_places, open_data.sub_places = fake_source, fake_registers, fake_sub_places
 os.environ["LEADX_FREE_SOURCES"] = "none"  # the other free routes would read the real internet
 
 if sys.argv[1:] == ["worker"]:

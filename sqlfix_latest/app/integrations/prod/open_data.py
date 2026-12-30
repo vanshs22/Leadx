@@ -20,7 +20,9 @@ from typing import Any, Optional
 
 import httpx
 
+from app.integrations.prod import area as area_shapes
 from app.integrations.prod import egress
+from app.integrations.prod.geonix_client import live_calls_allowed
 
 logger = logging.getLogger("lead_engine.open_data")
 
@@ -50,16 +52,26 @@ _ALIASES = {"dentist": "dental", "dentists": "dental", "dental clinic": "dental"
             "hair salon": "salon", "fitness": "gym", "plumber": "plumbing", "roofer": "roofing", "law firm": "lawyer",
             "attorney": "lawyer", "hvac contractor": "hvac", "software": "saas"}
 
+# A business filed as something broader but named for the trade ("Acme Plumbing & Heating" under heating) does that work.
+# Only service categories: a plumbing supply store is not a plumber.
+_NAMED = {"plumbing": "plumb", "roofing": "roof", "electrician": "electric", "painter": "paint", "flooring": "floor"}
+_SERVICE_CATEGORIES = ("contractor", "home_service", "building_or_construction_service", "hvac_service", "water_heater_installation_repair", "handyman")
+
 _release_cache: dict[str, tuple[str, float]] = {}
 _query_cache: dict[tuple, tuple[float, list[dict]]] = {}  # same city asked again within an hour is instant
 
 
-def taxonomy_terms(industry: str) -> list[str]:
+def _trade_key(industry: str) -> str:
+    from app.integrations.prod.industry_terms import canonical
     key = (industry or "").strip().lower()
-    key = _ALIASES.get(key, key.replace(" ", ""))
+    return _ALIASES.get(key) or _ALIASES.get(canonical(key)) or canonical(key).replace(" ", "")
+
+
+def taxonomy_terms(industry: str) -> list[str]:
+    from app.integrations.prod.industry_terms import canonical
+    key = _trade_key(industry)
     if key in TAXONOMY:
         return TAXONOMY[key]
-    from app.integrations.prod.industry_terms import canonical
     extra = TAXONOMY_EXTRA.get(canonical(industry).replace(" ", ""))
     if extra:
         return extra
@@ -196,22 +208,86 @@ _COUNTRY_SCANS = threading.Semaphore(int(os.getenv("LEADX_COUNTRY_SCANS", "2")))
 _HAS = {"phone": "phones[1] IS NOT NULL", "email": "emails[1] IS NOT NULL", "website": "websites[1] IS NOT NULL"}
 
 
-def _country_where(industry: str, country: str, region: Optional[str], city: Optional[str], contact: str) -> tuple[str, list[Any]]:
+def _country_where(industry: str, country: str, region: Optional[str], city: Optional[str], contact: str,
+                   area: Optional[area_shapes.Area] = None) -> tuple[str, list[Any]]:
     terms = taxonomy_terms(industry)
     if not terms:
         raise ValueError("unknown industry")
-    where = ["addresses[1].country = ?", "(" + " OR ".join(["taxonomy.primary ILIKE ?"] * len(terms)) + ")", "confidence >= ?",
+    kinds = " OR ".join(["taxonomy.primary ILIKE ?"] * len(terms))
+    args: list[Any] = [country, *[f"%{t}%" for t in terms]]
+    word = _NAMED.get(_trade_key(industry))
+    if word:
+        kinds += f" OR (taxonomy.primary IN ({', '.join('?' * len(_SERVICE_CATEGORIES))}) AND names.primary ILIKE ?)"
+        args += [*_SERVICE_CATEGORIES, f"%{word}%"]
+    where = ["addresses[1].country = ?", f"({kinds})", "confidence >= ?",
              "names.primary IS NOT NULL", "coalesce(operating_status, 'open') NOT IN ('closed', 'permanently_closed')"]
-    args: list[Any] = [country, *[f"%{t}%" for t in terms], float(os.getenv("OVERTURE_MIN_CONFIDENCE", "0.5"))]
-    if region:  # stored as "US-TX" and, for some rows, "TX"
-        where.append("upper(addresses[1].region) IN (?, ?)")
-        args += [f"{country}-{region.upper()}", region.upper()]
-    if city:
-        where.append("lower(addresses[1].locality) = ?")
-        args.append(city.strip().lower())
+    args.append(float(os.getenv("OVERTURE_MIN_CONFIDENCE", "0.5")))
+    inside, more = _inside_where(country, region, city, area)
+    where += inside
+    args += more
     if contact in _HAS:
         where.append(_HAS[contact])
     return " AND ".join(where), args
+
+
+def _inside_where(country: str, region: Optional[str], city: Optional[str], area: Optional[area_shapes.Area]) -> tuple[list[str], list[Any]]:
+    """The part of the filter that says where, for any trade."""
+    where: list[str] = []
+    args: list[Any] = []
+    if region:  # stored as "US-TX" and, for some rows, "TX"
+        where.append("upper(addresses[1].region) IN (?, ?)")
+        args += [f"{country}-{region.upper()}", region.upper()]
+    if city and area and area.rings:  # by where it is: an address can say Brooklyn or Astoria and still be in New York
+        where.append(area.sql())
+    elif city and area:  # only a box is known (a neighbourhood): what is inside it, and what is addressed to it
+        where.append(f"(({area.sql()}) OR lower(addresses[1].locality) = ?)")
+        args.append(city.strip().lower())
+    elif city:
+        where.append("lower(addresses[1].locality) = ?")
+        args.append(city.strip().lower())
+    return where, args
+
+
+_POSTCODE = {"US": re.compile(r"\d{5}"), "GB": re.compile(r"[A-Z]{1,2}\d[A-Z\d]?")}
+_sub_places: dict[tuple, tuple[list[str], list[tuple[str, str]]]] = {}
+
+
+async def sub_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None) -> tuple[list[str], list[tuple[str, str]]]:
+    """Every town, neighbourhood and (town, postcode) inside an order's state or city, those with most of this trade first.
+    A search stops at about a hundred answers, so each of these is asked for on its own. Empty when it cannot be read."""
+    # shortcut: nothing for a whole country (tens of thousands of places), its states are ordered one by one; the map data still covers all of it.
+    if not (region or city) or not live_calls_allowed():
+        return [], []
+    try:
+        trade, trade_args = _country_where(industry, country, None, None, "any")
+        area = await area_shapes.resolve(country, region, city)
+        inside, args = _inside_where(country, region, city, area)
+        release = await latest_release()
+        key = (release, industry.strip().lower(), country, (region or "").upper(), (city or "").strip().lower())
+        if key in _sub_places:
+            return _sub_places[key]
+        rows = await asyncio.to_thread(_country_sql, f"""
+            SELECT mode(addresses[1].locality), split_part(split_part(upper(trim(coalesce(addresses[1].postcode, ''))), ' ', 1), '-', 1),
+                   count(*) FILTER ({trade}), count(*)
+            FROM {{places}} WHERE {' AND '.join(['addresses[1].country = ?', *inside])}
+            GROUP BY lower(addresses[1].locality), 2 ORDER BY 3 DESC, 4 DESC""", [*trade_args, country, *args], release, country)
+    except Exception as exc:  # the order still searches the place as a whole
+        logger.warning("sub-places not listed: %s", type(exc).__name__)
+        return [], []
+    pattern = _POSTCODE.get(country)
+    sizes: dict[str, int] = {}
+    zips: dict[str, str] = {}
+    for town, code, _trade, total in rows:
+        town = str(town or "").strip()
+        if town:
+            sizes[town.title()] = sizes.get(town.title(), 0) + total
+        if town and pattern and pattern.fullmatch(code or "") and total >= 3:  # one or two rows is a typing mistake
+            zips.setdefault(code, town.title())
+    own = (city or "").strip().lower()
+    named = [n.title() for n in (area.names[1:] if area else ())] + [t for t, n in sizes.items() if n >= 3]
+    towns = list({t.lower(): t for t in named if t.lower() != own}.values())
+    _sub_places[key] = found = (towns, [(town, code) for code, town in zips.items()])
+    return found
 
 
 _BUILD = threading.Lock()
@@ -265,7 +341,7 @@ def _country_sql(sql: str, args: list[Any], release: str, country: str) -> list[
 
 async def count_country(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None) -> dict[str, int]:
     """How many open businesses exist, and how many list each contact type."""
-    where, args = _country_where(industry, country, region, city, "any")
+    where, args = _country_where(industry, country, region, city, "any", await area_shapes.resolve(country, region, city))
     release = await latest_release()
     row = (await asyncio.to_thread(_country_sql, f"SELECT count(*), {', '.join(f'count(*) FILTER ({_HAS[k]})' for k in _HAS)} FROM {{places}} WHERE {where}",
                                    args, release, country))[0]
@@ -275,7 +351,7 @@ async def count_country(industry: str, country: str, region: Optional[str] = Non
 async def country_places(industry: str, country: str, region: Optional[str] = None, city: Optional[str] = None,
                          contact: str = "any", *, offset: int = 0, limit: int = 1000) -> list[dict]:
     """One page of a country, the most reachable businesses first. The order is fixed within a release, so pages do not overlap."""
-    where, args = _country_where(industry, country, region, city, contact)
+    where, args = _country_where(industry, country, region, city, contact, await area_shapes.resolve(country, region, city))
     release = await latest_release()
     rows = await asyncio.to_thread(_country_sql, f"""
         SELECT id, names.primary, confidence, phones[1], websites[1], emails[1], socials, addresses[1].freeform,
@@ -305,6 +381,7 @@ async def more_places(industry: str, country: str, region: Optional[str] = None,
     from app.integrations.prod.industry_terms import canonical
     release = await latest_release()
     nearby: list[dict] = []
+    area = await area_shapes.resolve(country, region, city)
     if city or region:
         where, args = _country_where(industry, country, None, None, "any")
         place = "addresses[1].locality" if city else "''"
@@ -317,7 +394,7 @@ async def more_places(industry: str, country: str, region: Optional[str] = None,
     if names:
         parts, args = [], []
         for name in names:
-            where, more = _country_where(name, country, region, city, "any")
+            where, more = _country_where(name, country, region, city, "any", area)
             parts.append(f"count(*) FILTER ({where})")
             args += more
         row = (await asyncio.to_thread(_country_sql, f"SELECT {', '.join(parts)} FROM {{places}} WHERE addresses[1].country = ?", [*args, country], release, country))[0]

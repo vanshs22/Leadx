@@ -51,6 +51,10 @@ def lanes_by_search() -> dict[tuple[str, str], list[str]]:
     return out
 
 
+_SWEEP = ('"{industry}" "{location}"', 'site:yelp.com "{industry}" "{location}"', 'site:facebook.com "{industry}" "{location}"',
+          'site:instagram.com "{industry}" "{location}"', 'site:linkedin.com/company "{industry}" "{location}"')
+
+
 def place(country: str, region: Optional[str], city: Optional[str]) -> str:
     name = next((n.title() for n, code in COUNTRY_NAMES.items() if code == country), country)
     region = str(region or "").removeprefix(country + "-")
@@ -222,9 +226,17 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
         return [], False
     location = place(country, region, city)
     done = await asyncio.to_thread(_done_searches, industry, location, "lane_search")
-    todo = [q for q in (template.format(domain=domain, industry=industry, location=location) for domain, template in lanes_by_search())
-            if _key(q) not in done]
     size = int(os.getenv("LEADX_SEARCH_BATCH", "40"))
+    lanes = [(template.format(domain=domain, industry=industry, location=location), city) for domain, template in lanes_by_search()]
+    from app.integrations.prod.open_data import sub_places
+    towns, zips = await sub_places(industry, country, region, city)
+    spots = [(place(country, region, t), t) for t in towns] + [(f"{place(country, region, t)} {code}", t) for t, code in zips]
+    # One search stops at about a hundred answers, so every town, neighbourhood and postcode is asked on its own.
+    # shortcut: only the plain search when each one is paid for; the sites are added with a search server of one's own.
+    sweep = [(template.format(industry=industry, location=spot), town)
+             for template in (_SWEEP if searxng_url() else _SWEEP[:1]) for spot, town in spots]
+    towns_of = dict(lanes[:size] + sweep + lanes[size:])  # the first batch of the whole place, then every spot, then the rest
+    todo = [q for q in towns_of if _key(q) not in done]
     limit = int(os.getenv("LEADX_SEARCH_MONTHLY_LIMIT", "0"))
     claimed = True
     try:
@@ -247,8 +259,9 @@ async def search_lanes(industry: str, country: str, region: Optional[str], city:
     for query, rows in zip(batch, results):
         if isinstance(rows, BaseException):
             continue
-        got = [b for b in (business(r, industry, country, region, city) for r in rows) if b]
-        lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry) and _names_town(r, city)]
+        town = towns_of[query]
+        got = [b for b in (business(r, industry, country, region, town) for r in rows) if b]
+        lists += [r["link"] for r in rows if r.get("link") and is_list_page(str(r.get("title") or ""), industry) and _names_town(r, town)]
         found += got
         await _record_global_coverage(industry, "lane_search", location, query, page_reached=1, raw_found=len(got), unique_new=0, exhausted=True, calls=0 if claimed else 1)
     if failed:
@@ -386,6 +399,32 @@ async def town_directories(industry: str, country: str, region: str, towns: list
     """The directories list businesses by town, so an order for a whole state reads its biggest towns. No search key is needed."""
     pages = await asyncio.gather(*(free_routes(industry, country, region, town, only=("directories",), budget=budget) for town in towns))
     return [row for page in pages for row in page]
+
+
+def _places_read(industry: str, source: str) -> set[str]:
+    from app.memory.supabase_client import get_supabase
+    since = (datetime.now(timezone.utc) - timedelta(days=int(os.getenv("SERPER_SEARCH_MEMORY_DAYS", "30")))).isoformat()
+    return {r["location_key"] for r in _all(lambda: get_supabase().table("global_discovery_coverage").select("location_key").match(
+        {"vertical_key": industry.strip().lower(), "source": source}).eq("exhausted", True).gte("last_run_at", since))}
+
+
+async def every_town_directory(industry: str, country: str, region: Optional[str], city: Optional[str]) -> bool:
+    """The directory pages of the next few towns and neighbourhoods inside the order's place. True while some are left."""
+    if country != "US" or not region:  # the directories are American, and their page addresses need the state
+        return False
+    from app.integrations.prod.open_data import sub_places
+    towns, _ = await sub_places(industry, country, region, city)
+    if not towns:
+        return False
+    read = await asyncio.to_thread(_places_read, industry, "route:directories")
+    todo = [t for t in towns if place(country, region, t).lower() not in read]
+    batch = todo[:int(os.getenv("LEADX_DIRECTORY_TOWNS", "5"))]
+    if not batch:
+        return False
+    await town_directories(industry, country, region, batch)
+    after = await asyncio.to_thread(_places_read, industry, "route:directories")
+    # A batch that could not be read at all would be picked again for ever: stop until the next order.
+    return len(todo) > len(batch) and any(place(country, region, t).lower() in after for t in batch)
 
 
 async def paid_connectors(industry: str, country: str, region: Optional[str], city: Optional[str]) -> list[dict]:

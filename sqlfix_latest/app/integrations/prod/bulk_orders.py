@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.integrations.prod import routes
+from app.integrations.prod import area
 from app.integrations.prod.open_data import country_places
 from app.integrations.prod.public_registers import register_places
 from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
@@ -214,31 +215,60 @@ def _save_items(order: dict, raws: list[dict]) -> None:
         _sb().table("bulk_order_items").upsert(rows[i:i + 1000], on_conflict="order_id,source_id", ignore_duplicates=True, returning="minimal").execute()
 
 
-async def _maps_places(order: dict, short: int) -> list[dict]:
+def _spent(key: dict) -> int:
+    try:
+        rows = _sb().table("global_discovery_coverage").select("calls").match(key).limit(1).execute().data or []
+    except Exception as exc:  # like the rest of the search memory: the order goes on, still held to this read's budget
+        logger.warning("search spend not read: %s", type(exc).__name__)
+        return 0
+    return int(rows[0].get("calls") or 0) if rows else 0
+
+
+async def _maps_places(order: dict, short: int, zone: Optional[area.Area] = None) -> list[dict]:
     """Serper Maps, paid and so last: only for what saved and free businesses did not cover, and only with a key."""
     from app.integrations.prod.continuous_discovery import expand_queries
-    from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES, serper_maps_exhaustive
+    from app.integrations.prod.exhaustive_discovery import COUNTRY_NAMES, _record_global_coverage, serper_maps_exhaustive
     from app.integrations.prod.key_pool import has_key
     if not await has_key("serper"):
         return []
+    from app.integrations.prod.open_data import sub_places
     country = next((name.title() for name, code in COUNTRY_NAMES.items() if code == order["country"]), order["country"])
-    location = ", ".join(x for x in (order.get("city"), order.get("region"), country) if x)
+    region, city = order.get("region"), order.get("city")
+    location = ", ".join(x for x in (city, region, country) if x)
+    towns, zips = await sub_places(order["vertical"], order["country"], region, city)
+    # The place as a whole first, then each postcode and town in it: one map search stops near 120 businesses.
+    spots = [location] + [", ".join(x for x in (town, f"{region or ''} {code}".strip(), country) if x) for town, code in zips]
+    spots += [", ".join(x for x in (town, region, country) if x) for town in towns]
+    # What one order may spend, over all its reads together: two searches for every ten businesses asked for.
+    spend = {"vertical_key": order["vertical"].strip().lower(), "source": "order_maps", "location_key": str(order["id"]).lower(), "query_key": "spend"}
+    cap = -(-order.get("requested", short) // 10) * 2
+    spent = await asyncio.to_thread(_spent, spend)
+    budget, calls, rows = min(cap - spent, -(-short // 10) * 2), 0, []
     try:
-        rows = await serper_maps_exhaustive(order["vertical"], location, expand_queries(order["vertical"]),
-                                            max_calls=-(-short // 10) * 2, country=order["country"])
+        for spot in spots:
+            if calls >= budget or len(rows) >= short:
+                break
+            words = expand_queries(order["vertical"])
+            found = await serper_maps_exhaustive(order["vertical"], spot, words if spot == location else words[:2],
+                                                 max_calls=budget - calls, country=order["country"])
+            calls += getattr(found, "contract", {}).get("calls", 0)
+            rows += found
     except Exception as exc:  # the order still gets everything the other sources found
         logger.warning("maps top-up failed for order %s: %s", order["id"], type(exc).__name__)
-        return []
+    if calls:
+        await _record_global_coverage(*spend.values(), page_reached=0, raw_found=len(rows), unique_new=0, exhausted=False, calls=calls)
     return [{"id": r.get("google_place_id") or r["fingerprint"], "source": "maps_serper", "name": r.get("name"),
              "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "address": r.get("address"),
              "city": r.get("city"), "region": r.get("state"), "source_url": r.get("website"),
              "searched": (r.get("raw_data") or {}).get("searched")} for r in rows
-            if "CLOSED" not in str(r.get("business_status") or "").upper() and _inside(order, r)]
+            if "CLOSED" not in str(r.get("business_status") or "").upper() and _inside(order, r, zone)]
 
 
-def _inside(order: dict, row: dict) -> bool:
+def _inside(order: dict, row: dict, zone: Optional[area.Area] = None) -> bool:
     """Maps also returns neighbouring towns, which a city or state order did not ask for."""
     city = (order.get("city") or "").strip().lower()
+    if city and zone:  # its boroughs and neighbourhoods are the city too
+        return zone.has(row)
     if city:
         return city == str(row.get("city") or "").lower() or city in str(row.get("address") or "").lower()
     region = str(order.get("region") or "").removeprefix(order["country"] + "-").lower()
@@ -325,9 +355,10 @@ async def _find(order: dict) -> dict:
         return {**order, **change}
     size = max(size, order["scanned"]) if order["scanned"] else size + await asyncio.to_thread(_used_before, order)
     where = (order["vertical"], order["country"], order.get("region"), order.get("city"))
+    zone = await area.resolve(order["country"], order.get("region"), order.get("city"))
 
     async def others(budget: Optional[float] = None) -> list[dict]:
-        return [r for r in await routes.free_routes(*where, **({"budget": budget} if budget else {})) if _inside(order, r)]
+        return [r for r in await routes.free_routes(*where, **({"budget": budget} if budget else {})) if _inside(order, r, zone)]
 
     async def later() -> list[dict]:
         return []
@@ -337,7 +368,7 @@ async def _find(order: dict) -> dict:
 
     async def towns(budget: Optional[float] = None) -> list[dict]:
         found = await _town_routes(order, [r.get("city") for r in await mapped_read], budget)
-        return [r for r in found if _inside(order, r)]
+        return [r for r in found if _inside(order, r, zone)]
 
     # An order's first page asks every free route, not only the map data: what they know is joined onto the same business.
     pool, extra, local = await asyncio.gather(mapped_read, later() if order["scanned"] else others(FIRST_WAIT),
@@ -353,7 +384,7 @@ async def _find(order: dict) -> dict:
     raws = _best_first(_join(page, extra, pool[size:])) if extra else page
     if done:  # then Maps, then the search lanes a batch at a time
         if waiting + len(raws) < need:
-            raws += await _maps_places(order, need - waiting - len(raws))
+            raws += await _maps_places(order, need - waiting - len(raws), zone)
         if waiting + len(raws) < need:
             raws += await routes.paid_connectors(*where)
         if waiting + len(raws) < need:
@@ -410,8 +441,9 @@ async def sweep(payload: dict) -> dict:
                                    .limit(1000).execute().data or [])
     await _town_routes(order, [r.get("city") for r in rows])  # in full: the first delivery only waited a short time for them
     await routes.paid_connectors(*where)
+    more_towns = await routes.every_town_directory(*where)
     _, more = await routes.search_lanes(*where)
-    if more:
+    if more or more_towns:
         await asyncio.to_thread(_next, order, "bulk.sweep", f"sweep:{int(time.time() * 1000)}", priority=-2)
     return {"ok": True, "status": "running" if more else "done"}
 

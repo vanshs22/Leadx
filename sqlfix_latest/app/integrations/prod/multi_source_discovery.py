@@ -332,6 +332,17 @@ async def _maps_scan(industry: str, location: str, queries: list[str], budget: i
     return out
 
 
+async def _every_spot(industry: str, location: str) -> list[str]:
+    """Every postcode, then every town and neighbourhood, of a US "City, ST", from the map data. Empty for anything else."""
+    from app.integrations.prod.open_data import sub_places
+    m = re.fullmatch(r"\s*([^,]+?)\s*,\s*([A-Za-z]{2})\s*", location or "")
+    if not m:
+        return []
+    city, state = m.group(1), m.group(2).upper()
+    towns, zips = await sub_places(industry, "US", state, city)
+    return [f"{town}, {state} {code}" for town, code in zips] + [f"{town}, {state}" for town in towns]
+
+
 async def source_maps(industry: str, location: str, queries: list[str], budget: int) -> list[dict]:
     """The location first, then (while budget remains) its suburbs and neighbouring towns: one search tops out near 120 places."""
     budget = max(0, int(budget or 0))
@@ -342,7 +353,7 @@ async def source_maps(industry: str, location: str, queries: list[str], budget: 
     if len(out) < budget:
         from app.integrations.prod.geo_subareas import sub_areas, zip_codes
         # ZIPs first: they stay inside the city the user asked for; suburbs and nearby towns come after.
-        areas = await zip_codes(location) + await sub_areas(location)
+        areas = await _every_spot(industry, location) or await zip_codes(location) + await sub_areas(location)
         step = max(1, int(os.getenv("LEADX_AREA_CONCURRENCY", "4")))
         for i in range(0, len(areas), step):
             if len(out) >= budget:

@@ -557,7 +557,10 @@ async def osm_exhaustive(industry: str, location: str) -> list[dict]:
     if not bbox:
         from app.integrations.prod.osm_fallback import discover_osm_businesses
         return await discover_osm_businesses(industry, location, limit=int(os.getenv("OSM_NOMINATIM_LIMIT", "50")))
-    tags = OSM_TAGS.get(industry.lower().replace(" ", ""), [])
+    from app.integrations.prod.industry_terms import canonical
+    word = canonical(industry)
+    word = {"plumber": "plumbing", "roofer": "roofing", "dentist": "dental"}.get(word, word)
+    tags = OSM_TAGS.get(word.replace(" ", ""), [])
     if not tags:
         tags = [("shop", "*"), ("office", "*"), ("amenity", "*")]
     out: list[dict] = []

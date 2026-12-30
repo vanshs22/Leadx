@@ -18,6 +18,7 @@ from typing import Any, Optional
 import httpx
 
 from app.integrations.prod import egress
+from app.integrations.prod.industry_terms import canonical
 
 logger = logging.getLogger("lead_engine.city_records")
 
@@ -38,7 +39,8 @@ CHICAGO = {"salon": "Hair Services", "barber": "Hair Services", "nail": "Nail Se
            "gym": "Physical Fitness", "fitness": "Physical Fitness"}
 NEW_YORK_CITY = {"contractor": "Home Improvement Contractor", "remodel": "Home Improvement Contractor", "hotel": "Hotel", "car wash": "Car Wash", "parking": "Garage & Parking Lot",
                  "tow": "Tow Truck Company", "staffing": "Employment Agency", "storage": "Self-Storage Facility", "laundry": "Industrial Laundry"}
-_BOROUGHS = {"new york": "Manhattan", "manhattan": "Manhattan", "brooklyn": "Brooklyn", "queens": "Queens", "bronx": "Bronx", "staten island": "Staten Island"}
+_ALL_BOROUGHS = ("Manhattan", "Brooklyn", "Queens", "Bronx", "Staten Island")
+_BOROUGHS = {"new york": _ALL_BOROUGHS, "new york city": _ALL_BOROUGHS, **{b.lower(): (b,) for b in _ALL_BOROUGHS}}
 
 
 def _pick(table: dict, industry: str) -> Any:
@@ -116,13 +118,38 @@ async def _new_york_state(c, industry, city, limit):
 
 
 async def _new_york_city(c, industry, city, limit):
-    kind, borough = _pick(NEW_YORK_CITY, industry), _BOROUGHS.get(city.lower())
-    if not kind or not borough:
+    kind, boroughs = _pick(NEW_YORK_CITY, industry), _BOROUGHS.get(city.lower())
+    if not kind or not boroughs:
         return []
-    rows = await _get(c, "data.cityofnewyork.us", "w7w3-xahh", where=f"license_status='Active' and business_category={_quote(kind)} and address_borough={_quote(borough)}", limit=limit)
+    wanted = ", ".join(_quote(b) for b in boroughs)
+    rows = await _get(c, "data.cityofnewyork.us", "w7w3-xahh", where=f"license_status='Active' and business_category={_quote(kind)} and address_borough in ({wanted})", limit=limit)
     return [_row("nycdcwp", r.get("license_nbr"), r.get("dba_trade_name") or r.get("business_name"),
-                 f"{r.get('address_building') or ''} {str(r.get('address_street_name') or '').title()}, {city}, NY {r.get('address_zip') or ''}",
+                 f"{r.get('address_building') or ''} {str(r.get('address_street_name') or '').title()}, {r.get('address_borough') or city}, NY {r.get('address_zip') or ''}",
                  legal_name=r.get("business_name"), phone=r.get("contact_phone"), opened_at=_date(r.get("license_creation_date"))) for r in rows]
+
+
+async def _new_york_city_plumbers(c, industry, city, limit):
+    """Every licensed master plumber, from the Department of Buildings: name, address, position, phone and email."""
+    boroughs = _BOROUGHS.get(city.lower())
+    if canonical(industry) != "plumber" or not boroughs:
+        return []
+    rows = await _get(c, "data.cityofnewyork.us", "t8hj-ruu2", where="license_type='MASTER PLUMBER' and license_status='ACTIVE'", limit=limit)
+    out: dict[str, dict] = {}
+    for r in rows:
+        name = str(r.get("business_name") or "").strip()
+        if not name or name.lower() in out:  # one business can hold several licences
+            continue
+        # A building number's first digit is the borough; without one the business is outside the city.
+        borough = {"1": "Manhattan", "2": "Bronx", "3": "Brooklyn", "4": "Queens", "5": "Staten Island"}.get(str(r.get("bin") or "")[:1])
+        if borough and borough not in boroughs:
+            continue
+        town = borough or str(r.get("license_business_city") or "").strip().title()
+        address = f"{r.get('business_house_number') or ''} {str(r.get('business_street_name') or '').title()}, {town}, {r.get('business_state') or 'NY'} {r.get('business_zip_code') or ''}"
+        holder = f"{r.get('first_name') or ''} {r.get('last_name') or ''}".strip()
+        out[name.lower()] = _row("nycdob", r.get("license_number"), name, address, city=town or None,
+                                 phone=r.get("business_phone_number"), email=str(r.get("business_email") or "").strip().lower() or None,
+                                 **({"owner_name": _title(holder), "owner_title": "Licensed master plumber"} if holder else {}))
+    return list(out.values())
 
 
 async def _chicago(c, industry, city, limit):
@@ -172,7 +199,8 @@ async def _los_angeles(c, industry, city, limit):
 
 def _datasets(city: str, state: str) -> list:
     city = city.lower()
-    return [fn for fn, ok in ((_texas, state == "TX"), (_new_york_state, state == "NY"), (_new_york_city, state == "NY" and city in _BOROUGHS), (_chicago, (city, state) == ("chicago", "IL")),
+    return [fn for fn, ok in ((_texas, state == "TX"), (_new_york_state, state == "NY"), (_new_york_city, state == "NY" and city in _BOROUGHS),
+                              (_new_york_city_plumbers, state == "NY" and city in _BOROUGHS), (_chicago, (city, state) == ("chicago", "IL")),
                               (_san_francisco, (city, state) == ("san francisco", "CA")), (_los_angeles, (city, state) == ("los angeles", "CA"))) if ok]
 
 
