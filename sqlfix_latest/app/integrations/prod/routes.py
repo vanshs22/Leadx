@@ -403,6 +403,7 @@ async def free_routes(industry: str, country: str, region: Optional[str], city: 
             rows += [{"id": r.get("fingerprint") or f"{r.get('name')}|{r.get('address')}", "source": _sources(r)[0], "found_in": _sources(r), "name": r.get("name"),
                       "phone": r.get("phone_e164") or r.get("phone"), "website": r.get("website"), "email": r.get("email"), "address": r.get("address"),
                       "city": r.get("city"), "region": r.get("state") or region, "owner_name": r.get("owner_name"), "owner_title": r.get("owner_title"),
+                      "email_filed": r.get("email_filed"),
                       "source_url": r.get("source_url"), "socials": list((r.get("social_links") or {}).values())} for r in got]
     except Exception as exc:  # the order still gets everything the other routes found
         logger.warning("free routes failed: %s", type(exc).__name__)

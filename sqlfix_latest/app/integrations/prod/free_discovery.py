@@ -103,9 +103,12 @@ def _row(raw: dict, industry: str, location: str, sub: str) -> Optional[dict]:
     if email:
         dom = extract_domain(row.get("website") or "") or ""
         ok = _email_ok(email, dom)[0]
-        belongs = ok and _email_belongs(email, dom, row.get("name") or "")  # a directory/Overture address of another business is kept as a candidate but never primary
+        filed = normalize_email(raw.get("email_filed")) == email  # a licence register: the business filed it itself
+        belongs = ok and (filed or _email_belongs(email, dom, row.get("name") or ""))  # a directory/Overture address of another business is kept as a candidate but never primary
         cc.add(row, "email", email, sub, 0.5, identity=belongs)
         if ok and belongs:
+            if filed:
+                row["email_filed"] = email
             row["email"] = email
             row["email_source"] = sub
     socials = {}

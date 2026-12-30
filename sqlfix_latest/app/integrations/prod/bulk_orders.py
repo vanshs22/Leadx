@@ -82,7 +82,8 @@ def to_lead(raw: dict, vertical: str, country: str) -> Optional[dict]:
     if domain and any(domain == h or domain.endswith("." + h) for h in _SHARED_HOSTS):
         domain = None
     email = normalize_email(raw.get("email"))
-    if email and not (_DB_EMAIL.fullmatch(email) and _email_ok(email, domain or "")[0] and _email_belongs(email, domain, name)):
+    if email and not (_DB_EMAIL.fullmatch(email) and _email_ok(email, domain or "")[0]
+                      and (raw.get("email_filed") == email or _email_belongs(email, domain, name))):
         email = None  # often a directory's or another company's address
     region = str(raw.get("region") or "").removeprefix(country + "-") or None
     clean = {k: str(raw[k]).replace("\x00", "").strip() for k in ("street", "city", "postcode") if raw.get(k)}
@@ -188,7 +189,7 @@ def _join(page: list[dict], extra: list[dict], rest: list[dict] = []) -> list[di
             add(row)
             continue
         found[id(match)].extend(sources)
-        for key in ("phone", "website", "email", "socials"):
+        for key in ("phone", "website", "email", "email_filed", "socials"):
             if not match.get(key) and row.get(key):
                 match[key] = row[key]
         if not match.get("owner_name") and row.get("owner_name"):

@@ -128,6 +128,21 @@ async def _new_york_city(c, industry, city, limit):
                  legal_name=r.get("business_name"), phone=r.get("contact_phone"), opened_at=_date(r.get("license_creation_date"))) for r in rows]
 
 
+# Mail companies: an address there says nothing about the business's own website.
+_MAILBOXES = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "live.com", "msn.com", "me.com", "optonline.net", "optimum.net",
+              "optline.net", "verizon.net", "att.net", "earthlink.net", "rcn.com", "comcast.net", "nyc.rr.com", "protonmail.com", "ymail.com"}
+
+
+def _filed(value: Any) -> dict:
+    """The address a licence holder filed is theirs, whatever it is called. One on a domain of its own also names the website."""
+    email = str(value or "").strip().lower()
+    if email.count("@") != 1:
+        return {}
+    domain = email.rsplit("@", 1)[1]
+    own = "." in domain and re.fullmatch(r"[a-z0-9.-]+", domain) and domain not in _MAILBOXES
+    return {"email": email, "email_filed": email, **({"website": f"https://{domain}"} if own else {})}
+
+
 async def _new_york_city_plumbers(c, industry, city, limit):
     """Every licensed master plumber, from the Department of Buildings: name, address, position, phone and email."""
     boroughs = _BOROUGHS.get(city.lower())
@@ -147,7 +162,7 @@ async def _new_york_city_plumbers(c, industry, city, limit):
         address = f"{r.get('business_house_number') or ''} {str(r.get('business_street_name') or '').title()}, {town}, {r.get('business_state') or 'NY'} {r.get('business_zip_code') or ''}"
         holder = f"{r.get('first_name') or ''} {r.get('last_name') or ''}".strip()
         out[name.lower()] = _row("nycdob", r.get("license_number"), name, address, city=town or None,
-                                 phone=r.get("business_phone_number"), email=str(r.get("business_email") or "").strip().lower() or None,
+                                 phone=r.get("business_phone_number"), **_filed(r.get("business_email")),
                                  **({"owner_name": _title(holder), "owner_title": "Licensed master plumber"} if holder else {}))
     return list(out.values())
 

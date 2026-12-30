@@ -156,3 +156,14 @@ def test_a_business_found_without_a_website_is_given_its_own(monkeypatch):
     rows = [{"name": "Pipe Pros", "website": None}, {"name": "Nobody", "website": None}, {"name": "Has One", "website": "https://a.example"}]
     asyncio.run(routes._find_websites(rows))
     assert [r["website"] for r in rows] == ["https://pipepros.com", None, "https://a.example"]
+
+
+def test_the_address_a_licence_holder_filed_is_kept():
+    gmail = {"id": "nycdob:1", "name": "Ideal Plumbing", "source": "city_records", **city_records._filed("JSmith77@Gmail.com")}
+    assert "website" not in gmail and bulk_orders.to_lead(gmail, "plumber", "US")["email"] == "jsmith77@gmail.com"
+    own = city_records._filed("office@kordun.nyc")
+    assert own["website"] == "https://kordun.nyc" and bulk_orders.to_lead({"id": "2", "name": "Kordun Corp", **own}, "plumber", "US")["email"] == "office@kordun.nyc"
+    # The same address found by a search, not filed by the business, is still not trusted.
+    assert bulk_orders.to_lead({"id": "3", "name": "Ideal Plumbing", "email": "jsmith77@gmail.com"}, "plumber", "US")["email"] is None
+    joined = bulk_orders._join([{"id": "m", "name": "Ideal Plumbing", "phone": "7185550100", "source": "overture"}], [{**gmail, "phone": "7185550100"}])
+    assert bulk_orders.to_lead(joined[0], "plumber", "US")["email"] == "jsmith77@gmail.com"
