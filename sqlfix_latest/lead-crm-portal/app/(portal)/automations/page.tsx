@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { crm } from "@/lib/api";
+import { crm, crmWork } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { useLiveLoader } from "@/lib/live";
@@ -63,6 +63,16 @@ export default function AutomationsPage() {
   async function remove(row: any) { if (!window.confirm(`Delete ${row.name || "this automation"}?`)) return; setBusy(true); setMutationError(null); try { await crm.deleteAutomation(tid, row.id); setMessage("Automation deleted"); await load(); } catch (e) { setMutationError(e); } finally { setBusy(false); } }
   async function inspectRuns(row: any) { setMutationError(null); try { const result: any = await crm.automationRuns(tid, row.id); const latest = result.runs?.[0]; setRows((current) => current.map((item) => item.id === row.id ? { ...item, last_run_status: latest?.status, last_error: latest?.error, next_execution: result.next_execution } : item)); } catch (e) { setMutationError(e); } }
 
+  async function testRun(row: any) {
+    setMutationError(null); setMessage("");
+    const id = window.prompt("Test on which lead? Paste the end of its page address (the lead id).")?.trim();
+    if (!id) return;
+    try {
+      const r = await crmWork.testAutomation(tid, row.id, id);
+      setMessage(r.matched ? `For ${r.lead || "this lead"} it would: ${r.would_run.map(humanize).join(", ")}. Nothing was done.` : `It would not run for ${r.lead || "this lead"}: ${r.failed.join(", ")}`);
+    } catch (e) { setMutationError(e); }
+  }
+
   const selectedTemplate = TEMPLATES[template];
   const enabledCount = rows.filter((r) => r.enabled).length;
   const messageTone = /fail|could not/i.test(message) ? "notice-danger" : "notice-success";
@@ -114,6 +124,7 @@ export default function AutomationsPage() {
                   </div>
                   <button type="button" aria-label={`${row.enabled ? "Pause" : "Enable"} automation ${row.name || "unnamed"}`} disabled={busy} onClick={() => void toggle(row)} className="btn-secondary btn-sm">{row.enabled ? "Pause" : "Enable"}</button>
                   <button type="button" aria-label={`Inspect runs for ${row.name || "unnamed"}`} disabled={busy} onClick={() => void inspectRuns(row)} className="btn-ghost btn-sm">Status</button>
+                  <button type="button" aria-label={`Test ${row.name || "unnamed"} on a lead`} disabled={busy} onClick={() => void testRun(row)} className="btn-ghost btn-sm">Test</button>
                   <button type="button" aria-label={`Delete automation ${row.name || "unnamed"}`} disabled={busy} onClick={() => void remove(row)} className="btn-ghost btn-sm text-rust-700 dark:text-rust-300">Delete</button>
                 </div>
                 <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">

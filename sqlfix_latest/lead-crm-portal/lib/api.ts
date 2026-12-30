@@ -1299,6 +1299,23 @@ export async function whenReady<T extends { status: string }>(ask: () => Promise
   throw new Error("Counting took too long. Try again in a minute.");
 }
 
+export interface RoutingRule { state: string; city: string; trade: string; source: string; tier: string; to: string[]; max_open: number; backup: string }
+export interface LeadField { id: string; field_key: string; label: string; field_type: string; options: string[] }
+export interface SourceResult { source: string; leads: number; replied: number; meetings: number; won: number; revenue: number }
+export const crmWork = {
+  routing: (tenantId: string) => api<{ rules: RoutingRule[]; digest: string; teammates: string[] }>(`/crm/${tenantId}/routing`, { cache: "no-store" }),
+  saveRouting: (tenantId: string, body: { rules: RoutingRule[]; digest: string }) => api<{ ok: boolean }>(`/crm/${tenantId}/routing`, { method: "PUT", body: JSON.stringify(body) }),
+  fields: (tenantId: string) => api<{ fields: LeadField[] }>(`/crm/${tenantId}/lead-fields`, { cache: "no-store" }),
+  addField: (tenantId: string, body: { label: string; field_type: string; options: string[] }) => api<{ ok: boolean }>(`/crm/${tenantId}/lead-fields`, { method: "POST", body: JSON.stringify(body) }),
+  removeField: (tenantId: string, id: string) => api<{ ok: boolean }>(`/crm/${tenantId}/lead-fields/${id}`, { method: "DELETE" }),
+  bulkUpdate: (tenantId: string, body: { assignment_ids: string[]; assigned_to?: string; priority?: string; add_tag?: string }) =>
+    api<{ ok: boolean; updated: number }>(`/crm/${tenantId}/leads/bulk-update`, { method: "POST", body: JSON.stringify(body) }),
+  message: (tenantId: string, assignmentId: string, body: { channel: string; body: string }) => api<{ ok: boolean; title: string }>(`/crm/${tenantId}/leads/${assignmentId}/message`, { method: "POST", body: JSON.stringify(body) }),
+  bySource: (tenantId: string) => api<{ sources: SourceResult[] }>(`/crm/${tenantId}/reports/by-source`, { cache: "no-store" }),
+  testAutomation: (tenantId: string, id: string, assignment_id: string) =>
+    api<{ matched: boolean; failed: string[]; would_run: string[]; lead: string | null }>(`/crm/${tenantId}/automations/${id}/test`, { method: "POST", body: JSON.stringify({ assignment_id }) }),
+};
+
 export interface CalendarItem { id: string; assignment_id: string | null; title: string; due_at: string; booking: boolean; lead: string | null; ref?: string | null; ends_at?: string | null }
 export interface MeetingType { id: string; active: boolean; title: string; minutes: number; path: string }
 export interface BookingSetup { items: MeetingType[]; calendars: { id: string; name: string; provider: string; error?: string | null }[]; feed_path: string }

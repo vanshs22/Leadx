@@ -256,6 +256,32 @@ def delete_automation(tenant_id: UUID, workflow_id: UUID, ctx: TenantContext = D
     return {"ok": True, "deleted": wid, "authoritative": True}
 
 
+class AutomationTest(BaseModel):
+    assignment_id: UUID
+
+
+@router.post("/{tenant_id}/automations/{workflow_id}/test")
+def test_automation(tenant_id: UUID, workflow_id: UUID, req: AutomationTest, ctx: TenantContext = Depends(require_tenant)):
+    """What this automation would do for one lead. Nothing is queued, sent or changed."""
+    assert_tenant_match(ctx, tenant_id)
+    from app.integrations.prod.automation_engine import _match
+    sb, tid = _sb(), str(tenant_id)
+    flow = sb.table("workflow_definitions").select("graph,trigger_type").eq("id", str(workflow_id)).eq("tenant_id", tid).limit(1).execute().data or []
+    lead = sb.table("lead_assignments").select("id,lead_id,tier,status,priority").eq("id", str(req.assignment_id)).eq("tenant_id", tid).limit(1).execute().data or []
+    if not flow or not lead:
+        raise HTTPException(404, "automation or lead not found")
+    graph = flow[0].get("graph") or {}
+    name = sb.table("leads_global").select("name").eq("id", lead[0]["lead_id"]).limit(1).execute().data or []
+    payload = {**lead[0], "assignment_id": lead[0]["id"]}
+    trigger = graph.get("trigger") or {}
+    # Conditions on things only a real event carries (a reply's score, say) cannot be judged here, and are listed.
+    known = [c for c in trigger.get("conditions") or [] if c.get("field") in payload]
+    unknown = [f"{c.get('field')} (only known when it really happens)" for c in trigger.get("conditions") or [] if c.get("field") not in payload]
+    failed = [f"{c.get('field')} {c.get('op', 'eq')} {c.get('value')}" for c in known if not _match({"conditions": [c]}, {"payload": payload})]
+    return {"matched": not failed, "failed": failed, "unjudged": unknown, "lead": name[0].get("name") if name else None,
+            "would_run": [str(a.get("type")) for a in graph.get("actions") or []]}
+
+
 @router.get("/{tenant_id}/automations/{workflow_id}/runs")
 def automation_runs(tenant_id: UUID, workflow_id: UUID, limit: int = Query(50, ge=1, le=200), ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)

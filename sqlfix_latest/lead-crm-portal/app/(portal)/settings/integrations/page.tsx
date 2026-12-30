@@ -18,6 +18,7 @@ const BYOK_FIELDS: Record<string, Record<string, string>> = {
   apollo: { api_key: "" }, hunter: { api_key: "" }, peopledatalabs: { api_key: "" }, fullenrich: { api_key: "" }, google_places: { api_key: "" },
   hubspot: { access_token: "" }, salesforce: { access_token: "", instance_url: "https://your-domain.my.salesforce.com" },
   pipedrive: { api_key: "" }, close: { api_key: "" }, calcom: { api_key: "" }, notion: { api_key: "" }, airtable: { api_key: "" }, asana: { api_key: "" }, clickup: { api_key: "" }, linear: { api_key: "" },
+  twilio: { account_sid: "", auth_token: "", from_number: "", whatsapp_from: "", my_phone: "" },
   caldav: { url: "https://caldav.example.com/calendars/you/calendar/", username: "", password: "" }, ics: { url: "" },
   webhook: { url: "https://example.com/webhook", secret: "" }, zapier: { url: "https://hooks.zapier.com/..." }, make: { url: "https://hook.us1.make.com/..." }, n8n: { url: "https://example.com/webhook" }, generic_http: { url: "https://api.example.com/health", headers: "{}" },
 };

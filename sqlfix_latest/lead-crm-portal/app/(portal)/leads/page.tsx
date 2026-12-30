@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { crm, crmTools, LeadCard } from "@/lib/api";
+import { crmWork, crm, crmTools, LeadCard } from "@/lib/api";
 import { getTenantId, getTenantUserId } from "@/lib/tenant";
 import { useCrmChange } from "@/lib/crmRealtime";
 import { TierBadge, StagePill } from "@/components/leads/TierBadge";
@@ -273,6 +273,15 @@ export default function LeadsPage() {
    * /leads/{assignment} (crm.updateLead), merging into each lead's existing
    * tags rather than replacing them.
    */
+  async function bulkSet(field: "assigned_to" | "priority", question: string) {
+    const value = window.prompt(question);
+    if (value === null) return;
+    setTagBusy(true);
+    try { const r = await crmWork.bulkUpdate(getTenantId(), { assignment_ids: [...selected], [field]: value.trim().toLowerCase() }); setMsg(`Updated ${r.updated} lead(s)`); load(); }
+    catch (caught) { setMsg(caught instanceof Error ? caught.message : "Could not update."); }
+    finally { setTagBusy(false); }
+  }
+
   async function addTagToSelected() {
     const tag = window.prompt("Tag to add to the selected leads")?.trim();
     if (!tag) return;
@@ -593,6 +602,8 @@ export default function LeadsPage() {
           { label: "Enroll in sequence", onClick: () => setSeqOpen(true) },
           { label: "Add tag…", onClick: addTagToSelected, disabled: tagBusy },
           { label: "Ask a question", onClick: () => setAskOpen(true) },
+          { label: "Assign…", onClick: () => void bulkSet("assigned_to", "Teammate's email (leave empty to unassign)"), disabled: tagBusy },
+          { label: "Priority…", onClick: () => void bulkSet("priority", "Priority: low, medium, high or urgent"), disabled: tagBusy },
         ]}
       />
     </div>

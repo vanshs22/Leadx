@@ -552,6 +552,18 @@
           "probe": "SELECT count(*) FROM public.api_key_pool WHERE NOT (provider IN ( 'serper','firecrawl','anthropic','gemini','groq','openai','resend','linkedin_scraper','linkedin','instagram', 'twilio','vapi','scrapingbee','bright_data','brevo','hunter','prospeo','millionverifier','zerobounce','neverbounce', 'outscraper','dataforseo','apollo','lusha','coresignal','crunchbase','peopledatalabs','fullenrich','google_places'));"
         }
       ]
+    },
+    "20261231000600_leadx_routing.sql": {
+      "existing_data": "unreviewed: 1 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.custom_field_defs ADD CONSTRAINT custom_field_defs_entity_type_check CHECK (entity_type IN ('company','contact','deal','lead'));",
+          "probe": "SELECT count(*) FROM public.custom_field_defs WHERE NOT (entity_type IN ('company','contact','deal','lead'));"
+        }
+      ]
     }
   },
   "limitations": [

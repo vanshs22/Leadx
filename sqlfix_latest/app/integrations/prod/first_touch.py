@@ -7,11 +7,14 @@ from __future__ import annotations
 from app.services.aio import aexec, to_async
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Optional
+from xml.sax.saxutils import escape
 
 import httpx
 
+from app.integrations.prod.calls import number
 from app.memory.supabase_client import get_supabase
 
 logger = logging.getLogger("lead_engine.first_touch")
@@ -66,6 +69,24 @@ async def send_sms_twilio(to: str, body: str, from_number: Optional[str] = None)
             return {"ok": False, "error": r.text[:300]}
         data = r.json()
         return {"ok": True, "provider_id": data.get("sid"), "provider": "twilio"}
+
+
+def send_from_account(cfg: dict, channel: str, to: str, body: str) -> str:
+    """Returns Twilio's id. Raises with Twilio's own reason. Blocking."""
+    sid, token = str(cfg.get("account_sid") or ""), str(cfg.get("auth_token") or "")
+    if not re.fullmatch(r"AC[0-9a-fA-F]{32}", sid) or not token:
+        raise ValueError("Connect Twilio first (account SID and auth token)")
+    to = number(to)
+    if channel == "call":  # ring the salesperson, then join the lead
+        kind, data = "Calls", {"To": number(cfg.get("my_phone")), "From": number(cfg.get("from_number")), "Twiml": f"<Response><Dial>{escape(to)}</Dial></Response>"}
+    elif channel == "whatsapp":
+        kind, data = "Messages", {"To": f"whatsapp:{to}", "From": f"whatsapp:{number(cfg.get('whatsapp_from'))}", "Body": body}
+    else:
+        kind, data = "Messages", {"To": to, "From": number(cfg.get("from_number")), "Body": body}
+    r = httpx.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/{kind}.json", data=data, auth=(sid, token), timeout=20)
+    if r.status_code >= 300:
+        raise ValueError(str(r.json().get("message") or f"Twilio refused ({r.status_code})")[:200])
+    return str(r.json().get("sid") or "")
 
 
 async def start_vapi_call(

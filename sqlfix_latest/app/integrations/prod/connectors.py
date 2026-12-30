@@ -44,6 +44,7 @@ PROVIDERS = {
     **{key: {"name": name, "purpose": "Your own account, used for your leads before ours", "auth": "byok", "category": "data"}
        for key, name in (("apollo", "Apollo"), ("hunter", "Hunter"), ("peopledatalabs", "People Data Labs"),
                          ("fullenrich", "FullEnrich"), ("google_places", "Google Places"))},
+    "twilio": {"name": "Twilio", "purpose": "Text, WhatsApp and call your leads", "auth": "byok", "category": "calls"},
     "caldav": {"name": "CalDAV (Apple, Fastmail, Nextcloud)", "purpose": "Calendar / scheduling", "auth": "byok", "category": "productivity"},
     "ics": {"name": "Calendar link (ICS)", "purpose": "Read busy times from a calendar's secret address", "auth": "byok", "category": "productivity"},
     "calcom": {"name": "Cal.com", "purpose": "Scheduling", "auth": "api_key_or_oauth", "category": "scheduling"},
@@ -452,6 +453,10 @@ async def test_connection(row: dict) -> dict:
         if provider == "slack" and cfg.get("webhook_url"):
             sent = await asyncio.to_thread(post_slack, cfg, "Acelune is connected to this channel.")
             return {"ok": sent, **({"message": "Sent a test message"} if sent else {"error": "Slack refused the webhook address"})}
+        if provider == "twilio":
+            r = await asyncio.to_thread(httpx.get, f"https://api.twilio.com/2010-04-01/Accounts/{quote(str(cfg.get('account_sid') or ''), safe='')}.json",
+                                        auth=(str(cfg.get("account_sid") or ""), str(cfg.get("auth_token") or "")), timeout=12)
+            return {"ok": r.status_code == 200, **({"message": "Signed in to Twilio"} if r.status_code == 200 else {"error": "Twilio refused the account"})}
         if provider in ("caldav", "ics"):
             now = datetime.now(timezone.utc)
             found = await asyncio.to_thread(calendar_busy, row, now, now.replace(year=now.year + 1), "UTC")

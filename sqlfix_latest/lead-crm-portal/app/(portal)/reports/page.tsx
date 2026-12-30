@@ -12,6 +12,7 @@ import { Icon } from "@/components/ui/Icon";
 import { FreshnessNote } from "@/components/ui/SurfaceMeta";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { BySource } from "@/components/reports/BySource";
 
 const TierDonut = dynamic(() => import("@/components/charts/TierDonut").then((m) => m.TierDonut), { ssr: false, loading: () => <div className="skeleton h-12 w-full rounded-lg" /> });
 
@@ -107,6 +108,8 @@ export default function ReportsPage() {
         <StatCard label="With booking" value={num(data.with_booking)} />
         <StatCard label="Avg score" value={num(data.avg_score)} />
       </StatGrid>
+
+      <BySource />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Quality mix" description="Lead tiers in this workspace." bodyClassName="panel-body flex flex-col items-center gap-5">

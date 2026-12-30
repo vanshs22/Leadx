@@ -231,6 +231,13 @@ async def _csv_import(payload: dict) -> dict:
     )
 
 
+@register("digest.send")
+async def _digest_send(payload: dict) -> dict:
+    from app.api.prod.crm_tools_api import send_digests
+
+    return {"sent": await send_digests()}
+
+
 @register("bookings.remind")
 async def _bookings_remind(payload: dict) -> dict:
     from app.api.prod.booking_pages_api import send_reminders

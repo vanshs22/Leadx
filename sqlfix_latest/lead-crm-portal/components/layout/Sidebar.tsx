@@ -16,7 +16,7 @@ const GROUPS = [
   { title: "CRM", items: [["/leads", "Leads", "leads"], ["/companies", "Accounts", "clients"], ["/contacts", "Contacts", "team"], ["/duplicates", "Duplicates", "health"], ["/deals", "Deals", "deal"], ["/pipeline", "Lead lifecycle", "pipeline"]] },
   { title: "Engage", items: [["/sequences", "Sequences", "sequence"], ["/automations", "Automations", "automation"], ["/plays", "Plays", "growth"], ["/compose", "Write email", "compose"], ["/replies", "Replies", "reply"], ["/activities", "Activity", "activity"]] },
   { title: "Measure", items: [["/reports", "Reports", "report"], ["/revenue", "Revenue", "revenue"], ["/reports/deals", "Deal revenue", "deal"], ["/fetching", "Fetching", "health"], ["/logs", "Logs", "job"]] },
-  { title: "Settings", items: [["/team", "Team", "team"], ["/settings/integrations", "Integrations", "integration"], ["/settings/billing", "Billing", "billing"], ["/settings", "Workspace settings", "settings"], ["/docs", "Help", "report"]] },
+  { title: "Settings", items: [["/team", "Team", "team"], ["/settings/integrations", "Integrations", "integration"], ["/settings/routing", "Routing and fields", "settings"], ["/settings/billing", "Billing", "billing"], ["/settings", "Workspace settings", "settings"], ["/docs", "Help", "report"]] },
 ] as const;
 
 function isActive(path: string | null, href: string) {
