@@ -66,7 +66,8 @@ function LeadRow({lead, selected, changed, toggle, onPreview}: {lead:any; select
   const opportunity = lead.opportunity_score_overall ?? lead.opportunity_score;
   const evidence: string[] = Array.isArray(lead.opportunity_evidence) ? lead.opportunity_evidence : [];
   const why = evidence[0] || lead.pitch_line || lead.talking_points;
-  const provider = Array.isArray(lead.sources_hit) ? lead.sources_hit.slice(0, 2).join(", ") : lead.source;
+  const found = Array.isArray(lead.sources_hit) ? lead.sources_hit : String(lead.source || "").split("+").filter(Boolean);
+  const provider = found.length > 1 ? `seen in ${found.length} sources` : found[0];
   const updated = leadUpdated(lead);
   const isSelected = selected.has(id);
   return (
