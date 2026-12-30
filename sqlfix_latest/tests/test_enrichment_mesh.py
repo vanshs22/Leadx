@@ -39,8 +39,8 @@ def test_paid_connectors_are_opt_in(monkeypatch):
 
 
 def test_connector_requires_explicit_endpoint(monkeypatch):
-    monkeypatch.setenv("APOLLO_API_KEY", "dummy")
-    # No explicit LEADX_PROVIDER_APOLLO_URL means the generic connector must not guess an endpoint.
+    monkeypatch.setenv("ZOOMINFO_API_KEY", "dummy")
+    # No explicit LEADX_PROVIDER_ZOOMINFO_URL means the generic connector must not guess an endpoint.
     out = asyncio.run(enrich_with_paid_connectors({"website":"https://example.com"}, ["email"], max_providers=5))
     assert out["providers_attempted"] == []
 

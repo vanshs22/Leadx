@@ -10,6 +10,7 @@ from typing import Any
 
 from app.integrations.prod.enricher import _email_belongs, enrich_batch
 from app.integrations.prod.enrichment_mesh import (
+    NATIVE_PROVIDERS,
     _provider_endpoint,
     configured_enrichment_providers,
     enrich_intelligent,
@@ -198,7 +199,7 @@ async def _paid_pass(lead: dict, *, execution_context: ProviderExecutionContext 
         merged["enrichment_mesh_audit"] = audit
         return merged
     configured = configured_enrichment_providers()
-    credential_available = any(_provider_endpoint(spec.name) for spec in configured)
+    credential_available = any(spec.name in NATIVE_PROVIDERS or _provider_endpoint(spec.name) for spec in configured)
     if execution_context is not None and execution_context.budget_remaining is not None:
         quota_source = execution_context.budget_remaining
     else:

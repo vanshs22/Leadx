@@ -29,6 +29,7 @@ _DIRECT = frozenset({
     "google.serper.dev", "api.serper.dev", "api.firecrawl.dev", "api.apollo.io", "api.hunter.io", "data.decodo.com",
     "places.googleapis.com", "maps.googleapis.com", "places-api.foursquare.com", "api.foursquare.com", "lookups.twilio.com",
     "api.company-information.service.gov.uk", "api.groq.com", "api.openai.com", "api.anthropic.com", "geonix.com",
+    "api.peopledatalabs.com", "app.fullenrich.com",
     "overturemaps-us-west-2.s3.us-west-2.amazonaws.com", "stac.overturemaps.org", "download.geofabrik.de",
     "data.commoncrawl.org", "index.commoncrawl.org",
 })

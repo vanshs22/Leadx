@@ -85,7 +85,7 @@ def _provider_policy_snapshot() -> dict:
     try:
         from app.integrations.prod.enrichment_mesh import enrichment_provider_catalog
 
-        for provider in enrichment_provider_catalog():
+        for provider in (p for p in enrichment_provider_catalog() if p.get("connected", True)):
             configured = bool(provider.get("configured"))
             paid_providers.append({
                 "name": str(provider.get("name") or "unknown")[:80],

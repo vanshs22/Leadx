@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 from urllib.parse import urljoin, urlparse
 
-from app.integrations.prod import egress
+from app.integrations.prod import data_keys, egress, paid_adapters
 from app.integrations.prod.enricher import fetch_scrapling, fetch_crawl4ai, home_allowed, _parse_content, _merge_parsed
 from app.integrations.prod.net_safety import assert_public_url
 from app.integrations.prod.utils import extract_domain, extract_emails, extract_phones, is_valid_email, normalize_phone
@@ -154,7 +154,9 @@ PAID_PROVIDER_CATALOG: tuple[EnrichmentProviderSpec, ...] = tuple(
 def enrichment_provider_catalog() -> list[dict[str, Any]]:
     return [
         {"name": p.name, "mode": p.mode, "capabilities": list(p.capabilities), "env_key": p.env_key,
-         "configured": bool(p.env_key and os.getenv(p.env_key)), "cost": p.cost, "regions": list(p.regions), "notes": p.notes}
+         "configured": bool(p.env_key and os.getenv(p.env_key)), "cost": p.cost, "regions": list(p.regions), "notes": p.notes,
+         # Screens list only these: a name with no connection behind it would be a promise we cannot keep.
+         "connected": p.name in NATIVE_PROVIDERS or bool(_provider_endpoint(p.name))}
         for p in PAID_PROVIDER_CATALOG
     ]
 
@@ -289,7 +291,7 @@ def _provider_endpoint(name: str) -> str | None:
 
 
 async def _native_apollo(lead: dict[str, Any], fields: list[str]) -> dict[str, Any]:
-    key = os.getenv("APOLLO_API_KEY")
+    key = data_keys.key("APOLLO_API_KEY")
     if not key:
         return {}
     import httpx
@@ -352,7 +354,7 @@ async def _native_apollo(lead: dict[str, Any], fields: list[str]) -> dict[str, A
 
 
 async def _native_hunter(lead: dict[str, Any], fields: list[str]) -> dict[str, Any]:
-    key = os.getenv("HUNTER_API_KEY")
+    key = data_keys.key("HUNTER_API_KEY")
     if not key:
         return {}
     import httpx
@@ -362,7 +364,6 @@ async def _native_hunter(lead: dict[str, Any], fields: list[str]) -> dict[str, A
         if domain and (set(fields) & {"email", "owner_name", "phone", "industry", "employee_count"}):
             r = await client.get("https://api.hunter.io/v2/domain-search", params={"domain": domain, "api_key": key, "limit": 10, "offset": 0})
             if r.status_code < 400 and r.content:
-                from app.integrations.prod import data_keys
                 await asyncio.to_thread(data_keys.used, "hunter")
                 data = (r.json() or {}).get("data") or {}
                 emails = data.get("emails") or []
@@ -394,7 +395,7 @@ async def _native_hunter(lead: dict[str, Any], fields: list[str]) -> dict[str, A
 
 
 async def _native_serper(lead: dict[str, Any], fields: list[str]) -> dict[str, Any]:
-    key = os.getenv("SERPER_API_KEY")
+    key = data_keys.key("SERPER_API_KEY")
     if not key:
         return {}
     name = str(lead.get("name") or "").strip()
@@ -465,6 +466,17 @@ async def _generic_connector(spec: EnrichmentProviderSpec, lead: dict[str, Any],
         return data if isinstance(data, dict) else {}
 
     return await execute_provider(spec.name, _request, context=execution_context, timeout_s=45)
+
+
+# name -> (key variable, function, expected hit rate, confidence, seconds allowed)
+NATIVE_PROVIDERS: dict[str, tuple] = {
+    "apollo": ("APOLLO_API_KEY", lambda lead, fields: _native_apollo(lead, fields), 0.38, 0.78, 45),
+    "hunter": ("HUNTER_API_KEY", lambda lead, fields: _native_hunter(lead, fields), 0.36, 0.78, 45),
+    "peopledatalabs": ("PDL_API_KEY", paid_adapters.peopledatalabs, 0.34, 0.78, 45),
+    "google_places": ("GOOGLE_PLACES_API_KEY", paid_adapters.google_places, 0.33, 0.8, 30),
+    "fullenrich": ("FULLENRICH_API_KEY", paid_adapters.fullenrich, 0.30, 0.82, 130),  # it answers in one to two minutes
+    "serper": ("SERPER_API_KEY", lambda lead, fields: _native_serper(lead, fields), 0.40, 0.64, 45),
+}
 
 
 def _merge_provider_fields(
@@ -546,7 +558,7 @@ async def enrich_with_free_mesh(lead: dict[str, Any], *, use_crawl4ai: bool = Tr
 
 async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *, max_providers: int = 20,
                                       execution_context: ProviderExecutionContext | None = None) -> dict[str, Any]:
-    """Paid stage: Serper web research, native Apollo/Hunter, then opt-in connectors.
+    """Paid stage: the providers this code talks to (a key is enough), then connectors with their own address.
 
     Providers run in learned order (expected hits per credit), skip fields they already missed for this lead
     (negative cache), stop at the run's credit cap, and every attempt lands in the spend ledger.
@@ -568,16 +580,12 @@ async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *
     # (audit name, provider name, env key or None, prior hit rate, cost, caller)
     # Priors keep the historical order (serper, apollo, hunter, then the catalog) until real hit rates exist.
     candidates: list[dict[str, Any]] = []
-    if os.getenv("SERPER_API_KEY") and _provider_endpoint("serper"):
-        candidates.append({"name": "serper_enrichment", "prior": 0.40, "cost": 0.3, "conf": 0.64,
-                           "call": lambda m: _native_serper(work, m), "native": True})
-    for name, fn, prior in (("apollo", _native_apollo, 0.38), ("hunter", _native_hunter, 0.36)):
-        key = os.getenv("APOLLO_API_KEY" if name == "apollo" else "HUNTER_API_KEY")
-        if key and _provider_endpoint(name):
-            candidates.append({"name": name, "prior": prior, "cost": 1.0, "conf": 0.78,
-                               "call": (lambda m, _fn=fn: _fn(work, m)), "native": True})
-    generic = [p for p in configured_enrichment_providers()
-               if _provider_endpoint(p.name) and p.name not in {"apollo", "hunter", "serper"}]
+    for name, (env, fn, prior, confidence, seconds) in NATIVE_PROVIDERS.items():
+        if os.getenv(env):
+            serper = name == "serper"
+            candidates.append({"name": "serper_enrichment" if serper else name, "prior": prior, "cost": 0.3 if serper else 1.0,
+                               "conf": confidence, "seconds": seconds, "call": (lambda m, _fn=fn: _fn(work, m)), "native": True})
+    generic = [p for p in configured_enrichment_providers() if _provider_endpoint(p.name) and p.name not in NATIVE_PROVIDERS]
     for spec in sorted(generic, key=lambda p: (getattr(p, "cost", 1.0), p.name))[:max_providers]:
         candidates.append({"name": spec.name, "prior": 0.30, "cost": float(getattr(spec, "cost", 1.0) or 1.0), "conf": 0.72,
                            "call": (lambda m, _s=spec: _generic_connector(_s, work, m, execution_context=execution_context)), "native": False})
@@ -600,7 +608,7 @@ async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *
             continue
         t0 = time.monotonic()
         try:
-            data = await (execute_provider(name, lambda m=missing: cand["call"](m), context=execution_context, timeout_s=45)
+            data = await (execute_provider(name, lambda m=missing: cand["call"](m), context=execution_context, timeout_s=cand["seconds"])
                           if cand["native"] else cand["call"](missing))
         except ProviderCancelled:
             raise
@@ -614,6 +622,8 @@ async def enrich_with_paid_connectors(lead: dict[str, Any], wanted: list[str], *
         latency = int((time.monotonic() - t0) * 1000)
         results["providers_attempted"].append(name)
         failed = bool(data.get("_error"))
+        if cand["native"]:
+            await asyncio.to_thread(data_keys.note_error, name.removesuffix("_enrichment"), data.get("_error"))
         results["audit"][name] = {"fields_requested": missing, "status": "error" if failed else "ok",
                                   **({"error": data.get("_error")} if failed else {})}
         if failed:

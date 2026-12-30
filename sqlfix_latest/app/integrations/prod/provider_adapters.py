@@ -9,9 +9,9 @@ import os
 from typing import Any
 import httpx
 from app.integrations.prod.net_safety import assert_public_url
-from app.integrations.prod.enrichment_mesh import _native_apollo, _native_hunter, _provider_endpoint
+from app.integrations.prod.enrichment_mesh import NATIVE_PROVIDERS, _provider_endpoint
 
-NATIVE = {"apollo": _native_apollo, "hunter": _native_hunter}
+NATIVE = {name: row[1] for name, row in NATIVE_PROVIDERS.items()}
 
 async def execute(provider: str, lead: dict[str,Any], fields: list[str]) -> dict[str,Any]:
     name=provider.lower()

@@ -95,5 +95,5 @@ def discovery_sources(tenant_id:str,ctx:TenantContext=Depends(require_tenant)):
 def enrichment_sources(tenant_id:str,ctx:TenantContext=Depends(require_tenant)):
     assert_tenant_match(ctx,tenant_id)
     from app.integrations.prod.enrichment_mesh import enrichment_provider_catalog
-    rows=enrichment_provider_catalog()
+    rows=[p for p in enrichment_provider_catalog() if p["connected"]]
     return {"ok":True,"providers":rows,"provider_count":len(rows),"execution_order":["website_first_party_scrapling_crawl4ai","configured_free_plan","configured_paid_waterfall"],"free_first":True}
