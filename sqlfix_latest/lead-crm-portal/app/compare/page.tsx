@@ -100,6 +100,8 @@ const included = [
   "An API and an AI-assistant (MCP) connection to your own leads",
   "Scoring with the reason behind each score",
   "CRM, pipeline, sequences, replies and CSV export",
+  "Booking pages and a calendar that refuses double bookings",
+  "Lead routing rules and an enquiry form for your own website",
   "Unlimited teammates on every plan",
 ];
 

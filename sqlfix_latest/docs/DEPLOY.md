@@ -38,6 +38,12 @@ sudo docker compose --env-file /etc/leadx/production.env -f docker-compose.produ
 ```
 Never put these values in the repository or in a chat. Keep a copy of the file somewhere safe. `.env.example` explains every optional setting. A line with nothing after `=` counts as set to empty.
 
+Also set these when you use the feature:
+
+- `LEADX_HTTP_UA`: your contact, for example `Acelune/1.0 (you@your-domain)`. The free map service refuses callers it cannot identify.
+- `PUBLIC_APP_URL` and `FRONTEND_URL`: your website address, written by `setup_env.sh`. Booking, website form and referral links are built from it. On a settings file made earlier, add both.
+- Google or Microsoft sign-in (mail and calendar): the app's client ID and secret, and as redirect address `https://<your-site>/backend/crm/integrations/oauth/<provider>/callback`, where `<provider>` is `gmail`, `google_calendar`, `outlook` or `microsoft_calendar`. It must be on your website's domain.
+
 ## 6. Payments (test keys first)
 `docs/RAZORPAY_SETUP.md` (India), `docs/STRIPE_SETUP.md` (cards abroad), `docs/CRYPTO_SETUP.md` (crypto). Webhook addresses all start with `https://acelune.com/backend/billing/webhook`. Prices in each dashboard must match the pricing page. In NOWPayments keep **underpayment tolerance off**, or short payments count as paid. Ask Razorpay and Stripe in writing whether they accept selling business contact data.
 

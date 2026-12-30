@@ -43,6 +43,9 @@ LEAD_ENGINE_SERVICE_KEY=$(secret)
 LEADX_PUBLIC_HOST=$host
 NEXT_PUBLIC_APP_URL=https://$host
 APP_PUBLIC_URL=https://$host
+# Links in emails (booking, website form, referrals) and the page a mailbox connection returns to.
+PUBLIC_APP_URL=https://$host
+FRONTEND_URL=https://$host
 PUBLIC_API_URL=https://$host/backend
 CORS_ORIGINS=https://$host,https://www.$host
 LEADX_MAX_WORKSPACES=5

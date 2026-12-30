@@ -20,8 +20,8 @@ from app.integrations.prod import bulk_orders as bo  # noqa: E402
 from app.integrations.prod.directory_discovery import _robots_ok  # noqa: E402
 from app.integrations.prod.net_safety import safe_get  # noqa: E402
 
-SEARCHES = [("dentist", "US", "TX", None), ("plumber", "US", "WA", None), ("restaurant", "US", "NY", None), ("dentist", "GB", None, "London")]
-SAMPLE = 15
+SEARCHES = [("hvac", "US", "NY", "New York"), ("plumber", "US", "TX", "Houston"), ("roofing", "US", "FL", "Miami"), ("dentist", "GB", None, "Manchester")]
+SAMPLE = int(os.getenv("QUALITY_SAMPLE", "25"))
 _WEAK = {"the", "and", "inc", "llc", "ltd", "dental", "dentist", "dentistry", "plumbing", "restaurant", "clinic", "practice", "company"}
 
 
