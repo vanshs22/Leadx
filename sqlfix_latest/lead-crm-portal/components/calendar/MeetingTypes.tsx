@@ -80,7 +80,7 @@ export function MeetingTypes() {
           <div className="flex gap-2 sm:col-span-2"><button type="submit" className="btn-primary">Create page</button><button type="button" className="btn-ghost" onClick={() => setForm(null)}>Cancel</button></div>
         </form>
       ) : <button type="button" className="btn-secondary mt-3" onClick={() => setForm(blank())}>New booking page</button>}
-      {data ? <p className="mt-4 text-xs text-ink-muted">See these bookings in any calendar program: <CopyButton value={link(`/backend${data.feed_path}`)} label="Copy calendar address" /> <button type="button" className="btn-ghost btn-sm" onClick={() => void replaceFeed()}>Make a new address</button>. To block your busy times, <a className="link" href="/settings/integrations">connect a calendar</a>.</p> : null}
+      {data ? <p className="mt-4 text-xs text-ink-muted">See these bookings in any calendar program: <CopyButton value={link(`/backend${data.feed_path}`)} label="Copy calendar address" /> <button type="button" className="btn-ghost btn-sm" onClick={() => void replaceFeed()}>Make a new address</button> To block your busy times, <a className="link" href="/settings/integrations">connect a calendar</a>.</p> : null}
     </Panel>
   );
 }

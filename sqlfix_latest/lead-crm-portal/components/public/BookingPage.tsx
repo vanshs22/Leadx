@@ -133,7 +133,7 @@ export function ManageBooking({ refId, token, confirm }: { refId: string; token:
           <button type="button" className="btn-secondary" onClick={() => setMoving(!moving)}>Change the time</button>
           <button type="button" className="btn-ghost" onClick={() => { if (window.confirm("Cancel this meeting?")) void act("cancel", {}); }}>Cancel the meeting</button>
         </div>
-      ) : data.status === "pending" ? (
+      ) : data.status === "pending" && !error.startsWith("This hold has ended") ? (
         confirm ? <button type="button" className="btn-primary mt-4" onClick={() => void act("confirm", { code: confirm })}>Confirm this meeting</button>
           : <p className="mt-4">Use the link in your confirmation mail.</p>
       ) : <p className="mt-4"><a className="link" href={`/book/${data.type_id}`}>Book another time</a></p>}

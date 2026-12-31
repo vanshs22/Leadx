@@ -26,6 +26,10 @@ NPPES_TAXONOMY = {"dental": ["Dentist"], "wellness": ["Chiropractor", "Massage T
 _US_LOC = re.compile(r"^\s*([A-Za-z.\- ]+?)\s*,\s*([A-Za-z]{2})\b")
 
 
+# The person who signs for a practice in NPPES is sometimes a billing or credentialing clerk: not someone to name as its owner.
+_CLERK = re.compile(r"credential|insurance|billing|\brcm\b|revenue|coordinator|account|specialist|authori[sz]ed", re.I)
+
+
 def _nppes_row(r: dict) -> Optional[dict]:
     basic = r.get("basic") or {}
     name = (basic.get("organization_name") or "").strip().title()
@@ -36,11 +40,14 @@ def _nppes_row(r: dict) -> Optional[dict]:
     zipc = f"{zipc[:5]}-{zipc[5:]}" if len(zipc) == 9 else zipc
     dba = next((o.get("organization_name") for o in r.get("other_names") or [] if o.get("type") == "Doing Business As"), None)
     first, last = basic.get("authorized_official_first_name"), basic.get("authorized_official_last_name")
+    title = str(basic.get("authorized_official_title_or_position") or "")
+    if _CLERK.search(title):
+        first, last, title = None, None, ""
     return {"name": dba.title() if dba else name, "legal_name": name, "phone": loc.get("telephone_number"),
             "address": ", ".join(x for x in (loc.get("address_1", "").title(), loc.get("city", "").title(), loc.get("state"), zipc) if x),
             "id": f"nppes:{r.get('number')}",
             "owner_name": f"{first} {last}".title() if first and last else None,
-            "owner_title": (basic.get("authorized_official_title_or_position") or "").title() or None,
+            "owner_title": title.title() or None,
             "website": None, "email": None}
 
 

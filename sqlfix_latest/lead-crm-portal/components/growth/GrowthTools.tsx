@@ -96,7 +96,7 @@ export function GrowthTools() {
         {form ? (
           <Panel title="A contact form and chat for your website" description="Messages arrive in your contacts and notifications.">
             <p className="break-all font-mono text-xs text-ink-muted">{snippet}</p>
-            <div className="mt-3 flex gap-2"><button type="button" className="btn-secondary btn-sm" onClick={() => copy("form", snippet)}>{copied === "form" ? "Copied" : "Copy form code"}</button><button type="button" className="btn-secondary btn-sm" onClick={() => copy("chat", chat)}>{copied === "chat" ? "Copied" : "Copy chat button code"}</button><a className="btn-ghost btn-sm" href={form} target="_blank" rel="noreferrer">Open the form</a><button type="button" className="btn-ghost btn-sm" onClick={() => void replaceForm()}>Make a new link</button></div>
+            <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="btn-secondary btn-sm" onClick={() => copy("form", snippet)}>{copied === "form" ? "Copied" : "Copy form code"}</button><button type="button" className="btn-secondary btn-sm" onClick={() => copy("chat", chat)}>{copied === "chat" ? "Copied" : "Copy chat button code"}</button><a className="btn-ghost btn-sm" href={form} target="_blank" rel="noreferrer">Open the form</a><button type="button" className="btn-ghost btn-sm" onClick={() => void replaceForm()}>Make a new link</button></div>
           </Panel>
         ) : null}
         {referral && referral.reward > 0 ? (

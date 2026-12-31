@@ -52,7 +52,7 @@ def main() -> None:
     async def ready(_tid):
         return True
 
-    async def send(_tid, _to, _subject, lines):
+    async def send(_tid, _to, _subject, lines, reply_to=None):
         links.extend(x for x in lines if "/book/manage/" in x)
         return True
 

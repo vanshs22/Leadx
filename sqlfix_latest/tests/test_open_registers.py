@@ -1,7 +1,9 @@
 """Open registers: one table, one reader."""
 import asyncio
 
-from app.integrations.prod import city_records, public_registers as pr
+import pytest
+
+from app.integrations.prod import city_records, public_registers as pr, registries
 
 
 def read(monkeypatch, source, industry, city="", rows=()):
@@ -131,3 +133,23 @@ def test_florida_licence_list_names_the_holder_of_a_business_already_found(monke
     pr.add_florida_owners(rows)
     assert [r.get("owner_name") for r in rows] == ["Ana M Perez", "Ana M Perez", None, "Kept Name", None, None]
     assert rows[0]["owner_title"] == "licence holder" and len(rows) == 6
+
+
+@pytest.mark.parametrize("value,owner", [
+    ("Jordan Hvac", None), ("Thermal Solutions", None), ("Crescent Historic Renovations", None),
+    ("Lipa Airconditioning And Heati", None), ("Just-in-time Mechanical Contra", None), ("Civic Theatre Operating Compan", None),
+    ("Heather Heath", "Heather Heath"), ("Kenneth Lewis", "Kenneth Lewis"), ("Harris Glen J", "Glen J Harris"),
+    ("Herkes Sr. Robert R", "Robert R Herkes Sr"), ("James B Wheat", "James B Wheat"),
+    ("City Of New Orleans", None), ("Gng Incorporated", None), ("Professional Automotive Servic", None), ("Business Some LLC", None),
+])
+def test_an_owner_column_that_holds_a_company_names_nobody(value, owner):
+    assert pr._named(value, "Some Business LLC") == owner
+
+
+@pytest.mark.parametrize("title,named", [("Owner", True), ("Office Manager", True), (None, True), ("Credentialing Specialist", False),
+                                          ("VP, Revenue Cycle", False), ("Insurance Coordinator", False), ("RCM", False)])
+def test_a_billing_clerk_in_nppes_is_not_the_owner(title, named):
+    row = registries._nppes_row({"number": 1, "basic": {"organization_name": "A Dental", "status": "A", "authorized_official_first_name": "PAT",
+                                                        "authorized_official_last_name": "LEE", "authorized_official_title_or_position": title},
+                                 "addresses": [{"address_purpose": "LOCATION", "city": "AUSTIN", "state": "TX"}]})
+    assert (row["owner_name"] == "Pat Lee") is named and (named or row["owner_title"] is None)

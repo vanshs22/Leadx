@@ -213,10 +213,25 @@ async def _lead_owner(tenant_id: str, email: str) -> set[str]:
     return owners | {str(m.get("email") or "").lower() for m in members if str(m.get("auth_user_id")) in owners}
 
 
-async def _send(tenant_id: str, to: str, subject: str, lines: list[str]) -> bool:
-    from app.integrations.prod.email_outreach import send_for_tenant
+PLATFORM_MAILS_A_DAY = 100  # per workspace without a sender of its own; a booking is three to five of them
+
+
+def _platform_sender() -> bool:
+    return bool(os.getenv("RESEND_API_KEY") and (os.getenv("RESEND_FROM") or os.getenv("EMAIL_FROM")))
+
+
+async def _send(tenant_id: str, to: str, subject: str, lines: list[str], reply_to: Optional[str] = None) -> bool:
+    from app.integrations.prod import email_outreach as mail
+    message = (" ".join(subject.split())[:180], "".join(f"<p>{html.escape(x)}</p>" for x in lines), "\n\n".join(lines))
     try:
-        got = await send_for_tenant(tenant_id, to, " ".join(subject.split())[:180], "".join(f"<p>{html.escape(x)}</p>" for x in lines), "\n\n".join(lines))
+        # A booking mail answers what someone just did, so like sign-up codes it may go by the platform's Resend key
+        # when the customer has no sender of their own. Outreach never does.
+        if _platform_sender() and not await mail.mail_ready(tenant_id):
+            # Anyone can make a workspace, so under our name its wording stays out of the subject, and there is a ceiling.
+            await check_rate_limit_async(tenant_id, "booking_platform_mail", PLATFORM_MAILS_A_DAY, 86_400)
+            got = await mail.send_via_resend(to, message[0].split(":")[0], *message[1:], reply_to=reply_to)
+        else:
+            got = await mail.send_for_tenant(tenant_id, to, *message)
     except Exception as exc:  # a confirmed meeting stands; the page already showed the guest the same details
         logger.warning("booking mail not sent: %s", type(exc).__name__)
         return False
@@ -226,7 +241,7 @@ async def _send(tenant_id: str, to: str, subject: str, lines: list[str]) -> bool
 async def _mail_ready(tenant_id: str) -> bool:
     """Whether a confirmation link can reach the guest at all."""
     from app.integrations.prod.email_outreach import mail_ready
-    return bool(os.getenv("PUBLIC_APP_URL")) and await mail_ready(tenant_id)
+    return bool(os.getenv("PUBLIC_APP_URL")) and (_platform_sender() or await mail_ready(tenant_id))
 
 
 def _links(tenant_id: str, ref: str) -> list[str]:
@@ -291,7 +306,7 @@ async def _cancel(rows: list[dict]) -> None:
     when = _when(datetime.fromisoformat(first["starts_at"]), first["guest_tz"])
     for to in [first["guest_email"], *(r["host"] for r in rows)]:
         who = "" if to == first["guest_email"] else f" with {first['guest_name']}"
-        await _send(tid, to, "Meeting cancelled", [f"The meeting on {when}{who} is cancelled."])
+        await _send(tid, to, "Meeting cancelled", [f"The meeting on {when}{who} is cancelled."], reply_to=first["host"] if not who else None)
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +385,7 @@ async def public_book(type_id: UUID, body: Booking, request: Request):
     # No token in this answer: only the mail can confirm, so the address has to be the guest's.
     link = page_url(f"/book/manage/{ref}/{_token(tid, ref)}?confirm={_token(tid, f'confirm:{ref}')}")
     if not await _send(tid, email, f"Confirm your meeting: {kind.title}", ["Hello,", f"Please confirm your meeting on {_when(start, body.timezone)} within 30 minutes:", link,
-                                                                          "If you did not ask for this meeting, ignore this mail."]):
+                                                                          "If you did not ask for this meeting, ignore this mail."], reply_to=hosts[0]):
         await aexec(_sb().table("leadx_bookings").update({"status": "cancelled"}).eq("ref", ref))
         raise HTTPException(503, "We could not send the confirmation mail. Please check your address and try again.")
     return {"pending": True, "start": start.isoformat()}
@@ -385,7 +400,7 @@ async def _finish(tid: str, kind: booking.BookingType, rows: list[dict], calenda
     await _after(tid, ref, start, name, email)
     where = join or {"meet": "", "teams": ""}.get(kind.location, kind.location)
     await _send(tid, email, f"Booked: {kind.title}", ["Hello,", f"Your meeting is booked for {_when(start, first['guest_tz'])}.",
-                                                     *([f"Where: {where}"] if where else []), *_links(tid, ref)])
+                                                     *([f"Where: {where}"] if where else []), *_links(tid, ref)], reply_to=hosts[0])
     for host in hosts:
         await _send(tid, host, f"New booking: {kind.title}", [f"{name} <{email}> booked {_when(start, kind.timezone)}.", *(f"{q}: {a}" for q, a in answers.items())])
     return {"ref": ref, "token": _token(tid, ref), "join_url": join, "start": start.isoformat()}
@@ -465,7 +480,7 @@ async def public_reschedule(ref: UUID, token: str, body: Move, request: Request)
     await _add_event(tid, kind, [{**r, **change} for r in rows], calendars)
     await _after(tid, str(ref), start, first["guest_name"], first["guest_email"])
     for to in [first["guest_email"], *(r["host"] for r in rows)]:
-        await _send(tid, to, f"Moved: {kind.title}", [f"The meeting is now {_when(start, first['guest_tz'])}.", *(_links(tid, str(ref)) if to == first["guest_email"] else [])])
+        await _send(tid, to, f"Moved: {kind.title}", [f"The meeting is now {_when(start, first['guest_tz'])}.", *(_links(tid, str(ref)) if to == first["guest_email"] else [])], reply_to=first["host"] if to == first["guest_email"] else None)
     return {"ok": True, "start": start.isoformat()}
 
 
@@ -527,6 +542,6 @@ async def send_reminders(now: Optional[datetime] = None) -> int:
             continue
         if kind == "24h" and row.get("created_at") and start - datetime.fromisoformat(row["created_at"]) < timedelta(hours=24):
             continue  # they booked less than a day ahead and have just had the confirmation
-        await _send(row["tenant_id"], row["guest_email"], "Reminder: your meeting", [f"Your meeting is on {_when(start, row['guest_tz'])}.", *_links(row["tenant_id"], row["ref"])])
+        await _send(row["tenant_id"], row["guest_email"], "Reminder: your meeting", [f"Your meeting is on {_when(start, row['guest_tz'])}.", *_links(row["tenant_id"], row["ref"])], reply_to=row["host"])
         sent += 1
     return sent

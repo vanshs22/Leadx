@@ -256,6 +256,57 @@ await step(A, "support view: see the customer's portal read-only, then stop", as
 });
 await step(A, "admin sign out", async p => { await p.goto(BASE + "/admin"); await settle(p); await p.getByText(/Sign out/i).first().click(); await p.waitForTimeout(2000); await p.goto(BASE + "/admin/tenants"); await p.waitForTimeout(2000); if (!p.url().includes("login")) throw new Error("admin still signed in: " + p.url()); });
 await A.b.close();
+// ---- booking pages: the guest confirms from the mail; shared addresses can be replaced ----
+const G = await open("guest");
+const patch = (path, body) => fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, { method: "PATCH", headers: { ...SVC, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const meeting = (await rest(`leadx_booking_types?tenant_id=eq.${seed.tenant_id}&select=id`))[0].id;
+const PHONE = { width: 390, height: 844 }, WIDE = { width: 1360, height: 900 };
+const snap = (p, name) => p.screenshot({ path: `${SHOTS}/booking-${name}.png`, fullPage: true, animations: "disabled" });
+const shot = async (p, name) => { await snap(p, name); await p.setViewportSize(PHONE); await snap(p, name + "-phone");
+  const wide = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2); await p.setViewportSize(WIDE); if (wide) throw new Error(name + " scrolls sideways on a phone"); };
+const times = (p) => p.locator(".card-pad button[aria-pressed]");
+const book = async (p, email) => { await p.goto(`${BASE}/book/${meeting}`); await times(p).first().waitFor({ timeout: 15000 }); await times(p).first().click();
+  await p.getByLabel("Your name").fill("Gail Guest"); await p.getByLabel("Email").fill(email); await p.getByRole("button", { name: "Book this time" }).click(); await expectText(p, "check your mail"); };
+const linkFor = async (email) => { const m = (await inbox(email)).find(x => /^Confirm your meeting/.test(x.subject)); if (!m) throw new Error("no confirmation mail for " + email); return m.text.match(/https?:\/\/\S+\?confirm=[0-9a-f]+/)[0]; };
+let first = "";
+await step(G, "guest books a time and is told to confirm from their mail", async p => {
+  await book(p, "gail@guest.test"); await shot(p, "check-mail"); first = await linkFor("gail@guest.test");
+  const rows = await rest(`leadx_bookings?guest_email=eq.gail@guest.test&select=status`); if (rows[0]?.status !== "pending") throw new Error("not held: " + JSON.stringify(rows));
+});
+await step(G, "the mailed link shows the held time, and the button confirms it", async p => {
+  await p.goto(first); await expectText(p, "held for you"); await shot(p, "confirm");
+  await p.getByRole("button", { name: "Confirm this meeting" }).click(); await expectText(p, "Booked for"); await shot(p, "booked");
+  if (!(await inbox("gail@guest.test")).some(x => /^Booked/.test(x.subject))) throw new Error("no 'Booked' mail");
+});
+await step(G, "a used link shows the meeting, with no second confirm button", async p => {
+  await p.goto(first); await expectText(p, "Booked for"); if (await p.getByRole("button", { name: "Confirm this meeting" }).count()) throw new Error("confirm button still shown");
+});
+await step(G, "guest moves the meeting, then cancels it", async p => {
+  await p.goto(first); await p.getByRole("button", { name: "Change the time" }).click(); await times(p).nth(3).waitFor({ timeout: 15000 }); await times(p).nth(3).click();
+  await p.getByRole("button", { name: /^Move to/ }).click(); await p.getByRole("button", { name: /^Move to/ }).waitFor({ state: "detached", timeout: 15000 }); await expectText(p, "Booked for"); await shot(p, "moved");
+  await p.getByRole("button", { name: "Cancel the meeting" }).click(); await expectText(p, "This meeting is cancelled"); await shot(p, "cancelled");
+});
+await step(G, "a hold older than 30 minutes cannot be confirmed, and the page says so", async p => {
+  await book(p, "late@guest.test"); const link = await linkFor("late@guest.test");
+  await patch("leadx_bookings?guest_email=eq.late@guest.test", { created_at: new Date(Date.now() - 31 * 60000).toISOString() });
+  await p.goto(link); await p.getByRole("button", { name: "Confirm this meeting" }).click(); await expectText(p, "This hold has ended"); await p.getByRole("link", { name: "Book another time" }).waitFor({ timeout: 5000 });
+  if (await p.getByRole("button", { name: "Confirm this meeting" }).count()) throw new Error("a dead confirm button is still shown"); await shot(p, "lapsed");
+});
+const H = await open("client"); await login(H.page, "/login", seed.client_email, seed.password); await H.page.waitForURL(/dashboard/, { timeout: 20000 });
+const status = async (p, path) => (await p.request.get(`${BASE}/backend${path}`)).status();
+await step(H, "calendar: a new calendar address stops the old one", async p => {
+  const feed = async () => (await (await p.request.get(`${BASE}/backend/crm/${seed.tenant_id}/booking-types`)).json()).feed_path;
+  await p.goto(BASE + "/calendar"); await settle(p); const old = await feed(); await shot(p, "calendar-panel");
+  await p.getByRole("button", { name: "Make a new address" }).click(); await p.waitForTimeout(1500); const now = await feed();
+  if (now === old) throw new Error("address did not change"); if (await status(p, old) !== 404) throw new Error("old address still works"); if (await status(p, now) !== 200) throw new Error("new address does not work");
+});
+await step(H, "growth: a new form link stops the old one", async p => {
+  await p.goto(BASE + "/growth"); await settle(p); const open = p.getByRole("link", { name: "Open the form" }); const old = await open.getAttribute("href"); await shot(p, "form-panel");
+  await p.getByRole("button", { name: "Make a new link" }).click(); await p.waitForTimeout(1500); const now = await open.getAttribute("href");
+  if (now === old) throw new Error("link did not change"); const api = (href) => "/public/form/" + href.split("/f/")[1];
+  if (await status(p, api(old)) !== 404) throw new Error("old link still works"); if (await status(p, api(now)) !== 200) throw new Error("new link does not work");
+});
+await G.b.close(); await H.b.close();
 fs.writeFileSync(process.env.JOURNEY_OUT || "browser_journeys.json", JSON.stringify(R, null, 1));
 for (const r of R) console.log(`${r.status} [${r.role}] ${r.step}${r.error ? "  -> " + r.error : ""}`);
 console.log("SUMMARY", R.filter(r => r.status === "PASS").length, "pass", R.filter(r => r.status === "FAIL").length, "fail");

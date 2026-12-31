@@ -165,11 +165,19 @@ OPEN = {
 }
 
 
+# A trade or company word: the register put a business where the owner's name goes. Some values are cut off mid-word.
+_TRADE = re.compile(r"\b(hvac|a/c|ac|air|airconditioning|heat(?:i\w*)?|cooling|plumb\w*|mechanic\w*|electric\w*|construct\w*|contra(?:ct\w*)?|"
+                    r"renovat\w*|restorat\w*|refrig\w*|compan\w*|servic\w*|incorporated|city of|solutions|systems|theat(?:er|re))\b", re.I)
+_SURNAME_FIRST = re.compile(r"([\w'-]+) (?:((?:jr|sr|ii|iii|iv)\.?) )?([\w'-]+) ([a-z])\.?", re.I)  # "Harris Glen J": the initial ends it
+
+
 def _named(value: Any, business: str) -> Optional[str]:
     """The owner column of a register, written "Last, First" or "First Last". None when it holds an organisation."""
     text = str(value or "").strip()
-    if not text or re.search(r"\b(foundation|association|church|school|center|centre|ministry|club)\b", text, re.I) or text.lower() == business.lower():
+    if not text or re.search(r"\b(foundation|association|church|school|center|centre|ministry|club)\b", text, re.I) or _TRADE.search(text) or sorted(text.lower().split()) == sorted(business.lower().split()):
         return None
+    if m := _SURNAME_FIRST.fullmatch(text):
+        text = " ".join(x for x in (m[3], m[4], m[1], m[2]) if x)
     return person(text, business) if "," in text else _officer(text)["owner_name"]
 
 

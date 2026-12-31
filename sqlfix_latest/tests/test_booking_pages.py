@@ -71,7 +71,7 @@ def site(fake_supabase, monkeypatch):
     monkeypatch.setattr(connectors, "calendar_rows", lambda tid: [])
     mails, followed = [], []
 
-    async def send(tid, to, subject, lines):
+    async def send(tid, to, subject, lines, reply_to=None):
         mails.append((to, subject, lines))
 
     async def after(tid, ref, start, name, email):
@@ -156,7 +156,7 @@ def test_with_mail_set_up_nothing_happens_until_the_guest_confirms(site, monkeyp
 
     delivers = [True]
 
-    async def send(tid, to, subject, lines):
+    async def send(tid, to, subject, lines, reply_to=None):
         mails.append((to, subject, lines))
         return delivers[0]
 
@@ -213,3 +213,67 @@ def test_full_mailboxes_count_as_no_sender(monkeypatch, fake_supabase):
     assert asyncio.run(email_outreach.mail_ready(TENANT)) is False
     monkeypatch.setattr(mailboxes, "pick", lambda tid, sb=None: (True, ({}, {})))
     assert asyncio.run(email_outreach.mail_ready(TENANT)) is True
+
+
+def test_booking_mail_uses_the_platform_sender_when_the_customer_has_none(monkeypatch):
+    from app.integrations.prod import email_outreach as mail
+    used = []
+
+    async def own_ready(tid):
+        return False
+
+    async def own(tid, to, subject, html, text="", **kw):
+        used.append("own")
+        return {"ok": False, "error": "no_email_provider_configured"}
+
+    async def resend(to, subject, html, text="", **kw):
+        used.append("resend")
+        return {"ok": True}
+
+    monkeypatch.setattr(mail, "mail_ready", own_ready)
+    monkeypatch.setattr(mail, "send_for_tenant", own)
+    monkeypatch.setattr(mail, "send_via_resend", resend)
+    monkeypatch.setenv("PUBLIC_APP_URL", "https://site.example")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    assert asyncio.run(pages._mail_ready(TENANT)) is False
+    assert asyncio.run(pages._send(TENANT, "g@x.com", "s", ["a"])) is False and used == ["own"]
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("RESEND_FROM", "no-reply@site.example")
+    used.clear()
+    assert asyncio.run(pages._mail_ready(TENANT)) is True
+    assert asyncio.run(pages._send(TENANT, "g@x.com", "s", ["a"])) is True and used == ["resend"]
+
+
+def test_the_platform_sender_is_guarded(monkeypatch):
+    """Anyone can make a workspace: what goes out under our name is capped and carries none of its wording in the subject."""
+    from app.integrations.prod import email_outreach as mail
+    sent, counts = [], {}
+
+    async def own_ready(tid):
+        return False
+
+    async def resend(to, subject, html, text="", reply_to=None, **kw):
+        sent.append((subject, reply_to))
+        return {"ok": True}
+
+    async def limit(identity, action, number, window):
+        counts[action] = counts.get(action, 0) + 1
+        if counts[action] > 2:
+            raise pages.HTTPException(429, "too many")
+
+    async def own(*a, **kw):
+        return {"ok": False, "error": "no_email_provider_configured"}
+
+    monkeypatch.setattr(mail, "mail_ready", own_ready)
+    monkeypatch.setattr(mail, "send_via_resend", resend)
+    monkeypatch.setattr(mail, "send_for_tenant", own)
+    monkeypatch.setattr(pages, "check_rate_limit_async", limit)
+    monkeypatch.setenv("PUBLIC_APP_URL", "https://site.example")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.delenv("RESEND_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_FROM", raising=False)
+    assert asyncio.run(pages._mail_ready(TENANT)) is False  # no From address: we cannot send
+    monkeypatch.setenv("RESEND_FROM", "Acelune <no-reply@site.example>")
+    got = [asyncio.run(pages._send(TENANT, "g@x.com", "Booked: Call +1 555 now", ["a"], reply_to="host@co.com")) for _ in range(3)]
+    assert got == [True, True, False]
+    assert sent == [("Booked", "host@co.com")] * 2
