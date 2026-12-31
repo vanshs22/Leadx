@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 
 _USELESS = re.compile(r"^(no-?reply|donotreply|do-not-reply|abuse|postmaster|webmaster|privacy|legal|dmca|unsubscribe|mailer-daemon|bounce)", re.I)
 _USEFUL_ROLE = re.compile(r"^(info|contact|hello|hi|office|book|booking|appointments?|reception|frontdesk|front\.desk|team|sales|support|owner|manager|admin)$", re.I)
+# Real boxes, but not the way to reach the business: kept, ranked below every other address.
+_BACK_OFFICE = re.compile(r"^(hr|careers?|jobs|recruit(ing|ment)?|hiring|employment|apply|billing|accounts?|accounting|invoices?|payroll)$", re.I)
 _FREEMAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "aol.com", "icloud.com", "live.com", "msn.com", "proton.me", "protonmail.com"}
 _PERSONAL = re.compile(r"^[a-z]{2,}[._-][a-z]{2,}$|^[a-z]\.[a-z]{2,}$|^[a-z]{2,}[a-z]?$", re.I)
 
@@ -54,7 +56,9 @@ def score_email(email: str, website: Optional[str] = None, owner_name: Optional[
         score += 40
     if domain in _FREEMAIL:
         score -= 30
-    if _USEFUL_ROLE.match(local):
+    if _BACK_OFFICE.match(local):
+        score -= 20
+    elif _USEFUL_ROLE.match(local):
         score += 10
     elif _PERSONAL.match(local) and not _USELESS.match(local):
         score += 25

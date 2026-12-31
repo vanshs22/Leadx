@@ -428,3 +428,25 @@ async def test_firecrawl_gate_uses_recovered_and_real_cost(monkeypatch):
     assert wf.spent("-") - before == 3.0   # charged once, by the engine; the pipeline must not charge again
     # a recovered lead is refused by the gate itself
     assert (await fe.firecrawl_last_resort("https://x.example", "js_shell", recovered=True))["skipped"] == "already_recovered"
+
+
+async def test_legal_pages_are_read_only_when_no_email_was_found(monkeypatch):
+    base = "https://acmepipes.com"
+    legal = "<p>Write to info@acmepipes.com. Complaints: casework@ico.org.uk, 0303 123 1113</p>"
+    pages = {"/privacy-policy": legal, "/contact": "<p>Call us</p>"}
+    fetched: list = []
+
+    async def fake(url, timeout=20, light=False):
+        fetched.append(path := url.replace(base, ""))
+        return {"ok": path in pages, "html": pages.get(path, ""), "status": 200}
+
+    monkeypatch.setattr(enricher, "fetch_scrapling", fake)
+    home = '<a href="/contact">c</a><a href="/privacy-policy">p</a>'
+    combined, used = await enricher._fetch_secondary_pages(base, home, stats={})
+    assert "info@acmepipes.com" in combined and f"{base}/privacy-policy" in used
+    assert "ico.org.uk" not in combined and "0303" not in combined  # only the business's own address is taken
+
+    pages["/contact"] = "<p>hello@acmepipes.com (713) 555-0142</p>"
+    fetched.clear()
+    await enricher._fetch_secondary_pages(base, home, stats={})
+    assert "/privacy-policy" not in fetched

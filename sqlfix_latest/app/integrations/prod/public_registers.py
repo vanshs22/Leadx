@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import heapq
 import html
 import logging
@@ -235,6 +236,69 @@ async def _california_contractors(c, industry, city, limit):
     return await asyncio.to_thread(heapq.nlargest, limit, _cslb_rows(path, code, city), lambda row: row.get("opened_at") or "")
 
 
+_FL_URL = "https://www2.myfloridalicense.com/sto/file_download/extracts//CONSTRUCTIONLICENSE_1.csv"
+
+
+def name_key(value: Any) -> str:
+    """A business name as compared between sources: no legal ending, spaces or marks."""
+    return re.sub(r"[\W_]", "", re.sub(r"\b(?:ltd|limited|llc|inc|pllc|pc|the)\b", "", str(value or "").lower()))
+
+
+def _fl_file() -> Optional[Path]:
+    folder = os.getenv("LEADX_PLACES_DIR", "").strip()
+    return Path(folder) / "fl-licences.csv" if folder else None
+
+
+async def download_fl() -> None:
+    """Florida's construction licence list, about 50 MB, published weekly."""
+    path = _fl_file()
+    if not path or (path.exists() and time.time() - path.stat().st_mtime < 7 * 86400):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    async with egress.client(timeout=600, follow_redirects=True, headers={"User-Agent": "Acelune-Discovery/4.0"}) as c:
+        async with c.stream("GET", _FL_URL) as r:
+            r.raise_for_status()
+            if "html" in r.headers.get("content-type", ""):
+                raise ValueError("licence file not offered")
+            with part.open("wb") as out:
+                async for chunk in r.aiter_bytes():
+                    out.write(chunk)
+    part.replace(path)
+
+
+@functools.lru_cache(maxsize=1)
+def _fl_owners(path: Path, changed: float) -> dict:
+    """(business name, postcode or town) -> the licence holder, or None when two people hold licences for it."""
+    owners: dict = {}
+    with path.open(encoding="utf-8", errors="replace", newline="") as f:
+        for r in csv.reader(f):  # no header row; 13 and 14 are the licence status, current and active
+            if len(r) < 15 or not r[3].strip() or r[13:15] != ["C", "A"]:
+                continue
+            business, holder = name_key(r[3]), person(r[2], r[3])
+            if not business or not holder:
+                continue
+            for place in (r[10][:5], r[8].strip().lower()):
+                if owners.setdefault((business, place), holder) != holder:
+                    owners[(business, place)] = None
+    return owners
+
+
+def add_florida_owners(raws: list[dict]) -> None:
+    """Names the licence holder on Florida businesses already found. The list has no phone, so it adds no business."""
+    path = _fl_file()
+    wanted = [r for r in raws if not r.get("owner_name") and str(r.get("region") or "").upper().endswith("FL")]
+    if not wanted or not path or not path.exists():
+        return
+    owners = _fl_owners(path, path.stat().st_mtime)
+    for raw in wanted:
+        business = name_key(raw.get("name"))
+        zips = re.findall(r"\b\d{5}\b", f"{raw.get('address') or ''} {raw.get('postcode') or ''}")
+        holder = owners.get((business, zips[-1] if zips else "")) or owners.get((business, str(raw.get("city") or "").lower()))
+        if business and holder:
+            raw["owner_name"], raw["owner_title"] = holder, "licence holder"
+
+
 def _open_register(source: str):
     spec = OPEN[source]
 
@@ -311,6 +375,12 @@ async def check_registers() -> dict[str, str]:
             results["ca_contractors"] = ""
         except Exception as exc:
             results["ca_contractors"] = type(exc).__name__
+    if _fl_file():
+        try:
+            await download_fl()
+            results["fl_contractors"] = ""
+        except Exception as exc:
+            results["fl_contractors"] = type(exc).__name__
     return results
 
 
@@ -334,6 +404,7 @@ CATALOG = [{"name": n, "covers": c, "trades": t, "gives": g.split(), "score": 25
     ("San Diego permits", "US: San Diego County", "Contractors", "phone email owner"),
     ("Austin permits", "US: Austin", "Contractors", "phone owner"),
     ("California contractors", "US: California", "Contractors", "phone owner"),
+    ("Florida construction licences", "US: Florida", "Contractors", "owner"),
     ("UK food hygiene register", "United Kingdom", "Restaurants, pubs, takeaways, hotels", ""),
 )]
 

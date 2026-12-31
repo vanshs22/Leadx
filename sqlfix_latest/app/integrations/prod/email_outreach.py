@@ -104,6 +104,22 @@ def _sb():
     return get_supabase()
 
 
+async def mail_ready(tenant_id: str) -> bool:
+    """Whether ``send_for_tenant`` has a sender with room to send, in the order it tries them."""
+    try:
+        row = ((await aexec(_sb().table("tenant_email_settings").select("*").eq("tenant_id", tenant_id).limit(1))).data or [None])[0]
+    except Exception:
+        row = None
+    if row and (row.get("domain") or row.get("from_email")):
+        from app.integrations.prod.ses_domain import ses_configured
+        sender = str(row.get("from_email") or "").strip().rsplit("@", 1)[-1].lower()
+        return bool(row.get("domain_verified") and sender == str(row.get("domain") or "").strip().lower() and ses_configured())
+    from app.integrations.prod import mailboxes
+    has_boxes, box = await offload(lambda: mailboxes.pick(tenant_id, _sb()))
+    # Every mailbox at today's limit is the same as no sender: a booking is then taken at once, not refused.
+    return box is not None if has_boxes else _cold_provider_error() is None
+
+
 def booking_link(tenant_id: str) -> str:
     """The customer's meeting booking page, or "" when none is saved."""
     rows = _sb().table("tenant_email_settings").select("booking_url").eq("tenant_id", tenant_id).limit(1).execute().data or []

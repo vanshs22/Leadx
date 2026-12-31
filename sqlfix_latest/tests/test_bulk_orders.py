@@ -65,16 +65,23 @@ def test_chain_outlets_queue_behind_local_businesses():
     assert [n for n, _ in _chains_last(found)] == [2, 5, 6, 7, 0, 1, 3, 4]
 
 
-def test_one_practice_listed_with_each_of_its_dentists_is_one_lead(monkeypatch):
+@pytest.mark.parametrize("earlier", [[], [{"name": "Pearl Smile Dental", "phone": "+441614445250", "address": "3 Fog Lane, Manchester, M20 6AX"}]])
+def test_one_practice_listed_with_each_of_its_dentists_is_one_lead(monkeypatch, earlier):
     saved = []
 
     class Table:
+        def __getattr__(self, _):  # select, eq, neq, order, range: the order's earlier rows
+            def chain(*a, **k):
+                self.asked = True
+                return self
+            return chain
+
         def upsert(self, rows, **_):
             saved.extend(rows)
             return self
 
         def execute(self):
-            return None
+            return type("R", (), {"data": earlier if getattr(self, "asked", False) else None})()
 
     monkeypatch.setattr(bulk_orders, "_sb", lambda: type("Sb", (), {"table": lambda self, _: Table()})())
     at = {"phone": "0161 444 5250", "address": "3 Fog Lane, Manchester, M20 6AX", "source": "overture"}
@@ -83,5 +90,7 @@ def test_one_practice_listed_with_each_of_its_dentists_is_one_lead(monkeypatch):
             {**at, "id": "3", "name": "Other Branch", "address": "9 High St, Manchester, M1 1AA"}]
     bulk_orders._save_items({"id": "o", "vertical": "dentist", "country": "GB", "scanned": 0, "require_contact": "any"}, raws)
     state = {r["lead"]["name"]: (r["state"], r["reason"]) for r in saved}
-    assert state == {"Pearl Smile": ("waiting", None), "A Ashtab": ("rejected", "duplicate"), "Other Branch": ("waiting", None)}
-    assert next(r["lead"] for r in saved if r["lead"]["name"] == "Pearl Smile")["email"] == "desk@pearlsmile.co.uk"
+    first = ("rejected", "duplicate") if earlier else ("waiting", None)  # an earlier page of the order may hold it
+    assert state == {"Pearl Smile": first, "A Ashtab": ("rejected", "duplicate"), "Other Branch": ("waiting", None)}
+    if not earlier:  # a row the order already holds is not rewritten with what a repeat knows
+        assert next(r["lead"] for r in saved if r["lead"]["name"] == "Pearl Smile")["email"] == "desk@pearlsmile.co.uk"

@@ -564,6 +564,22 @@
           "probe": "SELECT count(*) FROM public.custom_field_defs WHERE NOT (entity_type IN ('company','contact','deal','lead'));"
         }
       ]
+    },
+    "20261231000900_leadx_booking_confirm.sql": {
+      "existing_data": "unreviewed: 2 statement(s) can fail or invalidate rows already in a populated database; every probe below must return 0 rows or a 0 count",
+      "validation": "restore the latest backup to a disposable schema, run each probe, fix offending rows, then apply the migration there first",
+      "recovery": "forward-fix the offending rows and re-run; the migration runs in one transaction so a failure leaves the schema unchanged",
+      "rollback": "restore the pre-apply backup (no automatic down migration)",
+      "probes": [
+        {
+          "statement": "ALTER TABLE public.leadx_bookings ADD CONSTRAINT leadx_bookings_status_check CHECK (status IN ('pending','confirmed','cancelled','no_show'));",
+          "probe": "SELECT count(*) FROM public.leadx_bookings WHERE NOT (status IN ('pending','confirmed','cancelled','no_show'));"
+        },
+        {
+          "statement": "ALTER TABLE public.leadx_bookings ADD CONSTRAINT leadx_bookings_no_overlap EXCLUDE USING gist (tenant_id WITH =, host WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE (status IN ('confirmed','pend",
+          "probe": "Inspect manually: no automatic probe for this statement form."
+        }
+      ]
     }
   },
   "limitations": [

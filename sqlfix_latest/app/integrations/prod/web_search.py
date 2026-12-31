@@ -42,6 +42,17 @@ def searxng_url() -> str:
     return (os.getenv("SEARXNG_URL") or "").strip().rstrip("/")
 
 
+_searx_state: dict = {}
+
+
+def _searxng_gate() -> asyncio.Semaphore:
+    """At most LEADX_SEARXNG_CONCURRENCY (default 2) requests in flight: bursts make the engines behind it refuse."""
+    loop = asyncio.get_running_loop()
+    if _searx_state.get("loop") is not loop:
+        _searx_state.update(loop=loop, sem=asyncio.Semaphore(int(os.getenv("LEADX_SEARXNG_CONCURRENCY") or "2")))
+    return _searx_state["sem"]
+
+
 async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict: bool = False, start_page: int = 1) -> Results:
     """Page after page until one brings nothing new; ``max_pages`` only stops an endless list.
     ``strict`` raises when the service fails or its engines all refuse, so that is not remembered as "nothing found"."""
@@ -57,7 +68,8 @@ async def searxng_search(query: str, max_pages: Optional[int] = None, *, strict:
             out.pages += 1
             try:
                 for attempt in (1, 2):
-                    r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
+                    async with _searxng_gate():
+                        r = await client.get(f"{base}/search", params={"q": q, "format": "json", "pageno": page})
                     r.raise_for_status()
                     data = r.json() or {}
                     rows = data.get("results") or []

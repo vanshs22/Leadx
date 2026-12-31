@@ -1,7 +1,8 @@
 """Own booking pages: meeting types (customer), the public page a lead books on, and reminders.
 
 A booking does what a Cal.com one does (booking_api._booked): the lead moves forward, its emails stop, the
-customer is told. The database refuses two confirmed meetings that overlap for one host.
+customer is told. When the workspace can send mail, all of that waits until the guest confirms from their mail;
+the time is held for HOLD meanwhile. The database refuses two held or confirmed meetings that overlap for one host.
 """
 from __future__ import annotations
 
@@ -28,10 +29,23 @@ from app.services.aio import aexec
 logger = logging.getLogger("lead_engine.booking_pages")
 router = APIRouter(tags=["booking pages"])
 UTC = timezone.utc
+HOLD = timedelta(minutes=30)
+_LINK_VERSION = {"feed": "booking_feed_version", "form": "form_link_version"}
 
 
 def _token(tenant_id: str, what: str) -> str:
     return hmac.new(webhook_secret(tenant_id).encode(), what.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def link_token(tenant_id: str, what: str, version: Optional[int]) -> str:
+    """The signature in a shared address. Version 0 is what was handed out before addresses could be replaced."""
+    return _token(tenant_id, f"{what}:{version}" if version else what)
+
+
+async def _link_version(tenant_id: str, what: str) -> int:
+    column = _LINK_VERSION[what]
+    rows = (await aexec(_sb().table("tenants").select(column).eq("id", tenant_id).limit(1))).data or []
+    return int((rows[0] if rows else {}).get(column) or 0)
 
 
 def page_url(path: str) -> str:
@@ -61,7 +75,18 @@ async def list_types(tenant_id: UUID, ctx: TenantContext = Depends(require_tenan
     calendars = await asyncio.to_thread(connectors.calendar_rows, tid)
     return {"items": [{"id": r["id"], "active": r["active"], **r["settings"], "path": f"/book/{r['id']}"} for r in rows],
             "calendars": [{"id": c["id"], "name": c.get("connection_name") or c["provider"], "provider": c["provider"], "error": c.get("last_error")} for c in calendars],
-            "feed_path": f"/public/calendar/{tenant_id.hex}-{_token(tid, 'feed')}.ics"}
+            "feed_path": f"/public/calendar/{tenant_id.hex}-{link_token(tid, 'feed', await _link_version(tid, 'feed'))}.ics"}
+
+
+@router.post("/crm/{tenant_id}/links/{what}/replace")
+async def replace_link(tenant_id: UUID, what: str, ctx: TenantContext = Depends(require_admin)):
+    """A new calendar address or website form link. The old one stops working."""
+    assert_tenant_match(ctx, tenant_id)
+    if what not in _LINK_VERSION:
+        raise HTTPException(404, "Unknown link")
+    tid = str(tenant_id)
+    await aexec(_sb().table("tenants").update({_LINK_VERSION[what]: await _link_version(tid, what) + 1}).eq("id", tid))
+    return {"ok": True}
 
 
 @router.post("/crm/{tenant_id}/booking-types")
@@ -122,10 +147,17 @@ async def _type(type_id: str) -> tuple[dict, booking.BookingType]:
     return rows[0], booking.BookingType(**rows[0]["settings"])
 
 
+def _held_since() -> str:
+    """A pending booking made before this moment has lapsed."""
+    return (datetime.now(UTC) - HOLD).isoformat()
+
+
 async def _availability(tenant_id: str, kind: booking.BookingType, first: date, days: int, but: str = ""):
     start = datetime.combine(first, datetime.min.time(), tzinfo=UTC) - timedelta(days=1)
     end = start + timedelta(days=days + 3)
-    ours = (await aexec(_sb().table("leadx_bookings").select("ref,host,starts_at,ends_at").eq("tenant_id", tenant_id).eq("status", "confirmed")
+    # A hold nobody confirmed in time is let go before the times are counted.
+    await aexec(_sb().table("leadx_bookings").update({"status": "cancelled"}).eq("tenant_id", tenant_id).eq("status", "pending").lt("created_at", _held_since()))
+    ours = (await aexec(_sb().table("leadx_bookings").select("ref,host,starts_at,ends_at").eq("tenant_id", tenant_id).in_("status", ["confirmed", "pending"])
                         .gte("starts_at", start.isoformat()).lte("starts_at", end.isoformat()).limit(1000))).data or []
     calendars = await asyncio.to_thread(connectors.calendar_rows, tenant_id)
 
@@ -181,12 +213,20 @@ async def _lead_owner(tenant_id: str, email: str) -> set[str]:
     return owners | {str(m.get("email") or "").lower() for m in members if str(m.get("auth_user_id")) in owners}
 
 
-async def _send(tenant_id: str, to: str, subject: str, lines: list[str]) -> None:
+async def _send(tenant_id: str, to: str, subject: str, lines: list[str]) -> bool:
     from app.integrations.prod.email_outreach import send_for_tenant
     try:
-        await send_for_tenant(tenant_id, to, " ".join(subject.split())[:180], "".join(f"<p>{html.escape(x)}</p>" for x in lines), "\n\n".join(lines))
-    except Exception as exc:  # the meeting stands; the page already showed the guest the same details
+        got = await send_for_tenant(tenant_id, to, " ".join(subject.split())[:180], "".join(f"<p>{html.escape(x)}</p>" for x in lines), "\n\n".join(lines))
+    except Exception as exc:  # a confirmed meeting stands; the page already showed the guest the same details
         logger.warning("booking mail not sent: %s", type(exc).__name__)
+        return False
+    return bool(got.get("ok") or got.get("uncertain"))
+
+
+async def _mail_ready(tenant_id: str) -> bool:
+    """Whether a confirmation link can reach the guest at all."""
+    from app.integrations.prod.email_outreach import mail_ready
+    return bool(os.getenv("PUBLIC_APP_URL")) and await mail_ready(tenant_id)
 
 
 def _links(tenant_id: str, ref: str) -> list[str]:
@@ -239,9 +279,13 @@ async def _remove_event(tenant_id: str, rows: list[dict]) -> None:
 
 async def _cancel(rows: list[dict]) -> None:
     first, tid = rows[0], rows[0]["tenant_id"]
-    if first["status"] != "confirmed":
+    if first["status"] not in ("confirmed", "pending"):
         return
-    await aexec(_sb().table("leadx_bookings").update({"status": "cancelled"}).eq("ref", first["ref"]))
+    changed = (await aexec(_sb().table("leadx_bookings").update({"status": "cancelled"}).eq("ref", first["ref"]).eq("status", first["status"]))).data
+    if not changed:  # confirmed or cancelled while we looked
+        raise HTTPException(409, "This booking just changed. Please reload the page.")
+    if first["status"] == "pending":  # nothing was written or told yet
+        return
     await aexec(_sb().table("lead_tasks").delete().eq("tenant_id", tid).eq("description", f"cal:{first['ref']}"))
     await _remove_event(tid, rows)
     when = _when(datetime.fromisoformat(first["starts_at"]), first["guest_tz"])
@@ -311,22 +355,64 @@ async def public_book(type_id: UUID, body: Booking, request: Request):
         hosts = [min(free, key=lambda h: (h.lower() not in owners, len(booked.get(h, []))))]
     ref, name = str(uuid.uuid4()), " ".join(body.name.split())
     answers = {q: body.answers[q][:500] for q in kind.questions if body.answers.get(q)}
+    ask = await _mail_ready(tid)
     rows = [{"tenant_id": tid, "type_id": row["id"], "ref": ref, "host": h, "starts_at": start.isoformat(), "ends_at": (start + timedelta(minutes=kind.minutes)).isoformat(),
-             "guest_name": name, "guest_email": email, "guest_tz": booking.zone(body.timezone).key, "answers": answers, "status": "confirmed"} for h in hosts]
+             "guest_name": name, "guest_email": email, "guest_tz": booking.zone(body.timezone).key, "answers": answers,
+             "status": "pending" if ask else "confirmed", "created_at": datetime.now(UTC).isoformat()} for h in hosts]
     try:
         await aexec(_sb().table("leadx_bookings").insert(rows))
     except Exception as exc:
         if getattr(exc, "code", "") == "23P01":  # someone took it between the page and the click
             raise HTTPException(409, "That time is no longer free. Please pick another.") from None
         raise
+    if not ask:
+        return await _finish(tid, kind, rows, calendars)
+    # No token in this answer: only the mail can confirm, so the address has to be the guest's.
+    link = page_url(f"/book/manage/{ref}/{_token(tid, ref)}?confirm={_token(tid, f'confirm:{ref}')}")
+    if not await _send(tid, email, f"Confirm your meeting: {kind.title}", ["Hello,", f"Please confirm your meeting on {_when(start, body.timezone)} within 30 minutes:", link,
+                                                                          "If you did not ask for this meeting, ignore this mail."]):
+        await aexec(_sb().table("leadx_bookings").update({"status": "cancelled"}).eq("ref", ref))
+        raise HTTPException(503, "We could not send the confirmation mail. Please check your address and try again.")
+    return {"pending": True, "start": start.isoformat()}
+
+
+async def _finish(tid: str, kind: booking.BookingType, rows: list[dict], calendars: list[dict]) -> dict:
+    """What a confirmed meeting sets off: the calendar event, the lead, and the mails."""
+    first = rows[0]
+    ref, name, email, answers, hosts = first["ref"], first["guest_name"], first["guest_email"], first["answers"], [r["host"] for r in rows]
+    start = datetime.fromisoformat(first["starts_at"])
     join = await _add_event(tid, kind, rows, calendars)
     await _after(tid, ref, start, name, email)
     where = join or {"meet": "", "teams": ""}.get(kind.location, kind.location)
-    await _send(tid, email, f"Booked: {kind.title}", ["Hello,", f"Your meeting is booked for {_when(start, body.timezone)}.",
+    await _send(tid, email, f"Booked: {kind.title}", ["Hello,", f"Your meeting is booked for {_when(start, first['guest_tz'])}.",
                                                      *([f"Where: {where}"] if where else []), *_links(tid, ref)])
     for host in hosts:
         await _send(tid, host, f"New booking: {kind.title}", [f"{name} <{email}> booked {_when(start, kind.timezone)}.", *(f"{q}: {a}" for q, a in answers.items())])
     return {"ref": ref, "token": _token(tid, ref), "join_url": join, "start": start.isoformat()}
+
+
+class Confirm(BaseModel):
+    code: str = Field(max_length=64)
+
+
+@router.post("/public/booking/{ref}/{token}/confirm")
+async def public_confirm(ref: UUID, token: str, body: Confirm, request: Request):
+    """A button on the page, not the link itself: mail scanners open links."""
+    await _limit(request, "book_change", 20)
+    rows = await _mine(ref, token)
+    tid = rows[0]["tenant_id"]
+    if not hmac.compare_digest(_token(tid, f"confirm:{ref}").encode(), body.code.encode()):
+        raise HTTPException(404, "Booking not found")
+    row, kind = await _type(rows[0]["type_id"])
+    held = (await aexec(_sb().table("leadx_bookings").update({"status": "confirmed"}).eq("ref", str(ref)).eq("status", "pending")
+                        .gte("created_at", _held_since()))).data or []
+    if held:
+        calendars = await asyncio.to_thread(connectors.calendar_rows, tid)
+        order = [h.email for h in kind.hosts]  # the calendar event goes to the first of them
+        await _finish(tid, kind, sorted(held, key=lambda r: order.index(r["host"]) if r["host"] in order else len(order)), calendars)
+    elif (await _mine(ref, token))[0]["status"] != "confirmed":  # read again: a second click may have got there first
+        raise HTTPException(409, "This hold has ended. Please book the time again.")
+    return {"ok": True}
 
 
 async def _mine(ref: UUID, token: str) -> list[dict]:
@@ -414,7 +500,7 @@ async def public_feed(token: str, request: Request):
         tid = str(UUID(hex=workspace))
     except ValueError:
         raise HTTPException(404, "Not found") from None
-    if not hmac.compare_digest(_token(tid, "feed").encode(), signature.encode()):
+    if not hmac.compare_digest(link_token(tid, "feed", await _link_version(tid, "feed")).encode(), signature.encode()):
         raise HTTPException(404, "Not found")
     since = (datetime.now(UTC) - timedelta(days=30)).isoformat()
     rows = (await aexec(_sb().table("leadx_bookings").select("ref,type_id,starts_at,ends_at,guest_name,guest_email").eq("tenant_id", tid)

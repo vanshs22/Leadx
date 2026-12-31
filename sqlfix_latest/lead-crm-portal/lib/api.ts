@@ -1343,6 +1343,7 @@ export const crmCalendar = {
   setType: (tenantId: string, id: string, body: Record<string, unknown>) => api<{ ok: boolean }>(`/crm/${tenantId}/booking-types/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   act: (tenantId: string, ref: string, action: "cancel" | "no-show") => api<{ ok: boolean }>(`/crm/${tenantId}/bookings/${ref}/${action}`, { method: "POST", body: "{}" }),
   webhook: (tenantId: string) => api<{ path: string; secret: string }>(`/crm/${tenantId}/booking-webhook`, { cache: "no-store" }),
+  replaceLink: (tenantId: string, what: "feed" | "form") => api<{ ok: boolean }>(`/crm/${tenantId}/links/${what}/replace`, { method: "POST", body: "{}" }),
 };
 
 export interface Campaign { id: string; name: string; status: string }

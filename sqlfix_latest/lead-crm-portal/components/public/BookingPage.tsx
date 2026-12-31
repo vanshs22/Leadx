@@ -55,7 +55,7 @@ export function BookingPage({ typeId }: { typeId: string }) {
   const [error, setError] = useState("");
   const [start, setStart] = useState("");
   const [form, setForm] = useState<{ name: string; email: string; website: string; answers: Record<string, string> }>({ name: "", email: "", website: "", answers: {} });
-  const [done, setDone] = useState<{ ref: string; token: string; join_url?: string | null } | null>(null);
+  const [done, setDone] = useState<{ ref?: string; token?: string; join_url?: string | null; pending?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => { call<Info>(`/public/book/${typeId}`).then(setInfo).catch((e) => setError(e.message)); }, [typeId]);
@@ -77,7 +77,12 @@ export function BookingPage({ typeId }: { typeId: string }) {
         <p className="mt-1 text-ink-muted">{info.minutes} minutes{info.location ? ` · ${info.location}` : ""}</p>
         {info.description ? <p className="mt-2 text-ink-muted">{info.description}</p> : null}
       </header>
-      {done ? (
+      {done?.pending ? (
+        <div className="card-pad mt-4" role="status">
+          <h2 className="section-title">One more step: check your mail</h2>
+          <p className="mt-1">We sent a link to {form.email}. Press Confirm within 30 minutes to keep {nice(start)}.</p>
+        </div>
+      ) : done ? (
         <div className="card-pad mt-4" role="status">
           <h2 className="section-title">You are booked</h2>
           <p className="mt-1">{nice(start)}. A confirmation is on its way to {form.email}.</p>
@@ -105,7 +110,7 @@ export function BookingPage({ typeId }: { typeId: string }) {
   );
 }
 
-export function ManageBooking({ refId, token }: { refId: string; token: string }) {
+export function ManageBooking({ refId, token, confirm }: { refId: string; token: string; confirm?: string }) {
   const [data, setData] = useState<{ type_id: string; title: string; start: string; status: string } | null>(null);
   const [error, setError] = useState("");
   const [moving, setMoving] = useState(false);
@@ -121,13 +126,16 @@ export function ManageBooking({ refId, token }: { refId: string; token: string }
   return (
     <main className="page max-w-2xl">
       <h1 className="page-title">{data.title}</h1>
-      <p className="mt-2 text-ink-muted" role="status">{data.status === "confirmed" ? `Booked for ${nice(data.start)}.` : "This meeting is cancelled."}</p>
+      <p className="mt-2 text-ink-muted" role="status">{data.status === "confirmed" ? `Booked for ${nice(data.start)}.` : data.status === "pending" ? `${nice(data.start)} is held for you, not yet booked.` : "This meeting is cancelled."}</p>
       {error ? <p role="alert" className="mt-3 text-danger-600">{error}</p> : null}
       {data.status === "confirmed" ? (
         <div className="mt-4 flex gap-2">
           <button type="button" className="btn-secondary" onClick={() => setMoving(!moving)}>Change the time</button>
           <button type="button" className="btn-ghost" onClick={() => { if (window.confirm("Cancel this meeting?")) void act("cancel", {}); }}>Cancel the meeting</button>
         </div>
+      ) : data.status === "pending" ? (
+        confirm ? <button type="button" className="btn-primary mt-4" onClick={() => void act("confirm", { code: confirm })}>Confirm this meeting</button>
+          : <p className="mt-4">Use the link in your confirmation mail.</p>
       ) : <p className="mt-4"><a className="link" href={`/book/${data.type_id}`}>Book another time</a></p>}
       {moving ? (
         <div className="card-pad mt-4">

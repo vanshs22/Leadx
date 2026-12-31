@@ -141,3 +141,75 @@ def test_the_calendar_feed_needs_its_own_signature(site):
     feed = f"/public/calendar/{TENANT.replace('-', '')}-{pages._token(TENANT, 'feed')}.ics"
     assert "BEGIN:VCALENDAR" in web.get(feed).text
     assert web.get(feed.replace("-", "-0", 1)).status_code == 404 and web.get("/public/calendar/nonsense.ics").status_code == 404
+
+
+def _start(web, type_id):
+    tomorrow = (datetime.now(UTC) + timedelta(days=1)).date()
+    return web.get(f"/public/book/{type_id}/slots?first={tomorrow}&days=1").json()["slots"][0]
+
+
+def test_with_mail_set_up_nothing_happens_until_the_guest_confirms(site, monkeypatch):
+    web, db, type_id, mails, followed = site
+
+    async def ready(tid):
+        return True
+
+    delivers = [True]
+
+    async def send(tid, to, subject, lines):
+        mails.append((to, subject, lines))
+        return delivers[0]
+
+    monkeypatch.setattr(pages, "_mail_ready", ready)
+    monkeypatch.setattr(pages, "_send", send)
+    body = {"start": _start(web, type_id), "name": "Sam", "email": "sam@guest.com"}
+    got = web.post(f"/public/book/{type_id}", json=body).json()
+    assert got == {"pending": True, "start": got["start"]} and not followed and [m[0] for m in mails] == ["sam@guest.com"]
+    assert web.post(f"/public/book/{type_id}", json=body).status_code == 409  # held
+    link = next(x for x in mails[0][2] if "/book/manage/" in x)
+    ref, token, code = link.split("/")[-2], link.split("/")[-1].split("?")[0], link.split("confirm=")[1]
+    assert web.post(f"/public/booking/{ref}/{token}/confirm", json={"code": "guess"}).status_code == 404
+    assert web.post(f"/public/booking/{ref}/{token}/confirm", json={"code": code}).status_code == 200
+    assert web.post(f"/public/booking/{ref}/{token}/confirm", json={"code": code}).status_code == 200  # twice is once
+    assert followed == ["sam@guest.com"] and [m[0] for m in mails[1:]] == ["sam@guest.com", "a@x.com"]
+
+    # A hold nobody confirms lapses, and then cannot be confirmed any more.
+    db.store["leadx_bookings"] = []
+    web.post(f"/public/book/{type_id}", json=body)
+    held = db.store["leadx_bookings"][0]
+    held["created_at"] = (datetime.now(UTC) - timedelta(minutes=31)).isoformat()
+    code = pages._token(TENANT, f"confirm:{held['ref']}")
+    assert web.post(f"/public/booking/{held['ref']}/{pages._token(TENANT, held['ref'])}/confirm", json={"code": code}).status_code == 409
+    assert web.post(f"/public/book/{type_id}", json=body).status_code == 200
+
+    db.store["leadx_bookings"], delivers[0] = [], False
+    assert web.post(f"/public/book/{type_id}", json=body).status_code == 503
+    assert [r["status"] for r in db.store["leadx_bookings"]] == ["cancelled"]
+
+
+def test_a_replaced_calendar_address_stops_the_old_one(site, monkeypatch):
+    web, db, *_ = site
+    monkeypatch.setattr(pages, "assert_tenant_match", lambda *_: None)
+    old = f"/public/calendar/{TENANT.replace('-', '')}-{pages._token(TENANT, 'feed')}.ics"
+    assert web.get(old).status_code == 200
+    asyncio.run(pages.replace_link(TENANT, "feed", ctx=None))
+    assert web.get(old).status_code == 404
+    assert web.get(f"/public/calendar/{TENANT.replace('-', '')}-{pages.link_token(TENANT, 'feed', 1)}.ics").status_code == 200
+
+
+def test_a_cancel_that_lost_the_race_changes_nothing(site):
+    web, db, type_id, mails, _ = site
+    got = web.post(f"/public/book/{type_id}", json={"start": _start(web, type_id), "name": "Sam", "email": "sam@guest.com"}).json()
+    stale = [{**db.store["leadx_bookings"][0], "status": "pending"}]  # read before the guest confirmed
+    with pytest.raises(pages.HTTPException):
+        asyncio.run(pages._cancel(stale))
+    assert db.store["leadx_bookings"][0]["status"] == "confirmed" and got["ref"]
+
+
+def test_full_mailboxes_count_as_no_sender(monkeypatch, fake_supabase):
+    from app.integrations.prod import email_outreach, mailboxes
+    monkeypatch.setattr(email_outreach, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(mailboxes, "pick", lambda tid, sb=None: (True, None))
+    assert asyncio.run(email_outreach.mail_ready(TENANT)) is False
+    monkeypatch.setattr(mailboxes, "pick", lambda tid, sb=None: (True, ({}, {})))
+    assert asyncio.run(email_outreach.mail_ready(TENANT)) is True

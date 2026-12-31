@@ -802,7 +802,26 @@ async def _fetch_secondary_pages(base_url: str, html: str, use_firecrawl_for_sec
             for url, content in await _read_pdfs(base_url, [(base_url, html or ""), *zip(used, chunks)], allowed):
                 chunks.append(content); used.append(url)
                 stats["parsed"].append((url, await asyncio.to_thread(_parse_content, content, url)))
+        known = [await asyncio.to_thread(_parse_content, html or "", base_url), *(facts for _, _, facts in done_rows() if facts)]
+        if not any(k.get("email") for k in known):
+            for url, emails in await _legal_page_emails(base_url, html, one, allowed):
+                chunks.append(" ".join(f'<a href="mailto:{e}">{e}</a>' for e in emails)); used.append(url)
+                stats["parsed"].append((url, {"email": emails[0], "emails": emails}))
     return '\n'.join(chunks), used
+
+
+async def _legal_page_emails(base_url: str, html: str, read, allowed) -> list[tuple[str, list[str]]]:
+    """(url, addresses) from the privacy and terms pages, where a small business often prints its only one.
+    Only its own domain or a free mailbox is taken: those pages also name regulators and software vendors."""
+    from app.integrations.prod.contact_quality import _FREEMAIL, site_domain
+    links = [urljoin(base_url, h).split("#", 1)[0] for h in re.findall(r"""href=["']([^"']*(?:privacy|terms)[^"']*)["']""", html or "", re.I)]
+    links = [u for u in dict.fromkeys(links) if _same_domain(u, base_url) and allowed(u)][:2]
+    ours, out = {site_domain(base_url), *_FREEMAIL}, []
+    for url, _, facts in await asyncio.gather(*(read(u) for u in links)):
+        emails = [e for e in (facts or {}).get("emails") or [] if site_domain("https://" + e.rsplit("@", 1)[-1]) in ours]
+        if emails:
+            out.append((url, emails))
+    return out
 
 
 PDF_MAX_FILES, PDF_MAX_PAGES = 2, 10

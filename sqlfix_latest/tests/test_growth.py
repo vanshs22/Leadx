@@ -25,8 +25,9 @@ def test_what_the_customer_typed_is_escaped_in_the_emails():
     assert "{{booking_link}}" in growth.emails({"opening": "Hi."}, "x", "https://a.example/book/1")[0]["body_html"]
 
 
-def test_a_changed_form_link_is_refused(monkeypatch):
-    monkeypatch.setattr(growth, "_token", lambda tenant, what: "a" * 32 if tenant == TENANT else "b" * 32)
+def test_a_changed_form_link_is_refused(monkeypatch, fake_supabase):
+    monkeypatch.setattr(growth, "_sb", lambda: fake_supabase)
+    monkeypatch.setattr(growth, "link_token", lambda tenant, what, version: "a" * 32 if tenant == TENANT else "b" * 32)
     token = growth.form_token(TENANT)
     for bad in (token[:-1] + "0", "nonsense", "2" * 32 + "-" + "a" * 32):
         with pytest.raises(HTTPException) as refused:

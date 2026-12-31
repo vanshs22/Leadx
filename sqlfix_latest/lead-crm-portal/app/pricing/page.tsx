@@ -7,6 +7,7 @@ import { EVERY_PLAN, PACKS, PLANS, count } from "@/lib/plans";
 import { Icon } from "@/components/ui/Icon";
 import { ThemeToggle } from "@/components/theme/ThemeProvider";
 import { Logo } from "@/components/ui/Logo";
+import { TEST_RESULT } from "@/lib/config";
 
 export default function PricingPage() {
   const [plans, setPlans] = useState(PLANS);
@@ -129,7 +130,7 @@ export default function PricingPage() {
 
         <div className="mx-auto mt-16 max-w-3xl border-t border-line pt-10">
           <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-ink">What is the difference between list, verified and proven leads?</h2>
-          <p className="mt-3 text-sm leading-7 text-ink-muted">A list lead is an open business from public data, with duplicates and opt-outs removed, and always with the contact type you ask for. A verified lead has also had its website read, its email checked, and its fit with your target scored before it reaches you. A proven lead is a verified lead where we also saw a dated sign that the business needs what you sell, and we show you where. What is known differs by market, so not every lead has every field.</p>
+          <p className="mt-3 text-sm leading-7 text-ink-muted">A list lead is an open business from public data, with duplicates and opt-outs removed, and always with the contact type you ask for. A verified lead has also had its website read, its email checked, and its fit with your target scored before it reaches you. A proven lead is a verified lead where we also saw a dated sign that the business needs what you sell, and we show you where. What is known differs by market, so not every lead has every field. {TEST_RESULT}</p>
         </div>
       </section>
 

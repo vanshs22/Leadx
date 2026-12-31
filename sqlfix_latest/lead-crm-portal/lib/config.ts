@@ -108,3 +108,6 @@ export function getPortalPollingDeadlineMs(): number {
   const seconds = Number(raw);
   return (Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86400) : 300) * 1000;
 }
+
+/** What the public pages may claim: set below the worst city of the last four-city quality run. */
+export const TEST_RESULT = "In our test of 200 leads in each of four US and UK cities, at least 90% had a phone number, 60% a website and 25% an email address. Results differ by trade and town.";

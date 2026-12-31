@@ -1,5 +1,7 @@
-# Self-hosted SearXNG for LeadX discovery. DuckDuckGo is the general engine: Bing ignored the town in every test search,
-# and Mojeek is behind a CAPTCHA. Internal only: do not publish this port; the API and worker reach it on the compose network.
+# Self-hosted SearXNG for LeadX discovery. Two engines, so one refusing does not stop searching: DuckDuckGo, then Seznam
+# (both gave local results in testing). Bing ignored the town, Brave and Qwant refused the test server, and Mojeek is
+# switched off upstream because of its CAPTCHA. SearXNG rests an engine that refuses (CAPTCHA: one hour).
+# Internal only: do not publish this port; the API and worker reach it on the compose network.
 use_default_settings:
   engines:
     remove:   # these answer with Google's results, and Google does not allow automated queries
@@ -15,6 +17,8 @@ use_default_settings:
       - startpage
       - startpage news
       - startpage images
+engines:
+  - {name: seznam, disabled: false}
 general: {debug: false, instance_name: "leadx-searxng"}
 server:   # secret_key comes from the SEARXNG_SECRET environment variable
   limiter: false                     # no public traffic reaches this instance

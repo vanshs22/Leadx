@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Notice, Panel } from "@/components/ui/Primitives";
-import { crmGrowth, type GrowthDraft, type GrowthIdeas, type Referral } from "@/lib/api";
+import { crmCalendar, crmGrowth, type GrowthDraft, type GrowthIdeas, type Referral } from "@/lib/api";
 import { getTenantId } from "@/lib/tenant";
 
 const why = (caught: unknown) => (caught instanceof Error ? caught.message : "Could not do that.");
@@ -59,10 +59,15 @@ export function GrowthTools() {
   const [form, setForm] = useState("");
   const [referral, setReferral] = useState<Referral | null>(null);
   const [copied, setCopied] = useState("");
+  const loadForm = (tid: string) => crmGrowth.form(tid).then((r) => setForm(r.url.startsWith("http") ? r.url : `${window.location.origin}${r.path}`)).catch(() => {});
+  async function replaceForm() {
+    if (!window.confirm("Make a new form link? The code on your website stops working until you paste the new one.")) return;
+    try { await crmCalendar.replaceLink(getTenantId(), "form"); await loadForm(getTenantId()); setCopied(""); } catch (caught) { window.alert((caught as Error).message); }
+  }
   useEffect(() => {
     const tid = getTenantId();
     crmGrowth.ideas(tid).then(setIdeas).catch(() => {});
-    crmGrowth.form(tid).then((r) => setForm(r.url.startsWith("http") ? r.url : `${window.location.origin}${r.path}`)).catch(() => {});
+    void loadForm(tid);
     crmGrowth.referral(tid).then((r) => setReferral({ ...r, url: r.url.startsWith("http") ? r.url : `${window.location.origin}${r.path}` })).catch(() => {});
   }, []);
   const snippet = `<iframe src="${form}" title="Contact us" style="width:100%;max-width:420px;height:520px;border:0"></iframe>`;
@@ -91,7 +96,7 @@ export function GrowthTools() {
         {form ? (
           <Panel title="A contact form and chat for your website" description="Messages arrive in your contacts and notifications.">
             <p className="break-all font-mono text-xs text-ink-muted">{snippet}</p>
-            <div className="mt-3 flex gap-2"><button type="button" className="btn-secondary btn-sm" onClick={() => copy("form", snippet)}>{copied === "form" ? "Copied" : "Copy form code"}</button><button type="button" className="btn-secondary btn-sm" onClick={() => copy("chat", chat)}>{copied === "chat" ? "Copied" : "Copy chat button code"}</button><a className="btn-ghost btn-sm" href={form} target="_blank" rel="noreferrer">Open the form</a></div>
+            <div className="mt-3 flex gap-2"><button type="button" className="btn-secondary btn-sm" onClick={() => copy("form", snippet)}>{copied === "form" ? "Copied" : "Copy form code"}</button><button type="button" className="btn-secondary btn-sm" onClick={() => copy("chat", chat)}>{copied === "chat" ? "Copied" : "Copy chat button code"}</button><a className="btn-ghost btn-sm" href={form} target="_blank" rel="noreferrer">Open the form</a><button type="button" className="btn-ghost btn-sm" onClick={() => void replaceForm()}>Make a new link</button></div>
           </Panel>
         ) : null}
         {referral && referral.reward > 0 ? (

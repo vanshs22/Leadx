@@ -71,3 +71,14 @@ def test_quality_and_selection_require_usable_contact_for_accepted_tiers():
         {"tier": "C", "email": "owner@glowspa.com", "email_status": "valid"},
     ], decision)
     assert [row["email"] for row in selected] == ["owner@glowspa.com"]
+
+
+def test_a_hiring_or_billing_address_never_beats_the_front_desk():
+    from app.integrations.prod.contact_quality import rank_emails
+    site = "https://acmepipes.com"
+    for other in ("hr", "careers", "jobs", "billing", "accounts", "payroll"):
+        got = rank_emails([f"{other}@acmepipes.com", "info@acmepipes.com"], site)
+        assert got[0] == "info@acmepipes.com", other
+    # A person still beats the front desk, and a hiring address is still kept, only last.
+    assert rank_emails(["hr@acmepipes.com", "info@acmepipes.com", "jane.doe@acmepipes.com"], site) == [
+        "jane.doe@acmepipes.com", "info@acmepipes.com", "hr@acmepipes.com"]

@@ -2,6 +2,7 @@ import { PLANS, count } from "@/lib/plans";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Logo } from "@/components/ui/Logo";
+import { TEST_RESULT } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 
@@ -73,8 +74,9 @@ export default function Landing() {
             Find local businesses<br />that need what you sell.<br /><span className="landing-accent">See the proof before you call.</span>
           </h1>
           <p className="mt-6 max-w-xl text-base leading-7 text-brand-200 sm:text-[1.0625rem] sm:leading-8">
-            Acelune searches maps, directories and the open web page by page and suburb by suburb, finds the owner, email and phone, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
+            Acelune searches maps, directories and the open web page by page and suburb by suburb, finds phone numbers, websites, email addresses and, when public, the owner&apos;s name, checks them, and delivers only leads you can contact. Discovery, enrichment, CRM and outreach in one price, with no per-seat fees.
           </p>
+          <p className="mt-3 max-w-xl text-[0.8125rem] leading-6 text-brand-300">{TEST_RESULT}</p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link href="/signup" className="landing-primary">Start free, no card <Icon name="arrow" size={16} /></Link>
             <Link href="/sample" className="landing-secondary">See a free sample</Link>

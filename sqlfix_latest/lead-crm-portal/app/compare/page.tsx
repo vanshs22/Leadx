@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Icon } from "@/components/ui/Icon";
 import { ThemeToggle } from "@/components/theme/ThemeProvider";
 import { Logo } from "@/components/ui/Logo";
+import { TEST_RESULT } from "@/lib/config";
 
 export const metadata = {
   title: "Acelune vs Apollo, Clay, Instantly, HighLevel and others",
@@ -95,7 +96,7 @@ const included = [
   "Proven leads show the need, the date and where it was seen, and are held 60 days against others who sell the same thing",
   "Every page of map results, then suburbs and nearby towns, past the ~120-result cap of a single search",
   "Directories, OpenStreetMap, Overture and the open web merged and de-duplicated",
-  "Owner, email, phone and social profiles from the business's own site",
+  "Email, phone and social profiles from the business's own site, and the owner's name when it is public",
   "Email and phone checks, shown on each lead; dead contacts credited back",
   "An API and an AI-assistant (MCP) connection to your own leads",
   "Scoring with the reason behind each score",
@@ -103,6 +104,7 @@ const included = [
   "Booking pages and a calendar that refuses double bookings",
   "Lead routing rules and an enquiry form for your own website",
   "Unlimited teammates on every plan",
+  TEST_RESULT,
 ];
 
 export default function ComparePage() {

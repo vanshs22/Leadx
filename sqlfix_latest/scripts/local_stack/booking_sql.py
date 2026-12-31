@@ -45,6 +45,34 @@ def main() -> None:
     assert web.post(f"/public/booking/{ref}/{token}/cancel").status_code == 200
     assert sql(f"select count(*) from lead_tasks where tenant_id = '{tid}' and description = 'cal:{ref}'") == "0"
     assert web.post(f"/public/book/{type_id}", json={**body, "start": slots[3]}).status_code == 200  # a cancelled time is free again
+
+    # With mail set up the time is only held: the database blocks it, a lapsed hold frees it, and confirming books it.
+    links: list[str] = []
+
+    async def ready(_tid):
+        return True
+
+    async def send(_tid, _to, _subject, lines):
+        links.extend(x for x in lines if "/book/manage/" in x)
+        return True
+
+    pages._mail_ready, pages._send = ready, send
+    os.environ.setdefault("PUBLIC_APP_URL", "http://site.local")
+    later = {**body, "email": "second@example.org", "start": slots[6]}
+    assert web.post(f"/public/book/{type_id}", json=later).json()["pending"] is True
+    assert web.post(f"/public/book/{type_id}", json=later).status_code == 409
+    sql(f"update leadx_bookings set created_at = now() - interval '31 minutes' where tenant_id = '{tid}' and status = 'pending'")
+    assert web.post(f"/public/book/{type_id}", json=later).json()["pending"] is True  # the lapsed hold was let go
+    url = links[-1]
+    ref, token, code = url.split("/")[-2], url.split("/")[-1].split("?")[0], url.split("confirm=")[1]
+    assert web.post(f"/public/booking/{ref}/{token}/confirm", json={"code": code}).status_code == 200
+    assert sql(f"select status from leadx_bookings where ref = '{ref}'") == "confirmed"
+    assert sql(f"select count(*) from lead_tasks where tenant_id = '{tid}' and description = 'cal:{ref}'") == "1"
+
+    old = f"/public/calendar/{tid.replace('-', '')}-{pages._token(tid, 'feed')}.ics"
+    assert web.get(old).status_code == 200
+    sql(f"update tenants set booking_feed_version = 1 where id = '{tid}'")
+    assert web.get(old).status_code == 404
     print("booking checks passed")
 
 

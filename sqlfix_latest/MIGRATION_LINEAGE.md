@@ -1,6 +1,6 @@
 # LeadX migration lineage
 
-The executable database source of truth is `supabase/migrations/`, containing **78 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
+The executable database source of truth is `supabase/migrations/`, containing **79 ordered migrations**. `SUPABASE_FULL_MIGRATION.sql` is the clean-install mirror of that same chain. Apply one path only: Supabase CLI migrations or the root mirror, never both.
 
 Legacy SQL patches are retained only as historical/source material and are not a current install path. Existing tables, statuses, rows, and RLS boundaries are preserved by the additive 16.0 data-plane migrations.
 
@@ -58,3 +58,4 @@ The current durable, data-plane, and product-state tail is eighteen ordered migr
 - `20261231000600_leadx_routing.sql` — routing rules for new leads, summary email schedule, lead custom fields. Additive.
 - `20261231000700_leadx_email.sql` — sequence steps limited to matching leads. Additive.
 - `20261231000800_leadx_growth.sql` — referral columns and area counts for public pages. Additive.
+- `20261231000900_leadx_booking_confirm.sql` — bookings can wait for the guest's confirmation; calendar and form links can be replaced. Additive.

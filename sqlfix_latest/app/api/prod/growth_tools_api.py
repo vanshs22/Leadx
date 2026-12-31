@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.api.prod.booking_pages_api import _token, page_url
+from app.api.prod.booking_pages_api import link_token, page_url
 from app.memory.paging import all_rows
 from app.memory.supabase_client import get_supabase
 from app.middleware.auth import TenantContext, assert_tenant_match, require_admin, require_tenant
@@ -168,7 +168,8 @@ async def ideas(tenant_id: UUID, ctx: TenantContext = Depends(require_tenant)):
 # A form for the customer's own website
 
 def form_token(tenant_id: str) -> str:
-    return f"{UUID(tenant_id).hex}-{_token(tenant_id, 'form')}"
+    rows = _sb().table("tenants").select("form_link_version").eq("id", tenant_id).limit(1).execute().data or []
+    return f"{UUID(tenant_id).hex}-{link_token(tenant_id, 'form', (rows[0] if rows else {}).get('form_link_version'))}"
 
 
 async def _form_tenant(token: str) -> dict:
@@ -177,10 +178,9 @@ async def _form_tenant(token: str) -> dict:
         tid = str(UUID(hex_id))
     except ValueError:
         raise HTTPException(404, "Not found") from None
-    if not hmac.compare_digest(_token(tid, "form").encode(), signature.encode()):
-        raise HTTPException(404, "Not found")
-    rows = (await aexec(_sb().table("tenants").select("id,name,brand_name,status").eq("id", tid).limit(1))).data or []
-    if not rows or rows[0].get("status") != "active":
+    rows = (await aexec(_sb().table("tenants").select("id,name,brand_name,status,form_link_version").eq("id", tid).limit(1))).data or []
+    version = rows[0].get("form_link_version") if rows else None
+    if not hmac.compare_digest(link_token(tid, "form", version).encode(), signature.encode()) or not rows or rows[0].get("status") != "active":
         raise HTTPException(404, "Not found")
     return rows[0]
 
@@ -188,7 +188,8 @@ async def _form_tenant(token: str) -> dict:
 @router.get("/crm/{tenant_id}/growth/form")
 async def form_link(tenant_id: UUID, ctx: TenantContext = Depends(require_tenant)):
     assert_tenant_match(ctx, tenant_id)
-    return {"url": page_url(f"/f/{form_token(str(tenant_id))}"), "path": f"/f/{form_token(str(tenant_id))}"}
+    token = await asyncio.to_thread(form_token, str(tenant_id))
+    return {"url": page_url(f"/f/{token}"), "path": f"/f/{token}"}
 
 
 @router.get("/public/form/{token}")

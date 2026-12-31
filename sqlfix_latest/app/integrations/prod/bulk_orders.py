@@ -20,7 +20,7 @@ from app.integrations.prod import routes
 from app.integrations.prod import area
 from app.integrations.prod.industry_terms import same_trade
 from app.integrations.prod.open_data import country_places
-from app.integrations.prod.public_registers import register_places
+from app.integrations.prod.public_registers import add_florida_owners, name_key, register_places
 from app.integrations.prod.utils import extract_domain, normalize_email, normalize_phone
 from app.services.aio import to_async
 
@@ -164,7 +164,7 @@ FIRST_WAIT = float(os.getenv("LEADX_FIRST_SOURCE_SECONDS", "12"))
 
 def _match_keys(raw: dict) -> list:
     digits = re.sub(r"\D", "", str(raw.get("phone") or ""))[-9:]
-    name = re.sub(r"[\W_]", "", re.sub(r"\b(?:ltd|limited|llc|inc|pllc|pc|the)\b", "", str(raw.get("name") or "").lower()))
+    name = name_key(raw.get("name"))
     post = re.findall(r"\b\d{5}\b|\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b", f"{raw.get('address') or ''} {raw.get('postcode') or ''}".upper())
     return ([digits] if len(digits) == 9 else []) + ([(name, post[-1].replace(" ", ""))] if name and post else [])
 
@@ -226,10 +226,23 @@ def _one_per_desk(raws: list[dict]) -> tuple[list[dict], set]:
     return out, repeats
 
 
+def _saved_desks(order_id: str) -> list[dict]:
+    """Name, phone and address of the businesses this order already holds, so a repeat on a later page is seen."""
+    out: list[dict] = []
+    while True:
+        rows = (_sb().table("bulk_order_items").select("name:lead->>name,phone:lead->>phone_e164,address:lead->>address").eq("order_id", order_id)
+                .neq("state", "rejected").order("source_id").range(len(out), len(out) + 999).execute().data or [])
+        out += rows
+        if len(rows) < 1000:
+            return out
+
+
 def _save_items(order: dict, raws: list[dict]) -> None:
     rows, order_id = [], order["id"]
-    # shortcut: repeats are found within one batch of the list; compare against saved rows if later pages show them.
-    raws, repeats = _one_per_desk(raws)
+    add_florida_owners(raws)
+    old = _saved_desks(order_id)
+    raws, repeats = _one_per_desk(old + raws)
+    raws = raws[len(old):]
     for n, (raw, lead) in enumerate(_chains_last([(raw, to_lead(raw, order["vertical"], order["country"])) for raw in raws])):
         reason = "no_usable_name" if lead is None else "duplicate" if id(raw) in repeats else None if _has(lead, order["require_contact"]) else "contact_not_usable"
         rows.append({"order_id": order_id, "source_id": f"{raw.get('source') or 'overture'}:{raw['id']}", "seq": int(order["scanned"]) + n,

@@ -111,3 +111,23 @@ def test_a_just_opened_order_keeps_only_recent_licences(monkeypatch):
     order = {"id": "o1", "vertical": "plumber", "country": "US", "region": "FL", "city": "Orlando", "opened_within_days": 180, "requested": 5, "delivered": 0}
     got = asyncio.run(bulk_orders._find(order))
     assert saved == ["new"] and got["status"] == "delivering" and got["source_done"]
+
+
+def test_florida_licence_list_names_the_holder_of_a_business_already_found(monkeypatch, tmp_path):
+    def line(person, business, city, zipcode, status='"C","A"'):
+        return f'"06","CFC","{person}","{business}","","1 A ST","","","{city}","FL","{zipcode}","23","001",{status},"","","","","","CFC001",""\n'
+
+    (tmp_path / "fl-licences.csv").write_text(line("PEREZ, ANA M", "FLOW RIGHT PLUMBING, LLC", "MIAMI", "33101-1234")
+                                              + line("GONE, GUY", "OLD PIPES INC", "MIAMI", "33101", '"C","I"')
+                                              + line("ONE, AMY", "TWO HOLDERS LLC", "TAMPA", "33602")
+                                              + line("OTHER, BOB", "TWO HOLDERS LLC", "TAMPA", "33602"))
+    monkeypatch.setenv("LEADX_PLACES_DIR", str(tmp_path))
+    rows = [{"name": "Flow Right Plumbing", "region": "US-FL", "postcode": "33101"},
+            {"name": "Flow Right Plumbing LLC", "region": "FL", "city": "Miami"},
+            {"name": "Flow Right Plumbing", "region": "TX", "postcode": "33101"},
+            {"name": "Flow Right Plumbing", "region": "FL", "postcode": "33101", "owner_name": "Kept Name"},
+            {"name": "Old Pipes", "region": "FL", "postcode": "33101"},
+            {"name": "Two Holders", "region": "FL", "postcode": "33602"}]
+    pr.add_florida_owners(rows)
+    assert [r.get("owner_name") for r in rows] == ["Ana M Perez", "Ana M Perez", None, "Kept Name", None, None]
+    assert rows[0]["owner_title"] == "licence holder" and len(rows) == 6
