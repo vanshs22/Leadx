@@ -52,3 +52,18 @@ async def test_the_autopilot_writes_from_the_proven_need_and_never_asks_a_model_
 
     row = await autonomous_copy.get_or_create_copy("c1", "e1", "a1", 1, "s", "<p>b</p>")
     assert row["provider"] == "library" and row["approved"] is True and "could not find a way to book online" in row["body_text"]
+
+
+def test_a_seller_of_lead_lists_can_run_the_autopilot_and_every_screen_offers_the_same_choices(fake_supabase, monkeypatch):
+    from pathlib import Path
+
+    from app.integrations.prod import autonomous_campaigns as ac
+
+    monkeypatch.setattr(ac, "get_supabase", lambda: fake_supabase)
+    fake_supabase.store["icp_profiles"] = [{"id": "i1", "tenant_id": "t1", "vertical": "marketing agency", "offer_category": "leads"}]
+    assert ac._audience("t1", "i1")["id"] == "i1"
+    root = Path(__file__).parent.parent
+    screen = (root / "lead-crm-portal/lib/offers.ts").read_text()
+    order = (root / "app/api/prod/bulk_orders_api.py").read_text().split('pattern=r"^(websites|', 1)[1].split(")$", 1)[0]
+    assert all(f'["{key}", "{label}' in screen for key, (label, _) in OFFERS.items())
+    assert {"websites", *order.split("|")} == set(OFFERS) - {"other"}

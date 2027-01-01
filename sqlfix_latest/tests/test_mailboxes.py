@@ -35,3 +35,20 @@ async def test_the_mailbox_with_most_room_sends_and_full_ones_wait(monkeypatch, 
     assert (await email_outreach.send_for_tenant("t", "x@y.com", "s", "h"))["ok"] and used == ["b@example.com"]
     sent.update({"smtp:1": 10, "smtp:2": 30})
     assert (await email_outreach.send_for_tenant("t", "x@y.com", "s", "h"))["error"] == "smtp:daily_limit" and len(used) == 1
+
+
+@pytest.mark.asyncio
+async def test_only_the_operator_workspace_sends_through_the_servers_mailbox(monkeypatch, fake_supabase):
+    fake_supabase.store["tenants"] = [{"id": "own", "is_operator": True}, {"id": "client", "is_operator": False}]
+    monkeypatch.setenv("SMTP_HOST", "email-smtp.us-east-1.amazonaws.com")
+    monkeypatch.setenv("SMTP_FROM", "hello@acelune-mail.com")
+    monkeypatch.setattr(mailboxes, "saved", lambda tenant_id=None, sb=None: [])
+    monkeypatch.setattr(email_outreach, "_get_daily_sent", lambda name: 0)
+    monkeypatch.setattr(email_outreach, "_bump_daily_sent", lambda name, n=1: None)
+    used = []
+    monkeypatch.setattr(email_outreach, "send_via_smtp_sync", lambda to, *a: used.append(to) or {"ok": True, "provider": "smtp"})
+    refused = await email_outreach.send_for_tenant("client", "x@y.com", "s", "h")
+    assert refused["error"] == "no_email_provider_configured" and not used
+    assert not await email_outreach.mail_ready("client")
+    assert await email_outreach.mail_ready("own")
+    assert (await email_outreach.send_for_tenant("own", "x@y.com", "s", "h"))["ok"] and used == ["x@y.com"]

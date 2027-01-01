@@ -412,7 +412,7 @@ export default function SearchPage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button className="btn-ghost" onClick={() => setEmailOpen(false)}>Close</button>
             <button disabled={sending} className="btn-primary" onClick={sendProposal}>
-              {sending ? "Sending…" : "Send via Resend / SMTP"}
+              {sending ? "Sending…" : "Send from my mailbox"}
             </button>
           </div>
         }

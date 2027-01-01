@@ -18,6 +18,7 @@ OFFERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "seo_ads": ("SEO and ads", ("missing_page_basics", "ads_without_capture", "slow_or_broken_site")),
     "local_services": ("Payments, insurance, accounting, supplies, cleaning", ("new_business", "permit_or_expansion")),
     "recruiting": ("Recruiting, HR, training", ("hiring", "hiring_front_desk", "hiring_marketing", "hiring_sales")),
+    "leads": ("Lead lists and sales tools", ("hiring_sales",)),
     "software": ("IT and software", ("tools_in_use",)),
     "reviews": ("Review management", ("review_drop", "negative_reviews_unanswered")),
     "marketing": ("Marketing agency", ("no_website", "slow_or_broken_site", "new_business", "new_website", "hiring_marketing")),

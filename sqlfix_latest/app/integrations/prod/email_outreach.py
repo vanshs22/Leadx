@@ -104,6 +104,15 @@ def _sb():
     return get_supabase()
 
 
+def _is_operator(tenant_id: str) -> bool:
+    """Only our own workspace may use the server's mailbox: it is on our account, so a customer's cold mail there is ours to answer for."""
+    try:
+        rows = _sb().table("tenants").select("is_operator").eq("id", tenant_id).limit(1).execute().data or []
+    except Exception:
+        return False
+    return bool(rows and rows[0].get("is_operator"))
+
+
 async def mail_ready(tenant_id: str) -> bool:
     """Whether ``send_for_tenant`` has a sender with room to send, in the order it tries them."""
     try:
@@ -117,7 +126,9 @@ async def mail_ready(tenant_id: str) -> bool:
     from app.integrations.prod import mailboxes
     has_boxes, box = await offload(lambda: mailboxes.pick(tenant_id, _sb()))
     # Every mailbox at today's limit is the same as no sender: a booking is then taken at once, not refused.
-    return box is not None if has_boxes else _cold_provider_error() is None
+    if has_boxes:
+        return box is not None
+    return _cold_provider_error() is None and await offload(_is_operator, tenant_id)
 
 
 def booking_link(tenant_id: str) -> str:
@@ -279,6 +290,33 @@ async def send_via_resend(
         return {"ok": False, "error": str(e), "provider": "resend", "uncertain": not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))}
 
 
+def _ses_region(host: str) -> str:
+    m = re.fullmatch(r"email-smtp(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com", (host or "").strip().lower())
+    return m[1] if m else ""
+
+
+def _keep_data_reply(host: str, s, into: list) -> None:
+    """For SES, note what it answers to the message itself: Python's ``sendmail`` drops it."""
+    if not _ses_region(host):
+        return
+    data = s.data
+
+    def keep(msg):
+        code, reply = data(msg)
+        into.append(reply)
+        return code, reply
+    s.data = keep
+
+
+def _ses_message_id(host: str, replies: list) -> Optional[str]:
+    """SES replaces our Message-ID and names its own in ``250 Ok <id>``. Replies and follow-ups thread on that one."""
+    region = _ses_region(host)
+    words = replies[-1].decode("ascii", "replace").split() if region and replies else []
+    if len(words) != 2 or words[0].lower() != "ok":
+        return None
+    return f"<{words[1]}@{'email' if region == 'us-east-1' else region}.amazonses.com>"
+
+
 def send_via_smtp_sync(
     to: str,
     subject: str,
@@ -324,6 +362,7 @@ def send_via_smtp_sync(
         msg.attach(MIMEText(text, "plain", "utf-8"))
     msg.attach(MIMEText(html or text or "", "html", "utf-8"))
     handed_over = sent = False
+    replies: list = []
     context = ssl.create_default_context()  # the server must prove who it is before it gets the password
     try:
         if box and box.get("api"):
@@ -338,6 +377,7 @@ def send_via_smtp_sync(
                 if user and password:
                     s.login(user, password)
                 handed_over = True
+                _keep_data_reply(host, s, replies)
                 s.sendmail(from_addr, [to], msg.as_string())
                 sent = True
         else:
@@ -345,12 +385,13 @@ def send_via_smtp_sync(
                 if user and password:
                     s.login(user, password)
                 handed_over = True
+                _keep_data_reply(host, s, replies)
                 s.sendmail(from_addr, [to], msg.as_string())
                 sent = True
-        return {"ok": True, "provider": "smtp", "provider_id": message_id}
+        return {"ok": True, "provider": "smtp", "provider_id": _ses_message_id(host, replies) or message_id}
     except Exception as e:
         if sent:
-            return {"ok": True, "provider": "smtp", "provider_id": message_id}
+            return {"ok": True, "provider": "smtp", "provider_id": _ses_message_id(host, replies) or message_id}
         refused = isinstance(e, (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused)) or 400 <= getattr(getattr(e, "response", None), "status_code", 0) < 500
         # No answer after handing the mail over: it may have gone out, so the caller must not send it again.
         return {"ok": False, "error": str(e), "provider": "smtp", "provider_id": message_id, "uncertain": handed_over and not refused}
@@ -989,6 +1030,8 @@ async def send_for_tenant(
         if res.get("ok") or res.get("uncertain"):
             await offload(_bump_daily_sent, f"smtp:{row['id']}", 1)
         return {**res, "provider_operation_id": provider_operation_id} if provider_operation_id else res
+    if not await offload(_is_operator, tenant_id):
+        return {"ok": False, "error": "no_email_provider_configured", "hint": "Connect your mailbox in Settings, then send again."}
     result = await send_with_cascade(
         to, subject, html, text, reply_to=reply_to,
         unsubscribe_url_value=unsubscribe_url_value,

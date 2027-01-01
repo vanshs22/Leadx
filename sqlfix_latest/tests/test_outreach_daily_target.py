@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import email
+import smtplib
 import json
 import ssl
 
@@ -75,6 +76,25 @@ def test_smtp_sends_headers_and_message_id(monkeypatch):
     msg = email.message_from_string(captured["raw"])
     assert msg["List-Unsubscribe"] == f"<{UNSUB}>" and msg["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     assert res["provider_id"] == msg["Message-ID"]
+
+
+@pytest.mark.parametrize("region,domain", [("us-east-1", "email.amazonses.com"), ("eu-west-1", "eu-west-1.amazonses.com")])
+def test_ses_over_smtp_keeps_the_message_id_the_recipient_sees(monkeypatch, region, domain):
+    monkeypatch.setenv("SMTP_HOST", f"email-smtp.{region}.amazonaws.com")
+    monkeypatch.setenv("SMTP_FROM", "me@acme.com")
+
+    class S(smtplib.SMTP):  # the real sendmail, with the network calls replaced
+        def __init__(self, *a, **k): super().__init__()
+        def __exit__(self, *a): raise smtplib.SMTPServerDisconnected("gone at goodbye")  # after SES took the mail
+        def ehlo_or_helo_if_needed(self): ...
+        def ehlo(self, name=""): ...
+        def starttls(self, context=None): ...
+        def mail(self, sender, options=()): return 250, b"Ok"
+        def rcpt(self, recip, options=()): return 250, b"Ok"
+        def data(self, msg): return 250, b"Ok 0100018f-abc-000000"
+
+    monkeypatch.setattr(email_outreach.smtplib, "SMTP", S)
+    assert email_outreach.send_via_smtp_sync("a@b.com", "s", "<p>x</p>", "x")["provider_id"] == f"<0100018f-abc-000000@{domain}>"
 
 
 @pytest.mark.asyncio

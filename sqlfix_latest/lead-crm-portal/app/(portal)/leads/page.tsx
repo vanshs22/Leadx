@@ -534,7 +534,7 @@ export default function LeadsPage() {
               Merge tags: <code className="font-mono">{"{{name}}"} {"{{company}}"} {"{{owner}}"} {"{{city}}"} {"{{pitch}}"} {"{{tier}}"}</code>
             </p>
           </div>
-          <Notice tone="neutral">Uses Resend or SMTP. Max 100 per batch. Leads without email are skipped.</Notice>
+          <Notice tone="neutral">Sent from your own mailbox. Max 100 per batch. Leads without email are skipped.</Notice>
         </div>
       </Drawer>
 

@@ -5,6 +5,7 @@ export const OFFERS: [string, string][] = [
   ["seo_ads", "SEO and ads"],
   ["local_services", "Payments, insurance, accounting, supplies, cleaning"],
   ["recruiting", "Recruiting, HR, training"],
+  ["leads", "Lead lists and sales tools"],
   ["software", "IT and software"],
   ["reviews", "Review management"],
   ["marketing", "Marketing agency"],

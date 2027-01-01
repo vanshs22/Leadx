@@ -10,6 +10,19 @@ What it does once a campaign is active:
 6. Stop rules: when a lead replies, the sequence stops and you get a notification (in-app, plus Telegram if that is your delivery channel). If the reply asks to be removed ("unsubscribe", "remove me", "stop emailing me"), or the email bounces, or the recipient clicks unsubscribe, the address goes on the global opt-out list and is never emailed again by any campaign.
 7. EU and UK recipients are skipped unless you untick "Exclude EU/UK recipients" and write your lawful basis.
 
+Only your own workspace (the internal one made under Admin, Prospecting) sends through the server's `SMTP_*` mailbox. Every other workspace connects its own mailbox in Settings.
+
+## Your own outreach through Amazon SES
+
+AWS [does not allow unsolicited mail](https://aws.amazon.com/aup/) and may refuse or suspend the account. A mailbox from another provider goes in the same `SMTP_*` settings with no code change.
+
+1. Buy a second domain, close to your brand, so that complaints never touch your main one. In SES, verify it with Easy DKIM.
+2. [Ask for production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) and describe truthfully who you write to, how they opt out and how you handle bounces. Until it is granted, SES delivers only to addresses you have verified.
+3. In SES, SMTP settings, create SMTP credentials. Set `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Start with `SMTP_DAILY_LIMIT=10` and `DOMAIN_DAILY_CAP=10`, and raise both to 30 after two weeks. Leave `AWS_ACCESS_KEY_ID` empty: with it, customers could send from your AWS account.
+4. Make one SNS topic and set `SES_SNS_TOPIC_ARN` to it. Send the domain's bounce and complaint notifications to it, and subscribe `https://<your site>/backend/crm/webhooks/ses-events`. Hard bounces and complaints are then blocked for good.
+5. For replies, set `REPLY_DOMAIN` to a subdomain, point its MX record at SES receiving (only some regions have it), and add a receipt rule that publishes to the same topic with the message included, encoded as UTF-8. Subscribe `https://<your site>/backend/crm/webhooks/ses-inbound`. A reply then stops the sequence.
+6. Send to your own address first: check it arrives, unsubscribe works, your reply shows on the Replies page, and the follow-up lands in the same thread.
+
 ## Upgrade note: lower default send caps
 
 The default daily send cap fell from 200 (`SMTP_DAILY_LIMIT`) and 300 (`DOMAIN_DAILY_CAP`) to **30** each. It applies to every existing deployment, not only new mailboxes. To keep the old volume, set both variables explicitly in `.env` before deploying.
