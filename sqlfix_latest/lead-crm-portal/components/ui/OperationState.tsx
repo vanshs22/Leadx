@@ -120,10 +120,12 @@ function label(value?: string) {
   return value ? value.replace(/[_-]+/g, " ") : "—";
 }
 
-function DisplayValue({ value }: { value: unknown }) {
-  if (value == null) return <span>—</span>;
-  if (typeof value === "object") return <span>{JSON.stringify(value)}</span>;
-  return <span>{String(value)}</span>;
+// Server codes and counts as words: run_board_unavailable, {"stale_count":0}. Ids keep their hyphens.
+function words(value: unknown): string {
+  if (value == null || value === "") return "—";
+  if (Array.isArray(value)) return value.map(words).join(", ") || "—";
+  if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${words(key)} ${item && typeof item === "object" ? `(${words(item)})` : words(item)}`).join(", ") || "—";
+  return String(value).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (code) => code.replace(/_/g, " "));
 }
 
 function progressRows(operation: OperationState) {
@@ -198,21 +200,22 @@ export function OperationStateCard({
           <div><dt className="label">Worker</dt><dd className="mt-1 text-[0.8125rem] font-medium capitalize text-ink">{label(operation.workerStatus)}</dd></div>
         </dl>
         <div className="mt-4 flex flex-nowrap gap-px overflow-x-auto rounded-lg border border-line bg-line">
-          {progressRows(operation).map(([name, value]) => <div key={name} className="min-w-[96px] flex-1 shrink-0 whitespace-nowrap bg-surface-2 px-3 py-2.5"><div className="text-[11px] text-ink-faint">{name}</div><div className="mt-1 text-sm font-semibold tabular-nums text-ink"><DisplayValue value={value} /></div></div>)}
+          {progressRows(operation).map(([name, value]) => <div key={name} className="min-w-[96px] flex-1 shrink-0 whitespace-nowrap bg-surface-2 px-3 py-2.5"><div className="text-[11px] text-ink-faint">{name}</div><div className="mt-1 text-sm font-semibold tabular-nums text-ink">{words(value)}</div></div>)}
         </div>
+        {tone === "danger" ? <p className="mt-4 text-[0.8125rem] text-ink">This run did not finish. Try again, or send us the Request ID.</p> : null}
         {hasDetails ? <div className="mt-4 space-y-1.5 rounded-lg border border-line bg-surface-3/60 px-3 py-2.5 text-xs text-ink-muted">
-          {operation.blockers?.length ? <div><b className="font-semibold text-ink">Blockers:</b> {operation.blockers.join(", ")}</div> : null}
-          {operation.terminalReason ? <div><b className="font-semibold text-ink">Terminal reason:</b> {operation.terminalReason}</div> : null}
-          {operation.reuse ? <div className="break-words"><b className="font-semibold text-ink">Reuse:</b> <DisplayValue value={operation.reuse} /></div> : null}
-          {operation.freshness ? <div className="break-words"><b className="font-semibold text-ink">Freshness:</b> <DisplayValue value={operation.freshness} /></div> : null}
-          {operation.sourceLanes ? <div className="break-words"><b className="font-semibold text-ink">Source lanes:</b> <DisplayValue value={operation.sourceLanes} /></div> : null}
+          {operation.blockers?.length ? <div><b className="font-semibold text-ink">Blockers:</b> {words(operation.blockers)}</div> : null}
+          {operation.terminalReason ? <div><b className="font-semibold text-ink">Terminal reason:</b> {words(operation.terminalReason)}</div> : null}
+          {operation.reuse ? <div className="break-words"><b className="font-semibold text-ink">Reuse:</b> {words(operation.reuse)}</div> : null}
+          {operation.freshness ? <div className="break-words"><b className="font-semibold text-ink">Freshness:</b> {words(operation.freshness)}</div> : null}
+          {operation.sourceLanes ? <div className="break-words"><b className="font-semibold text-ink">Source lanes:</b> {words(operation.sourceLanes)}</div> : null}
         </div> : null}
         {operation.deadlineReached && onRefresh ? <div className="mt-4"><PollingDeadlineState onRefresh={onRefresh} /></div> : null}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line bg-surface-3/50 px-4 py-2.5 text-xs text-ink-muted">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>Last progress: <span className="tabular-nums">{operation.lastProgressAt ? new Date(operation.lastProgressAt).toLocaleString() : "not reported"}</span></span>
-          {operation.reasonCode ? <span>Reason: <code className="font-mono text-xs">{operation.reasonCode}</code></span> : null}
+          {operation.reasonCode ? <span>Reason: {words(operation.reasonCode)}</span> : null}
           {operation.requestId ? <span>Request ID: <code className="font-mono text-xs">{operation.requestId}</code></span> : null}
         </div>
         {jobsHref ? <Link className="btn-secondary btn-sm" href={jobsHref}>Open jobs monitor</Link> : null}

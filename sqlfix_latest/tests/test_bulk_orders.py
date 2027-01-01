@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.api.prod.bulk_orders_api import _cell
@@ -94,3 +96,29 @@ def test_one_practice_listed_with_each_of_its_dentists_is_one_lead(monkeypatch, 
     assert state == {"Pearl Smile": first, "A Ashtab": ("rejected", "duplicate"), "Other Branch": ("waiting", None)}
     if not earlier:  # a row the order already holds is not rewritten with what a repeat knows
         assert next(r["lead"] for r in saved if r["lead"]["name"] == "Pearl Smile")["email"] == "desk@pearlsmile.co.uk"
+
+
+def test_a_dead_mail_domain_never_reaches_an_order_or_the_saved_store(monkeypatch):
+    from app.integrations.prod import contact_verification_mesh as mesh, routes
+    from app.layers import persistence_layer
+
+    async def mx(domain):
+        return {"dead.com": [], "live.com": ["mx.live.com"], "down.com": None}[domain]  # None: the lookup failed
+
+    monkeypatch.setenv("LEADX_DISCOVERY_DNS_CHECK", "1")
+    monkeypatch.setattr(mesh, "_mx_hosts", mx)
+    raws = [{"email": "a@dead.com"}, {"email": "b@live.com"}, {"email": "c@down.com"}, {"email": None}]
+    ordered = []
+    monkeypatch.setattr(bulk_orders, "_save_items", lambda order, rows: ordered.extend(r["email"] for r in rows))
+    asyncio.run(bulk_orders._save({}, raws))
+    assert ordered == [None, "b@live.com", "c@down.com", None]
+
+    stored = []
+
+    async def upsert(leads):
+        stored.extend(x["email"] for x in leads)
+
+    monkeypatch.setattr(persistence_layer, "upsert_global_batch", upsert)
+    asyncio.run(routes.save_to_bank([{"id": "1", "name": "Dead Plumbing", "phone": "5125550100", "email": "info@dead.com",
+                                      "email_filed": "info@dead.com"}], "plumber", "US"))
+    assert stored == [None]

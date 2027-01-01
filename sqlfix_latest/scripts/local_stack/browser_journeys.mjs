@@ -148,6 +148,18 @@ await step(C, "request new opportunities (discovery request)", async p => {
   await plan("managed"); await p.goto(BASE + "/search"); await settle(p); await ins.nth(0).fill("optician"); await ins.nth(1).fill("Austin, TX");
   await p.getByRole("button", { name: /Request opportunities/ }).first().click(); await expectText(p, "our team", 10000); await plan("growth");
 });
+await step(C, "a failed run is explained in words, not code", async p => {
+  const url = "**/discovery-requests/*/status";
+  await p.route(url, r => r.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "failed", terminal_reason: "run_board_unavailable", reason_code: "run_board_unavailable", reuse: { stale_count: 0, reused_count: 0 } }) }));
+  try {
+    await p.goto(BASE + "/growth"); await settle(p);
+    const card = p.getByRole("status", { name: "Latest discovery run" }); await card.waitFor({ timeout: 15000 });
+    const text = await card.innerText();
+    if (/\{"|\b[a-z]+_[a-z_]+\b/.test(text)) throw new Error("code text in the run panel: " + text.slice(0, 200));
+    for (const words of ["This run did not finish", "stale count 0", "run board unavailable"]) if (!text.includes(words)) throw new Error("missing: " + words);
+    await card.screenshot({ path: `${SHOTS}/run-panel-failed.png`, animations: "disabled" });
+  } finally { await p.unroute(url); }
+});
 await step(C, "plays: create a signal play from the builder and see it listed", async p => {
   await p.goto(BASE + "/plays"); await settle(p); await p.getByLabel("Name (optional)").fill("Redesign follow-up"); await p.getByRole("button", { name: "Create play" }).click(); await expectText(p, "Play created and active.", 10000);
   await expectText(p, "Redesign follow-up"); const rows = await rest(`workflow_definitions?tenant_id=eq.${seed.tenant_id}&trigger_type=eq.lead.signal_detected&select=name,enabled`); if (!rows.some(r => r.name === "Redesign follow-up" && r.enabled)) throw new Error("play not stored");

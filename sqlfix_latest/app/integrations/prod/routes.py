@@ -417,9 +417,10 @@ def _save_owners(sb, owners: list[dict]) -> None:
 
 async def save_to_bank(raws: list[dict], industry: str, country: str) -> None:
     """Every business found is kept, so a later order for the same town gets it without searching again."""
-    from app.integrations.prod.bulk_orders import to_lead
+    from app.integrations.prod.bulk_orders import drop_dead_mail, to_lead
     from app.layers.persistence_layer import upsert_global_batch
     from app.memory.supabase_client import get_supabase
+    await drop_dead_mail(raws)
     leads = [x for x in (to_lead(r, industry, country) for r in raws) if x]
     for i in range(0, len(leads), 200):
         try:

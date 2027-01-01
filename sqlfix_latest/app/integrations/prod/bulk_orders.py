@@ -237,6 +237,40 @@ def _saved_desks(order_id: str) -> list[dict]:
             return out
 
 
+MAIL_CHECK_SECONDS = 10
+
+
+async def drop_dead_mail(raws: list[dict]) -> None:
+    """Removes an address whose domain cannot take mail (no such domain, or it refuses mail). A failed lookup keeps it."""
+    from app.integrations.prod.contact_verification_mesh import _mx_hosts
+    if os.getenv("LEADX_DISCOVERY_DNS_CHECK", "1") == "0":
+        return
+    domains: dict[str, list[dict]] = {}
+    for raw in raws:
+        email = normalize_email(raw.get("email"))
+        if email:
+            domains.setdefault(email.rsplit("@", 1)[1], []).append(raw)
+    if not domains:
+        return
+    gate = asyncio.Semaphore(20)
+
+    async def check(domain: str, rows: list[dict]) -> None:
+        async with gate:
+            if await _mx_hosts(domain) == []:
+                for row in rows:
+                    row["email"] = None
+
+    # shortcut: a batch waits MAIL_CHECK_SECONDS at most and keeps what is unchecked; the send step checks again.
+    _, late = await asyncio.wait([asyncio.create_task(check(d, rows)) for d, rows in domains.items()], timeout=MAIL_CHECK_SECONDS)
+    for task in late:
+        task.cancel()
+
+
+async def _save(order: dict, raws: list[dict]) -> None:
+    await drop_dead_mail(raws)
+    await asyncio.to_thread(_save_items, order, raws)
+
+
 def _save_items(order: dict, raws: list[dict]) -> None:
     rows, order_id = [], order["id"]
     add_florida_owners(raws)
@@ -384,7 +418,7 @@ async def _find_just_opened(order: dict) -> dict:
     rows = await routes.free_routes(order["vertical"], order["country"], order.get("region"), order.get("city"), budget=routes.sweep_seconds(),
                                     just_opened=True)
     raws = [r for r in rows if str(r.get("opened_at") or "")[:10] >= since and _inside(order, r, zone)]
-    await asyncio.to_thread(_save_items, order, raws)
+    await _save(order, raws)
     change = {"scanned": len(raws), "source_done": True, "status": "delivering", "updated_at": _now()}
     await asyncio.to_thread(lambda: _sb().table("bulk_orders").update(change).eq("id", order["id"]).eq("status", "finding").execute())
     return {**order, **change}
@@ -452,7 +486,7 @@ async def _find(order: dict) -> dict:
             else:
                 more = True
             done = not more
-    await asyncio.to_thread(_save_items, order, raws)
+    await _save(order, raws)
     await asyncio.to_thread(lambda: _sb().rpc("leadx_rank_order", {"p_order_id": order["id"]}).execute())
     change = {"scanned": order["scanned"] + (len(raws) if done else mapped), "source_done": done,  # an unfinished map read resumes after its own rows
               "status": "delivering", "updated_at": _now(), **({"progress": progress} if progress else {})}
