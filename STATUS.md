@@ -1,5 +1,7 @@
 # Acelune (LeadX): where the project stands
 
+**Start with [HANDOFF.md](HANDOFF.md)** (1 January 2027). It is newer than the rest of this page.
+
 Date: 29 December 2026. Branch: `claude/cool-franklin-po63qn` (not merged into `main`).
 Code: folder `sqlfix_latest/`. Zip of that folder: `leadx-code.zip`. The other zips in the repository root are older copies.
 
