@@ -6,21 +6,20 @@ import Link from "next/link";
 import { getTenantId } from "@/lib/tenant";
 import { getApiBase } from "@/lib/config";
 import { getSupabase } from "@/lib/supabaseClient";
-import { Badge, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
+import { Badge, ConfirmDialog, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
 import { DeliverabilityPanel } from "@/components/email/DeliverabilityPanel";
 
-type DnsRec = { type?: string; name?: string; value?: string };
+type DnsRec = { type?: string; name?: string; value?: string; found?: boolean };
 type Settings = {
   domain?: string;
   from_email?: string;
   from_name?: string;
+  reply_to?: string;
   domain_verified?: boolean;
-  dkim_status?: string;
   dns_records?: DnsRec[];
 };
-
-type Phase = "loading" | "no_aws" | "not_connected" | "pending_dns" | "ready";
 
 async function authHeaders(): Promise<Record<string, string>> {
   const h: Record<string, string> = { "Content-Type": "application/json" };
@@ -38,268 +37,147 @@ async function authHeaders(): Promise<Record<string, string>> {
 }
 
 export default function EmailSettingsPage() {
-  const [domain, setDomain] = useState("");
-  const [fromEmail, setFromEmail] = useState("");
-  const [fromName, setFromName] = useState("");
+  const [form, setForm] = useState({ domain: "", from_name: "", from_email: "", reply_to: "" });
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [dns, setDns] = useState<DnsRec[]>([]);
+  const [ready, setReady] = useState<boolean | null>(null);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sesReady, setSesReady] = useState<boolean | null>(null);
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [lastChecked, setLastChecked] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [lastChecked, setLastChecked] = useState("");
   const [pollingExpired, setPollingExpired] = useState(false);
 
   const tid = typeof window !== "undefined" ? getTenantId() : "";
-
-  const derivePhase = useCallback(
-    (sesAccount: boolean | null, s: Settings | null): Phase => {
-      if (sesAccount === false) return "no_aws";
-      if (!s?.domain) return "not_connected";
-      if (s.domain_verified) return "ready";
-      return "pending_dns";
-    },
-    []
-  );
+  const call = useCallback(async (path: string, method = "GET", body?: object) => {
+    const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings${path}`, {
+      method, headers: await authHeaders(), credentials: "include", body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : j.error || r.statusText);
+    return j;
+  }, [tid]);
 
   const load = useCallback(async () => {
-    if (!tid) {
-      setPhase("not_connected");
-      return;
-    }
+    if (!tid) { setReady(true); return; }
     try {
-      const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings`, {
-        headers: await authHeaders(),
-        credentials: "include",
-      });
-      const j = await r.json();
-      const accountOk = !!j.ses_account_ready;
-      setSesReady(accountOk);
-      if (j.settings) {
-        setSettings(j.settings);
-        setDomain(j.settings.domain || "");
-        setFromEmail(j.settings.from_email || "");
-        setFromName(j.settings.from_name || "");
-        setDns(j.settings.dns_records || []);
-        setPhase(derivePhase(accountOk, j.settings));
-      } else {
-        setSettings(null);
-        setPhase(derivePhase(accountOk, null));
-      }
+      const j = await call("");
+      const s: Settings | null = j.settings?.domain ? j.settings : null;
+      setReady(!!j.ses_account_ready);
+      setSettings(s);
+      if (s) setForm({ domain: s.domain || "", from_name: s.from_name || "", from_email: s.from_email || "", reply_to: s.reply_to || "" });
     } catch (e: any) {
-      setErr(e?.message || "load failed");
-      setPhase("not_connected");
+      setReady(true);
+      setErr(e?.message || "Could not load the email settings.");
     }
-  }, [tid, derivePhase]);
+  }, [tid, call]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
-  const pollDns = useCallback(async () => {
-    if (phase !== "pending_dns" || !tid) return;
-    try {
-      const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings/check`, { method: "POST", headers: await authHeaders(), credentials: "include" });
-      const j = await r.json().catch(() => ({}));
-      setLastChecked(new Date().toLocaleTimeString());
-      if (r.ok && j.verified) { setMsg("Domain verified — you are ready to bulk send."); await load(); }
-    } catch { /* bounded polling is best effort; manual check remains available */ }
-  }, [phase, tid, load]);
+  const verified = !!settings?.domain_verified;
+  const pending = !!settings && !verified;
+  const records = settings?.dns_records || [];
 
-  useLiveLoader(pollDns, phase === "pending_dns" ? 20000 : 0, [phase, tid], { onDeadline: () => setPollingExpired(true) });
+  const checkNow = useCallback(async () => {
+    const j = await call("/check", "POST");
+    setLastChecked(new Date().toLocaleTimeString());
+    await load();
+    return !!j.verified;
+  }, [call, load]);
 
-  async function connect() {
-    setLoading(true);
+  // Checks by itself while the records are missing; only an owner or admin may, so a refusal is ignored here.
+  const poll = useCallback(async () => {
+    if (pending) await checkNow().catch(() => {});
+  }, [pending, checkNow]);
+  useLiveLoader(poll, pending ? 20000 : 0, [pending, tid], { onDeadline: () => setPollingExpired(true) });
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
     setErr("");
     setMsg("");
     try {
-      const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings/domain`, {
-        method: "POST",
-        headers: await authHeaders(),
-        credentials: "include",
-        body: JSON.stringify({ domain, from_email: fromEmail, from_name: fromName }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-      setDns(j.dns_records || []);
-      setMsg(
-        j.verified
-          ? "Domain already verified — ready to bulk send."
-          : "Domain registered on platform SES. Add the DNS records below, then wait or click Check status."
-      );
-      await load();
+      setMsg(await action());
     } catch (e: any) {
-      setErr(typeof e?.message === "string" ? e.message : "connect failed");
+      setErr(e?.message || "That did not work. Try again.");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   }
 
-  async function check() {
-    setLoading(true);
-    setErr("");
-    setMsg("");
-    try {
-      const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings/check`, {
-        method: "POST",
-        headers: await authHeaders(),
-        credentials: "include",
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
-      setLastChecked(new Date().toLocaleTimeString());
-      setMsg(
-        j.verified
-          ? "Verified — you can bulk send from Leads now."
-          : "Not verified yet — DNS may still be propagating (often 15 minutes to 72 hours)."
-      );
-      if (j.dns_records?.length) setDns(j.dns_records);
+  const connect = () => run(async () => {
+    const j = await call("/domain", "POST", form);
+    await load();
+    return j.verified ? "Your domain is verified and ready." : "Saved. Add the DNS records below; this page checks by itself.";
+  });
+  const check = () => run(async () => {
+    setPollingExpired(false);
+    return (await checkNow()) ? "Your domain is verified and ready." : "Some records are not found yet. DNS can take from a few minutes to 72 hours.";
+  });
+  const sendTest = () => run(async () => `Test sent to ${(await call("/test", "POST")).to}.`);
+  const remove = () => {
+    setRemoving(false);
+    return run(async () => {
+      await call("/domain", "DELETE");
+      setForm({ domain: "", from_name: "", from_email: "", reply_to: "" });
       await load();
-    } catch (e: any) {
-      setErr(typeof e?.message === "string" ? e.message : "check failed");
-    } finally {
-      setLoading(false);
-    }
-  }
+      return "Domain removed.";
+    });
+  };
 
-  const statusBanner = {
-    loading: {
-      cls: "notice-neutral",
-      title: "Checking email setup…",
-      body: "Loading your domain status.",
-    },
-    no_aws: {
-      cls: "notice-warning",
-      title: "Platform email not ready",
-      body: "SES is not ready on the server. If keys are in .env, restart the API. Wrong/deactivated keys show as invalid credentials — create a new IAM access key.",
-    },
-    not_connected: {
-      cls: "notice-neutral",
-      title: "Domain not connected",
-      body: "Enter your domain and From address, then click Connect domain. You will get DNS records to add at your registrar.",
-    },
-    pending_dns: {
-      cls: "notice-warning",
-      title: "Waiting for DNS",
-      body:
-        "Domain is registered. Add the CNAME records below at your DNS host, then Check status. This page auto-checks every 20 seconds" +
-        (lastChecked ? ` (last check ${lastChecked}).` : "."),
-    },
-    ready: {
-      cls: "notice-success",
-      title: "Ready to bulk send",
-      body: `Verified as ${settings?.from_email || settings?.domain || "your domain"}. Open Leads, select contacts, and send — mail goes From your address via platform SES.`,
-    },
-  }[phase];
-
-  const setupSteps: Array<{ label: string; state: "done" | "failed" | "pending" }> = [
-    { label: "Platform SES available", state: sesReady ? "done" : sesReady === false ? "failed" : "pending" },
-    { label: `Domain connected${settings?.domain ? ` (${settings.domain})` : ""}`, state: settings?.domain ? "done" : "pending" },
-    { label: "DNS records issued", state: dns.length || settings?.dns_records?.length ? "done" : "pending" },
-    { label: "Domain verified — bulk send unlocked", state: settings?.domain_verified ? "done" : "pending" },
-  ];
-  const phaseStatus = phase === "ready" ? "verified" : phase === "pending_dns" ? "pending" : phase === "no_aws" ? "blocked" : phase === "loading" ? "processing" : "draft";
-  const phaseLabel = phase === "ready" ? "Verified" : phase === "pending_dns" ? "Awaiting DNS" : phase === "no_aws" ? "SES unavailable" : phase === "loading" ? "Checking" : "Not connected";
+  const field = (key: keyof typeof form, label: string, placeholder: string, hint?: string, wide = false) => (
+    <div className={wide ? "sm:col-span-2" : ""}>
+      <label htmlFor={`email-${key}`} className="field-label">{label}</label>
+      <input id={`email-${key}`} className="input" placeholder={placeholder} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+      {hint ? <p className="field-hint">{hint}</p> : null}
+    </div>
+  );
+  const status = ready === null ? ["processing", "Checking"] : !ready ? ["blocked", "Not available"] : verified ? ["verified", "Verified"] : pending ? ["pending", "Awaiting DNS"] : ["draft", "Not connected"];
 
   return (
     <div className="page max-w-5xl">
-      <PageHeader eyebrow="Workspace settings" title="Email & domain" description="Link your domain for bulk email. You only manage DNS; sending runs on the platform Amazon SES account." meta={<><StatusBadge status={phaseStatus} label={phaseLabel} />{lastChecked ? <span className="tabular-nums">Last check {lastChecked}</span> : null}</>} />
+      <PageHeader eyebrow="Workspace settings" title="Email & domain" description="Send from your own address. Add a few DNS records once; we do the sending and bring replies back into your CRM." meta={<><StatusBadge status={status[0]} label={status[1]} />{lastChecked ? <span className="tabular-nums">Last check {lastChecked}</span> : null}</>} />
 
-      {/* Live status */}
-      {pollingExpired ? <Notice tone="warning" title="Live verification paused">Refresh or check status manually to start a new bounded verification window.</Notice> : null}
-      <div className={`notice ${statusBanner.cls} flex-col !items-start !justify-start gap-0`} role="status" aria-live="polite">
-        <div className="font-semibold">{statusBanner.title}</div>
-        <p className="mt-0.5 opacity-90">{statusBanner.body}</p>
-        {phase === "ready" && (
-          <Link href="/leads" className="mt-2 inline-flex items-center gap-1 text-[0.8125rem] font-semibold underline-offset-2 hover:underline">
-            Go to Leads to bulk send<Icon name="arrow" size={13} aria-hidden="true" />
-          </Link>
-        )}
-        {phase === "pending_dns" && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className="btn-primary btn-sm" disabled={loading} onClick={() => { setPollingExpired(false); void check(); }}>
-              Check status now
-            </button>
-          </div>
-        )}
-      </div>
+      {ready === false ? <Notice tone="warning" title="Not switched on yet">Sending from your own domain is not available on this server yet. Please contact support.</Notice> : null}
+      {pollingExpired && pending ? <Notice tone="warning" title="Automatic checking paused">Click Check now after you have added the records.</Notice> : null}
+      {msg ? <Notice tone="success">{msg}</Notice> : null}
+      {err ? <Notice tone="danger" title="That did not work">{err}</Notice> : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-3">
+      <Panel
+        title="1. Your sender"
+        description="The name and address your leads will see."
+        footer={<>
+          <span className="min-w-0">{settings ? <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => setRemoving(true)}>Remove domain</button> : null}</span>
+          <button type="button" className="btn-primary" disabled={busy || !ready || !form.domain.trim()} onClick={connect}>{busy ? "Working…" : settings ? "Save" : "Connect domain"}</button>
+        </>}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          {field("domain", "Domain", "youragency.com", "Without https://.", true)}
+          {field("from_name", "From name", "Sam at Your Agency")}
+          {field("from_email", "From email", "sam@youragency.com")}
+          {field("reply_to", "Send a copy of each reply to", "you@youragency.com", "Your sign-in email or an address on this domain. Replies always appear in the CRM.", true)}
+        </div>
+      </Panel>
+
+      {records.length > 0 && (
         <Panel
-          title="Sending domain"
-          description="The domain and From identity your bulk email uses."
-          className="lg:col-span-2"
+          title="2. DNS records"
+          description="Add these where your domain is managed (Cloudflare, GoDaddy, Namecheap and so on)."
+          bodyClassName="p-0"
           footer={<>
-            <span className="min-w-0">{msg ? null : "You'll get DNS records to add at your registrar."}</span>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <button type="button" className="btn-ghost" disabled={loading || !domain} onClick={() => { setPollingExpired(false); void check(); }}>
-                Check status
-              </button>
-              <button type="button" className="btn-primary" disabled={loading || !domain} onClick={connect}>
-                {loading ? "Working…" : "Connect domain"}
-              </button>
-            </div>
+            <CopyButton label="Copy all for my web person" value={records.map((r) => `${r.type}  ${r.name}  ${r.value}`).join("\n")} />
+            <button type="button" className="btn-ghost" disabled={busy} onClick={check}><Icon name="check" size={13} aria-hidden="true" />Check now</button>
           </>}
         >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label htmlFor="email-domain" className="field-label">Domain</label>
-              <input id="email-domain" className="input" placeholder="youragency.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
-              <p className="field-hint">The root domain you send from, without https://.</p>
-            </div>
-            <div>
-              <label htmlFor="email-from-email" className="field-label">From email</label>
-              <input id="email-from-email" className="input" placeholder="leads@youragency.com" value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="email-from-name" className="field-label">From name</label>
-              <input id="email-from-name" className="input" placeholder="Your Agency" value={fromName} onChange={(e) => setFromName(e.target.value)} />
-            </div>
-          </div>
-          {msg || err ? (
-            <div className="mt-4 space-y-2">
-              {msg && <Notice tone="success">{msg}</Notice>}
-              {err && <Notice tone="danger" title="Email setup unavailable">{String(err)}</Notice>}
-            </div>
-          ) : null}
-        </Panel>
-
-        {/* Step checklist */}
-        <Panel title="Setup progress" description="Bulk send unlocks after verification.">
-          <ol className="space-y-3 text-[0.8125rem]">
-            {setupSteps.map((s, i) => (
-              <li key={i} className="flex items-start gap-2.5">
-                <span className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums ${s.state === "done" ? "bg-emerald-600 text-white dark:bg-emerald-400 dark:text-emerald-950" : s.state === "failed" ? "bg-rust-600 text-white dark:bg-rust-400 dark:text-rust-950" : "border border-line-strong text-ink-faint"}`} aria-hidden="true">
-                  {s.state === "done" ? <Icon name="check" size={12} /> : s.state === "failed" ? <Icon name="close" size={12} /> : i + 1}
-                </span>
-                <span className={s.state === "done" ? "text-ink" : "text-ink-muted"}>{s.label}<span className="sr-only">{s.state === "done" ? " — complete" : s.state === "failed" ? " — failed" : " — pending"}</span></span>
-              </li>
-            ))}
-          </ol>
-        </Panel>
-      </div>
-
-      <DeliverabilityPanel />
-
-      {dns.length > 0 && (
-        <Panel title="DNS records to add" description="Add these CNAMEs at Cloudflare, GoDaddy, Namecheap, etc. Status above updates when verification succeeds." bodyClassName="p-0">
           <div className="overflow-x-auto">
             <table className="data-table">
               <caption className="sr-only">DNS records to add</caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="w-[90px]">Type</th>
-                  <th scope="col">Name / Host</th>
-                  <th scope="col">Value / Target</th>
-                </tr>
-              </thead>
+              <thead><tr><th scope="col">Type</th><th scope="col">Name / Host</th><th scope="col">Value / Target</th><th scope="col">Status</th></tr></thead>
               <tbody>
-                {dns.map((rec, i) => (
-                  <tr key={i}>
-                    <td><Badge tone="neutral" className="font-mono">{rec.type || "CNAME"}</Badge></td>
-                    <td className="break-all font-mono text-xs">{rec.name}</td>
-                    <td className="break-all font-mono text-xs">{rec.value}</td>
+                {records.map((r) => (
+                  <tr key={r.name}>
+                    <td><Badge tone="neutral" className="font-mono">{r.type}</Badge></td>
+                    <td className="break-all font-mono text-xs">{r.name} <CopyButton value={r.name} /></td>
+                    <td className="break-all font-mono text-xs">{r.value} <CopyButton value={r.value} /></td>
+                    <td><Badge tone={r.found ? "success" : "warn"}>{r.found ? "Found" : "Missing"}</Badge></td>
                   </tr>
                 ))}
               </tbody>
@@ -307,6 +185,19 @@ export default function EmailSettingsPage() {
           </div>
         </Panel>
       )}
+
+      {settings ? (
+        <Panel title="3. Try it" description={verified ? `Ready: mail goes out from ${settings.from_email}.` : "Unlocks when every record is found."}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-primary" disabled={busy || !verified} onClick={sendTest}>Send me a test</button>
+            {verified ? <Link href="/leads" className="btn-ghost">Go to Leads<Icon name="arrow" size={13} aria-hidden="true" /></Link> : null}
+          </div>
+        </Panel>
+      ) : null}
+
+      <DeliverabilityPanel />
+
+      <ConfirmDialog open={removing} danger title="Remove this domain?" description="Mail will no longer be sent from it. You can connect it again later." confirmLabel="Remove domain" onConfirm={remove} onClose={() => setRemoving(false)} />
     </div>
   );
 }

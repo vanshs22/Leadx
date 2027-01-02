@@ -69,6 +69,14 @@ class _Query:
         self._rows = [r for r in self._rows if r.get(col) == val]
         return self
 
+    def or_(self, filters):
+        """Only the two forms the app uses: col.eq.value and col.is.null."""
+        parts = [f.split(".", 2) for f in filters.split(",")]
+        assert all(op == "eq" or (op, val) == ("is", "null") for _, op, val in parts), filters
+        self._rows = [r for r in self._rows
+                      if any(r.get(col) == val if op == "eq" else r.get(col) is None for col, op, val in parts)]
+        return self
+
     def neq(self, col, val):
         self._rows = [r for r in self._rows if r.get(col) != val]
         return self
