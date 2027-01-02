@@ -318,6 +318,21 @@ await step(H, "growth: a new form link stops the old one", async p => {
   if (now === old) throw new Error("link did not change"); const api = (href) => "/public/form/" + href.split("/f/")[1];
   if (await status(p, api(old)) !== 404) throw new Error("old link still works"); if (await status(p, api(now)) !== 200) throw new Error("new link does not work");
 });
+await step(H, "own domain: add it, prove it with DNS, send a test, remove it", async p => {
+  await p.goto(BASE + "/settings/email"); await settle(p);
+  await p.locator("#email-domain").fill("agency-mail.test"); await p.locator("#email-from_name").fill("Sam at Browser Agency"); await p.locator("#email-from_email").fill("sam@agency-mail.test");
+  await p.getByRole("button", { name: "Connect domain" }).click(); await expectText(p, "_acelune.agency-mail.test"); await expectText(p, "Missing");
+  if (!(await p.getByRole("button", { name: "Send me a test" }).isDisabled())) throw new Error("a test can be sent before the domain is proven");
+  await shot(p, "domain-records");
+  const rows = await rest(`tenant_email_settings?tenant_id=eq.${seed.tenant_id}&select=dns_records`);
+  const records = {}; for (const r of rows[0].dns_records) records[r.name] = [r.value];
+  fs.writeFileSync(process.env.LEADX_DNS_FIXTURE, JSON.stringify(records));
+  await p.getByRole("button", { name: "Check now" }).click(); await expectText(p, "Your domain is verified and ready."); await shot(p, "domain-verified");
+  await p.getByRole("button", { name: "Send me a test" }).click(); await expectText(p, `Test sent to ${seed.client_email}`);
+  const mail = (await (await fetch(`${process.env.SES_API_BASE}/__inbox/${encodeURIComponent(seed.client_email)}`)).json())[0];
+  if (!mail || !mail.FromEmailAddress.includes("sam@agency-mail.test") || mail.TenantName !== `leadx-${seed.tenant_id}`) throw new Error("test mail: " + JSON.stringify(mail));
+  await p.getByRole("button", { name: "Remove domain" }).click(); await p.getByRole("alertdialog").getByRole("button", { name: "Remove domain" }).click(); await expectText(p, "Domain removed.");
+});
 await G.b.close(); await H.b.close();
 fs.writeFileSync(process.env.JOURNEY_OUT || "browser_journeys.json", JSON.stringify(R, null, 1));
 for (const r of R) console.log(`${r.status} [${r.role}] ${r.step}${r.error ? "  -> " + r.error : ""}`);

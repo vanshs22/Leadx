@@ -4,8 +4,7 @@ import { useLiveLoader } from "@/lib/live";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { getTenantId } from "@/lib/tenant";
-import { getApiBase } from "@/lib/config";
-import { getSupabase } from "@/lib/supabaseClient";
+import { crm } from "@/lib/api";
 import { Badge, ConfirmDialog, PageHeader, Notice, Panel, StatusBadge } from "@/components/ui/Primitives";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Icon } from "@/components/ui/Icon";
@@ -21,21 +20,6 @@ type Settings = {
   dns_records?: DnsRec[];
 };
 
-async function authHeaders(): Promise<Record<string, string>> {
-  const h: Record<string, string> = { "Content-Type": "application/json" };
-  try {
-    const sb = getSupabase();
-    const { data } = await sb.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) h["Authorization"] = `Bearer ${token}`;
-  } catch {
-    /* optional in dev */
-  }
-  const tid = getTenantId();
-  if (tid) h["X-Tenant-Id"] = tid;
-  return h;
-}
-
 export default function EmailSettingsPage() {
   const [form, setForm] = useState({ domain: "", from_name: "", from_email: "", reply_to: "" });
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -48,14 +32,8 @@ export default function EmailSettingsPage() {
   const [pollingExpired, setPollingExpired] = useState(false);
 
   const tid = typeof window !== "undefined" ? getTenantId() : "";
-  const call = useCallback(async (path: string, method = "GET", body?: object) => {
-    const r = await fetch(`${getApiBase()}/crm/${tid}/email-settings${path}`, {
-      method, headers: await authHeaders(), credentials: "include", body: body ? JSON.stringify(body) : undefined,
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : j.error || r.statusText);
-    return j;
-  }, [tid]);
+  // crm.emailSettings sends the CSRF token and renews the session, which a bare fetch did not.
+  const call = useCallback((path: string, method = "GET", body?: object) => crm.emailSettings(tid, path, method, body), [tid]);
 
   const load = useCallback(async () => {
     if (!tid) { setReady(true); return; }
@@ -160,7 +138,7 @@ export default function EmailSettingsPage() {
       {records.length > 0 && (
         <Panel
           title="2. DNS records"
-          description="Add these where your domain is managed (Cloudflare, GoDaddy, Namecheap and so on)."
+          description="Add these where your domain is managed (Cloudflare, GoDaddy, Namecheap and so on). Keep them there."
           bodyClassName="p-0"
           footer={<>
             <CopyButton label="Copy all for my web person" value={records.map((r) => `${r.type}  ${r.name}  ${r.value}`).join("\n")} />
@@ -195,7 +173,7 @@ export default function EmailSettingsPage() {
         </Panel>
       ) : null}
 
-      <DeliverabilityPanel />
+      <DeliverabilityPanel key={settings?.domain || ""} />
 
       <ConfirmDialog open={removing} danger title="Remove this domain?" description="Mail will no longer be sent from it. You can connect it again later." confirmLabel="Remove domain" onConfirm={remove} onClose={() => setRemoving(false)} />
     </div>

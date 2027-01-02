@@ -88,6 +88,28 @@ def test_a_domain_already_verified_in_the_account_cannot_be_claimed_without_its_
     assert row(world)["domain_verified"] is True
 
 
+def test_a_proof_that_is_taken_down_ends_the_sending_but_a_dns_hiccup_does_not(world):
+    c = client()
+    assert verify(world, c)["verified"] is True
+    world.dns["_acelune.client.com"] = None  # the lookup itself failed
+    assert c.post("/crm/t1/email-settings/check").json()["verified"] is True
+    world.dns["_acelune.client.com"] = []  # the record is gone, although SES still calls the domain verified
+    assert c.post("/crm/t1/email-settings/check").json()["verified"] is False
+
+
+def test_a_new_owner_of_a_domain_ends_the_old_workspace_unless_both_are_published(world):
+    assert verify(world, client())["verified"] is True
+    old_code = world.dns["_acelune.client.com"]
+    new = client(tenant="t2")
+    code = next(r for r in connect(new, "t2").json()["dns_records"] if r["type"] == "TXT")["value"]
+    world.dns["_acelune.client.com"] = old_code + [code]  # one company, two workspaces
+    new.post("/crm/t2/email-settings/check")
+    assert [r["domain_verified"] for r in world.db.store["tenant_email_settings"]] == [True, True]
+    world.dns["_acelune.client.com"] = [code]  # the domain has changed hands
+    new.post("/crm/t2/email-settings/check")
+    assert {r["tenant_id"]: r["domain_verified"] for r in world.db.store["tenant_email_settings"]} == {"t1": False, "t2": True}
+
+
 def test_every_workspace_gets_its_own_code_and_its_own_ses_tenant(world):
     c = client()
     assert verify(world, c)["verified"] is True
@@ -95,6 +117,11 @@ def test_every_workspace_gets_its_own_code_and_its_own_ses_tenant(world):
     assert {a["ResourceArn"].split(":", 5)[5] for a in world.ses.named("create_tenant_resource_association")} == {
         "identity/client.com", "configuration-set/leadx"}
     assert ses_domain.ownership_record("t1", "client.com") != ses_domain.ownership_record("t2", "client.com")
+
+
+def test_the_sending_domain_of_a_named_sender_is_the_domain_alone():
+    from app.integrations.prod.send_policy import sending_domain
+    assert sending_domain("Acelune <no-reply@Leadx.test>") == "leadx.test" and sending_domain("a@b.test") == "b.test"
 
 
 def test_only_owners_and_admins_change_the_sending_domain(world):
@@ -217,27 +244,58 @@ def test_a_bounce_notice_on_the_shared_topic_is_left_to_the_events_webhook():
 
 
 def test_the_customer_gets_a_copy_of_each_reply(world, quiet, monkeypatch):
-    copies = []
+    class Copies(list):
+        headers = None
+    copies = Copies()
     async def resend(to, subject, html, text="", **kw):
         copies.append((to, kw.get("reply_to"), text))
+        copies.headers = kw.get("extra_headers")
         return {"ok": True}
     monkeypatch.setenv("RESEND_API_KEY", "re_test")
     monkeypatch.setattr(email_outreach, "send_via_resend", resend)
-    world.db.store["tenant_email_settings"] = [{"tenant_id": "t1", "domain": "client.com", "reply_to": "boss@client.com"}]
-    asyncio.run(inbound_email.handle_reply(_mail("owner@lead.com", "Tell me more")))
+    settings = {"tenant_id": "t1", "domain": "client.com", "reply_to": "boss@client.com", "domain_verified": True}
+    world.db.store["tenant_email_settings"] = [settings]
+    world.db.store["email_sends"] = [{"tenant_id": "t1", "assignment_id": "a1", "to_email": "owner@lead.com", "provider_id": "abc"}]
+    # Anyone can write to the public reply address: mail that answers nothing we sent is filed, never forwarded.
+    asyncio.run(inbound_email.handle_reply(_mail("stranger@bad.test", "Click this")))
+    assert not copies
+    answers = "In-Reply-To: <abc@email.amazonses.com>\n"
+    asyncio.run(inbound_email.handle_reply(_mail("owner@lead.com", "Tell me more", answers)))
     (to, answer_to, text), = copies
     assert (to, answer_to) == ("boss@client.com", "owner@lead.com") and "Tell me more" in text
+    assert copies.headers == {"Auto-Submitted": "auto-generated"}
+    settings["domain_verified"] = False  # an unproven domain names nobody we may mail
+    asyncio.run(inbound_email.handle_reply(_mail("owner@lead.com", "Again", answers + "X-N: 2\n").replace("<owner@lead.com>", "<2@lead.com>")))
+    assert len(copies) == 1
 
 
-def test_a_failed_inbound_delivery_can_be_sent_again(world, monkeypatch):
+def test_a_stop_is_not_lost_when_blocking_fails_the_first_time(world, quiet, monkeypatch):
+    from app.integrations.prod import unsubscribe
+    blocked, down = [], [True]
+    async def unsubscribe_now(tenant_id, email, *a):
+        if down.pop() if down else False:
+            raise RuntimeError("database unreachable")
+        blocked.append(email)
+    monkeypatch.setattr(unsubscribe, "process_unsubscribe", unsubscribe_now)
+    with pytest.raises(RuntimeError):
+        asyncio.run(inbound_email.handle_reply(_mail("owner@lead.com", "STOP")))
+    asyncio.run(inbound_email.handle_reply(_mail("owner@lead.com", "STOP")))  # SNS delivers it again
+    assert blocked == ["owner@lead.com"]
+
+
+@pytest.mark.parametrize("outcome", ["raise", "not_ok"])
+def test_a_failed_inbound_delivery_can_be_sent_again(world, monkeypatch, outcome):
     from app.integrations.prod import audit_log, net_safety
     async def signed(body): return True, ""
     monkeypatch.setattr(net_safety, "verify_sns_envelope", signed)
     monkeypatch.setattr(audit_log, "_sb", lambda: world.db)
-    async def broken(body): raise RuntimeError("bucket unreachable")
+    async def broken(body):
+        if outcome == "raise":
+            raise RuntimeError("bucket unreachable")
+        return {"ok": False, "error": "not queued"}
     monkeypatch.setattr(inbound_email, "handle_sns_payload", broken)
     app = FastAPI()
     app.include_router(crm_api.crm_public_router)
     response = TestClient(app, raise_server_exceptions=False).post("/crm/webhooks/ses-inbound", json={"MessageId": "n1"})
-    assert response.status_code == 500
+    assert response.status_code == (500 if outcome == "raise" else 503)
     assert not world.db.store.get("webhook_events")

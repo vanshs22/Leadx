@@ -20,6 +20,7 @@ start_cap to full_cap over ramp_days instead of full volume on day one.
 """
 from __future__ import annotations
 
+from email.utils import parseaddr
 import logging
 import os
 import random
@@ -196,7 +197,7 @@ def next_business_window(lead: dict[str, Any], now: Optional[datetime] = None) -
 
 
 def sending_domain(from_email: str) -> str:
-    return (from_email or "").split("@")[-1].strip().lower()
+    return parseaddr(from_email or "")[1].split("@")[-1].strip().lower()  # the sender may be "Name <a@b.com>"
 
 
 def _own_limit(tenant_id: str, domain: str) -> Optional[int]:

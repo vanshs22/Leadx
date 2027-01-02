@@ -218,16 +218,21 @@ def _written_to(tenant_id: str, message_ids: list[str]) -> str:
 async def _copy_to_customer(tenant_id: str, from_email: str, subject: str, body: str) -> None:
     """A customer sending from their own domain gets each reply in their own inbox too. Never fails the delivery."""
     try:
-        rows = (await aexec(get_supabase().table("tenant_email_settings").select("domain,reply_to").eq("tenant_id", tenant_id).limit(1))).data or []
-        to = str((rows[0].get("domain") and rows[0].get("reply_to")) or "").strip().lower() if rows else ""
+        rows = (await aexec(get_supabase().table("tenant_email_settings").select("domain,reply_to,domain_verified").eq("tenant_id", tenant_id).limit(1))).data or []
+        row = rows[0] if rows else {}
+        to = str((row.get("domain_verified") and row.get("reply_to")) or "").strip().lower()
         reply_domain = (os.getenv("REPLY_DOMAIN") or "").strip().lower()
         if not to or to == from_email or (reply_domain and to.endswith("@" + reply_domain)):  # never mail ourselves in a loop
             return
         from app.integrations.prod import email_outreach, ses_domain
+        from app.middleware.rate_limit import check_rate_limit_async
+        await check_rate_limit_async(tenant_id, "reply_copy", 100, 3600)
+        from_email, subject = " ".join(from_email.split()), " ".join(subject.split())  # no line breaks into headers
         send = email_outreach.send_via_resend if os.getenv("RESEND_API_KEY") else ses_domain.send_via_ses
         text = f"{from_email} replied:\n\n{body[:5000]}\n\nAnswer this mail to write to them directly."
         markup = "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
-        result = await send(to, f"Reply from {from_email}: {subject}"[:200], markup, text, reply_to=from_email)
+        result = await send(to, f"Reply from {from_email}: {subject}"[:200], markup, text, reply_to=from_email,
+                            extra_headers={"Auto-Submitted": "auto-generated"})
         if not result.get("ok"):
             logger.warning("reply copy not sent tenant=%s: %s", tenant_id, result.get("error"))
     except Exception:
@@ -352,13 +357,7 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
         "next_action": intelligence["next_action"],
         "metadata": {"to": parseaddr(to_header)[1].strip().lower()},  # an answer goes out from the mailbox it was sent to
     }
-    await aexec(sb.table("email_replies").insert(reply))
-
-    await _copy_to_customer(tenant_id, from_email, subject, body)
-
-    # Queue event-driven automations after durable reply storage. The webhook never executes arbitrary workflow actions inline.
-    queued = await offload(_enqueue_reply, tenant_id, reply)
-
+    # Blocked before the reply is stored: if this fails, the redelivered mail runs it again instead of counting as a duplicate.
     optout_result: dict = {}
     if category == "opt_out":
         from app.integrations.prod.unsubscribe import process_unsubscribe
@@ -367,6 +366,14 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
         written = await _written_to(tenant_id, referenced_ids(msg))
         if written and written != from_email:
             await process_unsubscribe(tenant_id, written)
+
+    await aexec(sb.table("email_replies").insert(reply))
+
+    if assignment_id:  # the reply address is public, so only mail from someone we wrote to is forwarded
+        await _copy_to_customer(tenant_id, from_email, subject, body)
+
+    # Queue event-driven automations after durable reply storage. The webhook never executes arbitrary workflow actions inline.
+    queued = await offload(_enqueue_reply, tenant_id, reply)
 
     # A campaign may intentionally continue after a non-opt-out reply, but an
     # opt-out always wins for compliance. Non-campaign enrollments retain the

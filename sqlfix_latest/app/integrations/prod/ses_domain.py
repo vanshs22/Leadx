@@ -74,15 +74,17 @@ def ownership_record(tenant_id: str, domain: str) -> dict[str, str]:
 
 
 def check_records(records: list[dict]) -> list[dict]:
-    """Each DNS record with whether it is published now."""
+    """Each DNS record with whether it is published now; found is None when DNS did not answer."""
     from app.integrations.prod import sender_auth
     out = []
     for r in records:
         if r.get("type") == "TXT":
-            found = r["value"] in [v.strip() for v in sender_auth._txt(r["name"]) or []]
+            answers, want = sender_auth._txt(r["name"]), r["value"]
+            answers = answers if answers is None else [v.strip() for v in answers]
         else:
-            found = str(r.get("value") or "").lower() in [v.rstrip(".").lower() for v in sender_auth._cname(r["name"]) or []]
-        out.append({**r, "found": found})
+            answers, want = sender_auth._cname(r["name"]), str(r.get("value") or "").lower()
+            answers = answers if answers is None else [v.rstrip(".").lower() for v in answers]
+        out.append({**r, "found": None if answers is None else want in answers})
     return out
 
 

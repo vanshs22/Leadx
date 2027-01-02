@@ -18,10 +18,27 @@ AWS [does not allow unsolicited mail](https://aws.amazon.com/aup/) and may refus
 
 1. Buy a second domain, close to your brand, so that complaints never touch your main one. In SES, verify it with Easy DKIM.
 2. [Ask for production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) and describe truthfully who you write to, how they opt out and how you handle bounces. Until it is granted, SES delivers only to addresses you have verified.
-3. In SES, SMTP settings, create SMTP credentials. Set `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Start with `SMTP_DAILY_LIMIT=10` and `DOMAIN_DAILY_CAP=10`, and raise both to 30 after two weeks. Leave `AWS_ACCESS_KEY_ID` empty: with it, customers could send from your AWS account.
+3. In SES, SMTP settings, create SMTP credentials. Set `SMTP_HOST=email-smtp.<region>.amazonaws.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`. Start with `SMTP_DAILY_LIMIT=10` and `DOMAIN_DAILY_CAP=10`, and raise both to 30 after two weeks. This SMTP mailbox is for your own workspace only.
 4. Make one SNS topic and set `SES_SNS_TOPIC_ARN` to it. Send the domain's bounce and complaint notifications to it, and subscribe `https://<your site>/backend/crm/webhooks/ses-events`. Hard bounces and complaints are then blocked for good.
 5. For replies, set `REPLY_DOMAIN` to a subdomain, point its MX record at SES receiving (only some regions have it), and add a receipt rule that publishes to the same topic with the message included, encoded as UTF-8. Subscribe `https://<your site>/backend/crm/webhooks/ses-inbound`. A reply then stops the sequence.
 6. Send to your own address first: check it arrives, unsubscribe works, your reply shows on the Replies page, and the follow-up lands in the same thread.
+
+## Customers' own domains through your SES
+
+A customer enters a domain in Settings, Email & domain, adds four DNS records and sends from their own address. Their cold mail goes through **your** AWS account, so AWS can suspend it for everyone. Each customer has a separate SES tenant, so AWS can pause one bad sender, and the app pauses a sender with too many bounces or complaints.
+
+All steps are in one AWS region that offers SES email receiving.
+
+1. Ask for [production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html). Say that your customers send business mail from their own verified domains, and how they opt out.
+2. Make an IAM user for the app with `ses:SendEmail`, `ses:GetAccount`, `ses:CreateEmailIdentity`, `ses:GetEmailIdentity`, `ses:CreateTenant`, `ses:CreateTenantResourceAssociation` and `s3:GetObject` on the bucket of step 5 only. Put its key in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and set `AWS_REGION`.
+3. Make one SNS topic (Standard) and set `SES_SNS_TOPIC_ARN` to it. Subscribe both `https://<your site>/backend/crm/webhooks/ses-events` and `https://<your site>/backend/crm/webhooks/ses-inbound` with HTTPS and raw message delivery off. The app confirms both subscriptions itself, so it must be running.
+4. Make a configuration set, set `SES_CONFIGURATION_SET` to its name, and give it an SNS event destination on that topic for bounces, complaints and deliveries.
+5. Make a private S3 bucket and set `SES_INBOUND_BUCKET` to its name. Add the [bucket policy that lets SES write to it](https://docs.aws.amazon.com/ses/latest/dg/receiving-email-permissions.html), and a lifecycle rule that deletes objects after 30 days.
+6. Set `REPLY_DOMAIN` to a subdomain of yours, such as `reply.yoursite.com`. Verify it in SES and point its MX record at `inbound-smtp.<region>.amazonaws.com`. Add an active receipt rule for it with one action: deliver to the S3 bucket, and notify the SNS topic of step 3.
+7. Restart the API and worker. Until `SES_CONFIGURATION_SET`, `REPLY_DOMAIN` and `SES_SNS_TOPIC_ARN` are all set, no customer domain can be connected or used.
+8. Test with a domain of your own: connect it, send the test mail, send a short sequence to your own second address, and reply `STOP`. The reply must appear on the Replies page, a copy must arrive, and no follow-up must be sent.
+
+Replies are copied to the customer through Resend when `RESEND_API_KEY` is set, and through SES otherwise.
 
 ## Upgrade note: lower default send caps
 
@@ -94,4 +111,4 @@ docker compose logs -f worker
 
 ## What was only tested with mocks
 
-OpenAI, SMTP, SES, Resend, Brevo, IMAP and Supabase were not called for real. Tests use fakes for each of them (`tests/test_outreach_daily_target.py`). Send one email to yourself in approval mode before you turn on auto-send.
+OpenAI, SMTP, SES, SNS, S3, Resend, Brevo, IMAP and Supabase were not called for real. Tests use fakes for each of them (`tests/test_outreach_daily_target.py`). Send one email to yourself in approval mode before you turn on auto-send.

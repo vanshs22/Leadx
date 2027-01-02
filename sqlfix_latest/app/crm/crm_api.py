@@ -1757,10 +1757,14 @@ async def crm_ses_inbound(request: Request, secret: Optional[str] = None):
     if is_duplicate_webhook("ses-inbound", body):
         return {"ok": True, "duplicate": True}
     try:
-        return await handle_sns_payload(body)
+        result = await handle_sns_payload(body)
     except Exception:
         forget_webhook("ses-inbound", body)
         raise
+    if result.get("ok") is False:  # a 200 would tell SNS it is done, and the reply would be lost
+        forget_webhook("ses-inbound", body)
+        raise HTTPException(503, str(result.get("error") or "not handled, send it again"))
+    return result
 
 
 @router.get("/{tenant_id}/docs/templates")
@@ -2555,9 +2559,23 @@ def _domain_state(tid: str, domain: str, status: dict, already: bool) -> dict:
     """Ready to send needs three things: SES verified it, this workspace proved it owns it, and its SES tenant exists."""
     from app.integrations.prod import ses_domain
     records = ses_domain.check_records((status.get("dns_records") or []) + [ses_domain.ownership_record(tid, domain)])
-    # `already`: once proven, a DNS hiccup on a later check does not stop the sending.
-    proven = already or (records[-1]["found"] and ses_domain.ensure_tenant(tid, domain).get("ok"))
+    found = records[-1]["found"]  # the ownership record: False means it was taken down, None that DNS did not answer
+    # `already`: once proven, a DNS or AWS hiccup on a later check does not stop the sending.
+    proven = found is not False and (already or bool(found and ses_domain.ensure_tenant(tid, domain).get("ok")))
+    if proven and found:
+        _release_domain(tid, domain)
     return {"domain_verified": bool(status.get("verified") and proven), "dkim_status": status.get("dkim_status"), "dns_records": records}
+
+
+def _release_domain(tid: str, domain: str) -> None:
+    """The domain may have changed hands: a workspace whose record is gone stops sending from it."""
+    from app.integrations.prod import sender_auth, ses_domain
+    published = [v.strip() for v in sender_auth._txt(f"_acelune.{domain}") or []]
+    others = (_sb().table("tenant_email_settings").select("tenant_id").eq("domain", domain).eq("domain_verified", True)
+              .neq("tenant_id", tid).execute()).data or []
+    for other in others:
+        if ses_domain.ownership_record(str(other["tenant_id"]), domain)["value"] not in published:
+            _sb().table("tenant_email_settings").update({"domain_verified": False}).eq("tenant_id", other["tenant_id"]).execute()
 
 
 @router.post("/{tenant_id}/email-settings/domain")

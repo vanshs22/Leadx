@@ -737,6 +737,9 @@ export const crm = {
       body: JSON.stringify(body),
     }),
 
+  // The sending domain. Read fresh every time: DNS status changes outside the app.
+  emailSettings: <T = any>(tenantId: string, path = "", method = "GET", body?: object) =>
+    api<T>(`/crm/${tenantId}/email-settings${path}`, { method, cache: "no-store", body: body ? JSON.stringify(body) : undefined }),
   bookingLink: (tenantId: string) => api<{ url: string }>(`/crm/${tenantId}/booking-link`, { cache: "no-store" }),
   saveBookingLink: (tenantId: string, url: string) => api(`/crm/${tenantId}/booking-link`, { method: "PUT", body: JSON.stringify({ url }) }),
   createSequence: (tenantId: string, body: Record<string, unknown>) =>
