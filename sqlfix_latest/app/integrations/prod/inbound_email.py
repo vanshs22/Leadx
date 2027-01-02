@@ -17,7 +17,9 @@ from app.services.aio import aexec, offload, to_async
 import email
 import hashlib
 import json
+import html
 import logging
+import os
 import re
 from email.header import decode_header
 from datetime import datetime, timedelta, timezone
@@ -49,7 +51,8 @@ def referenced_ids(msg: email.message.Message) -> list[str]:
 _OPTOUT_PATTERNS = (
     r"\bunsubscribe\b", r"\bopt[- ]?out\b", r"\bremove me\b",
     r"\btake me off\b", r"\bstop (?:emailing|contacting|messaging|sending|mailing) me\b",
-    r"\bplease stop\b",
+    r"\bplease stop\b", r"\b(?:do not|don['’]t) (?:e-?mail|contact|message) (?:me|us)\b",
+    r"\A\s*(?:please\s+)?stop(?:\s+please)?[\s.!]*(?:\n|\Z)",  # a first line that is only STOP
 )
 _POSITIVE_WORDS = {
     "interested", "sounds good", "let's talk", "lets talk", "call me",
@@ -202,6 +205,35 @@ def _find_assignment(tenant_id: str, from_email: str, message_ids: Optional[list
     return rows[0]["id"] if rows else None
 
 
+@to_async
+def _written_to(tenant_id: str, message_ids: list[str]) -> str:
+    """The address we sent the mail this one answers to; "" when it answers nothing this workspace sent."""
+    if not message_ids:
+        return ""
+    rows = (get_supabase().table("email_sends").select("to_email").eq("tenant_id", tenant_id)
+            .in_("provider_id", message_ids).limit(1).execute().data or [])
+    return str(rows[0].get("to_email") or "").strip().lower() if rows else ""
+
+
+async def _copy_to_customer(tenant_id: str, from_email: str, subject: str, body: str) -> None:
+    """A customer sending from their own domain gets each reply in their own inbox too. Never fails the delivery."""
+    try:
+        rows = (await aexec(get_supabase().table("tenant_email_settings").select("domain,reply_to").eq("tenant_id", tenant_id).limit(1))).data or []
+        to = str((rows[0].get("domain") and rows[0].get("reply_to")) or "").strip().lower() if rows else ""
+        reply_domain = (os.getenv("REPLY_DOMAIN") or "").strip().lower()
+        if not to or to == from_email or (reply_domain and to.endswith("@" + reply_domain)):  # never mail ourselves in a loop
+            return
+        from app.integrations.prod import email_outreach, ses_domain
+        send = email_outreach.send_via_resend if os.getenv("RESEND_API_KEY") else ses_domain.send_via_ses
+        text = f"{from_email} replied:\n\n{body[:5000]}\n\nAnswer this mail to write to them directly."
+        markup = "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
+        result = await send(to, f"Reply from {from_email}: {subject}"[:200], markup, text, reply_to=from_email)
+        if not result.get("ok"):
+            logger.warning("reply copy not sent tenant=%s: %s", tenant_id, result.get("error"))
+    except Exception:
+        logger.warning("reply copy not sent tenant=%s", tenant_id, exc_info=True)
+
+
 def _enqueue_reply(tenant_id: str, reply: dict) -> bool:
     """Queue the reply for automations. The key is stable, so queueing it again after a failure is safe."""
     from app.integrations.prod.automation_engine import enqueue_event
@@ -322,6 +354,8 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     }
     await aexec(sb.table("email_replies").insert(reply))
 
+    await _copy_to_customer(tenant_id, from_email, subject, body)
+
     # Queue event-driven automations after durable reply storage. The webhook never executes arbitrary workflow actions inline.
     queued = await offload(_enqueue_reply, tenant_id, reply)
 
@@ -329,6 +363,10 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     if category == "opt_out":
         from app.integrations.prod.unsubscribe import process_unsubscribe
         optout_result = await process_unsubscribe(tenant_id, from_email) or {}
+        # A colleague may answer for them: the address we wrote to must not be written to again either.
+        written = await _written_to(tenant_id, referenced_ids(msg))
+        if written and written != from_email:
+            await process_unsubscribe(tenant_id, written)
 
     # A campaign may intentionally continue after a non-opt-out reply, but an
     # opt-out always wins for compliance. Non-campaign enrollments retain the
@@ -421,6 +459,18 @@ async def handle_reply(raw_mime: str, tenant_id: Optional[str] = None) -> dict:
     return {"ok": queued, "tenant_id": tenant_id, "assignment_id": assignment_id, "category": category}
 
 
+def _from_s3(message: dict) -> Optional[str]:
+    """A mail the receipt rule saved to S3 (SNS carries only up to 150 KB). Read from our own bucket and no other."""
+    action = (message.get("receipt") or {}).get("action") or {}
+    bucket = (os.getenv("SES_INBOUND_BUCKET") or "").strip()
+    if action.get("type") != "S3" or not bucket or action.get("bucketName") != bucket:
+        return None
+    from app.integrations.prod import ses_domain
+    # shortcut: the first 10 MB only; the text of a reply comes before its attachments.
+    body = ses_domain._client("s3").get_object(Bucket=bucket, Key=action.get("objectKey") or "")["Body"]
+    return body.read(10_000_000).decode("utf-8", errors="replace")
+
+
 async def handle_sns_payload(body: dict) -> dict:
     """SNS wraps SES-received mail (or handles the subscription handshake)."""
     msg_type = body.get("Type")
@@ -444,7 +494,12 @@ async def handle_sns_payload(body: dict) -> dict:
         except Exception:
             return {"ok": False, "error": "unparseable_sns_message"}
 
-    raw_mime = (message or {}).get("content") or (message or {}).get("mail", {}).get("content")
+    message = message or {}
+    # Bounces and complaints share this topic; the events webhook handles them.
+    kind = message.get("notificationType") or message.get("eventType")
+    if kind and kind != "Received":
+        return {"ok": True, "ignored": kind}
+    raw_mime = message.get("content") or message.get("mail", {}).get("content") or await offload(_from_s3, message)
     if not raw_mime:
         return {"ok": False, "error": "no_email_content_in_sns_message: check your SES receipt rule action is set to SNS with raw email included"}
 

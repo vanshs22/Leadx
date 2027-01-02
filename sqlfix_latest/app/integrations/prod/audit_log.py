@@ -185,6 +185,14 @@ def webhook_event_id(body: Any) -> str:
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
+def forget_webhook(source: str, body: Any) -> None:
+    """Handling failed: let the sender's retry through instead of dropping it as a duplicate."""
+    try:
+        _sb().table("webhook_events").delete().eq("event_id", webhook_event_id(body)).eq("source", source).execute()
+    except Exception:
+        logger.warning("webhook dedupe row not removed source=%s", _safe_action(source), exc_info=True)
+
+
 def is_duplicate_webhook(source: str, body: Any) -> bool:
     """True if this event was already accepted. Insert-first; a unique
     violation on event_id means a retry got here first."""

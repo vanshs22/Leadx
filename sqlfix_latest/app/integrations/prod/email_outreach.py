@@ -13,7 +13,7 @@ import smtplib
 import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import make_msgid
+from email.utils import formataddr, make_msgid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -120,15 +120,22 @@ async def mail_ready(tenant_id: str) -> bool:
     except Exception:
         row = None
     if row and (row.get("domain") or row.get("from_email")):
-        from app.integrations.prod.ses_domain import ses_configured
+        from app.integrations.prod.ses_domain import ses_configured, setup_missing
         sender = str(row.get("from_email") or "").strip().rsplit("@", 1)[-1].lower()
-        return bool(row.get("domain_verified") and sender == str(row.get("domain") or "").strip().lower() and ses_configured())
+        return bool(row.get("domain_verified") and sender == str(row.get("domain") or "").strip().lower() and ses_configured()
+                    and not setup_missing())
     from app.integrations.prod import mailboxes
     has_boxes, box = await offload(lambda: mailboxes.pick(tenant_id, _sb()))
     # Every mailbox at today's limit is the same as no sender: a booking is then taken at once, not refused.
     if has_boxes:
         return box is not None
     return _cold_provider_error() is None and await offload(_is_operator, tenant_id)
+
+
+def reply_address(tenant_id: str) -> Optional[str]:
+    """Where a reply must go for the app to see it: stop the follow-ups, take the opt-out, file it in the CRM."""
+    reply_domain = (os.getenv("REPLY_DOMAIN") or "").strip()
+    return f"replies+{tenant_id}@{reply_domain}" if reply_domain else None
 
 
 def booking_link(tenant_id: str) -> str:
@@ -801,10 +808,7 @@ async def send_to_lead(
     # Default reply_to to the tenant's plus-tagged inbound routing address
     # if the caller didn't specify one — without this, a reply has nowhere
     # to land and inbound_email.py can't route it back to this tenant.
-    if not reply_to:
-        reply_domain = os.getenv("REPLY_DOMAIN")
-        if reply_domain:
-            reply_to = f"replies+{tenant_id}@{reply_domain}"
+    reply_to = reply_to or reply_address(tenant_id)
 
     from app.integrations.prod.unsubscribe import unsubscribe_url
     lead["_unsubscribe_url"] = unsubscribe_url(tenant_id, to)
@@ -999,11 +1003,11 @@ async def send_for_tenant(
             return {"ok": False, "error": "tenant_sender_unverified", "provider": "ses"}
         if not configured_from or not configured_domain or sender_domain != configured_domain:
             return {"ok": False, "error": "tenant_sender_domain_mismatch", "provider": "ses"}
-        from_addr = configured_from
-        if row.get("from_name"):
-            from_addr = f'{row.get("from_name")} <{configured_from}>'
+        from_addr = formataddr((str(row.get("from_name") or ""), configured_from))
         try:
-            from app.integrations.prod.ses_domain import send_via_ses, ses_configured
+            from app.integrations.prod.ses_domain import send_via_ses, ses_configured, setup_missing
+            if setup_missing():
+                return {"ok": False, "error": "ses_setup_incomplete", "provider": "ses"}
             if not ses_configured():
                 return {"ok": False, "error": "ses_not_configured", "provider": "ses"}
             # Once a tenant explicitly configured an identity, do NOT silently
@@ -1015,6 +1019,7 @@ async def send_for_tenant(
                 reply_to=reply_to or row.get("reply_to"),
                 unsubscribe_url_value=unsubscribe_url_value,
                 extra_headers=extra_headers,
+                tenant_id=tenant_id,
             )
             return {**result, "provider_operation_id": provider_operation_id} if provider_operation_id else result
         except Exception as e:

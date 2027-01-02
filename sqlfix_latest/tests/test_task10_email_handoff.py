@@ -55,6 +55,11 @@ class _SesClient:
 def _ready_ses(monkeypatch, sink: LocalMailSink) -> None:
     from app.integrations.prod import ses_domain
 
+    # A customer domain sends only once replies, bounces and complaints can come back.
+    monkeypatch.setenv("SES_CONFIGURATION_SET", "leadx")
+    monkeypatch.setenv("REPLY_DOMAIN", "reply.example.test")
+    monkeypatch.setenv("SES_SNS_TOPIC_ARN", "arn:aws:sns:us-east-1:123456789012:leadx")
+
     monkeypatch.setattr(ses_domain, "ses_status", lambda: {"ready": True, "ok": True})
     monkeypatch.setattr(ses_domain, "ses_configured", lambda: True)
     monkeypatch.setattr(ses_domain, "_client", lambda: _SesClient(sink))

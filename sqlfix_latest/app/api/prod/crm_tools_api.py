@@ -302,7 +302,8 @@ async def answer_reply(tenant_id: UUID, reply_id: UUID, body: ReplyText, ctx: Te
     if box:
         result = await asyncio.to_thread(email_outreach.send_via_smtp_sync, to, subject, markup, body.body.strip(), None, None, None, headers, box)
     else:
-        result = await email_outreach.send_for_tenant(tid, to, subject, markup, body.body.strip(), extra_headers=headers)
+        result = await email_outreach.send_for_tenant(tid, to, subject, markup, body.body.strip(), extra_headers=headers,
+                                                      reply_to=email_outreach.reply_address(tid))  # their next answer comes back here too
     if not (result.get("ok") or result.get("uncertain")):
         await _keep(row, answered_at=None, done=False)
         raise HTTPException(422, f"Not sent: {str(result.get('error') or 'the mail server refused it')[:200]}")

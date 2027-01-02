@@ -3,13 +3,17 @@
 DKIM for a tenant domain is verified by SES itself (ses_domain.get_domain_status); this covers the two DNS records it does not."""
 from __future__ import annotations
 
+import json
 import logging
+import os
 
 logger = logging.getLogger("lead_engine.sender_auth")
 
 
 def _txt(name: str) -> list[str] | None:
     """TXT strings for a name; [] when it has none; None when DNS could not answer."""
+    if (fixed := _fixture(name)) is not None:
+        return fixed
     import dns.resolver
     try:
         return [b"".join(r.strings).decode("utf-8", "ignore") for r in dns.resolver.resolve(name, "TXT", lifetime=8)]
@@ -18,6 +22,32 @@ def _txt(name: str) -> list[str] | None:
     except Exception as exc:
         logger.info("TXT lookup failed for %s: %s", name, type(exc).__name__)
         return None
+
+
+def _cname(name: str) -> list[str] | None:
+    """CNAME targets for a name; same three answers as _txt."""
+    if (fixed := _fixture(name)) is not None:
+        return fixed
+    import dns.resolver
+    try:
+        return [str(r.target) for r in dns.resolver.resolve(name, "CNAME", lifetime=8)]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return []
+    except Exception as exc:
+        logger.info("CNAME lookup failed for %s: %s", name, type(exc).__name__)
+        return None
+
+
+def _fixture(name: str) -> list[str] | None:
+    """Test hook, like RESEND_API_BASE: DNS answers from a JSON file. Ignored in production and staging."""
+    path = os.getenv("LEADX_DNS_FIXTURE", "").strip()
+    if not path or os.getenv("ENVIRONMENT", "development").strip().lower() in ("production", "prod", "staging"):
+        return None
+    try:
+        with open(path) as f:
+            return json.load(f).get(name, [])
+    except FileNotFoundError:
+        return []
 
 
 def evaluate(domain: str, root_txt: list[str] | None, dmarc_txt: list[str] | None) -> dict:

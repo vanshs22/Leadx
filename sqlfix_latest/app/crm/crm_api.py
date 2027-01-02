@@ -1750,13 +1750,17 @@ async def crm_ses_inbound(request: Request, secret: Optional[str] = None):
         _ok, _, _ = webhook_secret_ok(secret)
     if not _ok:
         raise HTTPException(403, _msg)
-    from app.integrations.prod.audit_log import is_duplicate_webhook
+    from app.integrations.prod.audit_log import forget_webhook, is_duplicate_webhook
     from app.integrations.prod.inbound_email import handle_sns_payload
     # SNS retries deliver the same MessageId more than once; without this a
     # single reply gets logged (and can trigger automation) repeatedly.
     if is_duplicate_webhook("ses-inbound", body):
         return {"ok": True, "duplicate": True}
-    return await handle_sns_payload(body)
+    try:
+        return await handle_sns_payload(body)
+    except Exception:
+        forget_webhook("ses-inbound", body)
+        raise
 
 
 @router.get("/{tenant_id}/docs/templates")
@@ -2480,11 +2484,12 @@ def get_deliverability(tenant_id: str, ctx: TenantContext = Depends(require_tena
 @router.get("/{tenant_id}/email-settings")
 def get_email_settings(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
     from app.middleware.auth import assert_tenant_match
-    from app.integrations.prod.ses_domain import ses_status
+    from app.integrations.prod.ses_domain import setup_missing, ses_status
     assert_tenant_match(ctx, tenant_id)
     tid = str(ctx.tenant_id)
     st = ses_status()
     public_st = _public_ses_status(st)
+    ready = bool(st.get("ready")) and not setup_missing()
     try:
         sb = _sb()
         r = sb.table("tenant_email_settings").select("*").eq("tenant_id", tid).limit(1).execute()
@@ -2493,13 +2498,13 @@ def get_email_settings(tenant_id: str, ctx: TenantContext = Depends(require_tena
             return {
                 "ok": True,
                 "configured": False,
-                "ses_account_ready": bool(st.get("ready")),
+                "ses_account_ready": ready,
                 "ses_status": public_st,
             }
         return {
             "ok": True,
             "configured": True,
-            "ses_account_ready": bool(st.get("ready")),
+            "ses_account_ready": ready,
             "ses_status": public_st,
             "settings": {
                 "domain": row.get("domain"),
@@ -2537,67 +2542,106 @@ async def set_booking_link(tenant_id: UUID, body: BookingLinkBody, ctx: TenantCo
     return {"url": url}
 
 
+_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_ADDRESS = re.compile(r"^[^@\s<>\",;:()]+@[^@\s<>\",;:()]+\.[^@\s<>\",;:()]+$")
+
+
+def _domain_row(tid: str) -> dict:
+    rows = _sb().table("tenant_email_settings").select("*").eq("tenant_id", tid).limit(1).execute().data or []
+    return rows[0] if rows else {}
+
+
+def _domain_state(tid: str, domain: str, status: dict, already: bool) -> dict:
+    """Ready to send needs three things: SES verified it, this workspace proved it owns it, and its SES tenant exists."""
+    from app.integrations.prod import ses_domain
+    records = ses_domain.check_records((status.get("dns_records") or []) + [ses_domain.ownership_record(tid, domain)])
+    # `already`: once proven, a DNS hiccup on a later check does not stop the sending.
+    proven = already or (records[-1]["found"] and ses_domain.ensure_tenant(tid, domain).get("ok"))
+    return {"domain_verified": bool(status.get("verified") and proven), "dkim_status": status.get("dkim_status"), "dns_records": records}
+
+
 @router.post("/{tenant_id}/email-settings/domain")
-def connect_email_domain(tenant_id: str, body: dict, ctx: TenantContext = Depends(require_tenant)):
-    """Create SES identity on OUR account; return DNS records for the client."""
-    from app.middleware.auth import assert_tenant_match
-    from app.integrations.prod.ses_domain import create_domain_identity, ses_status
+def connect_email_domain(tenant_id: str, body: dict, ctx: TenantContext = Depends(require_admin)):
+    """Register the domain on OUR SES account and return the DNS records for the customer to add."""
+    from app.integrations.prod.ses_domain import create_domain_identity, setup_missing, ses_status
     assert_tenant_match(ctx, tenant_id)
     tid = str(ctx.tenant_id)
     domain = (body.get("domain") or "").strip().lower()
-    from_email = (body.get("from_email") or "").strip()
-    from_name = (body.get("from_name") or "").strip()
-    reply_to = (body.get("reply_to") or "").strip() or None
-    if not domain:
-        raise HTTPException(400, "domain required")
-    if from_email and ("@" not in from_email or from_email.rsplit("@", 1)[-1].lower() != domain):
-        raise HTTPException(400, "from_email must use the connected domain")
+    from_email = (body.get("from_email") or "").strip() or f"leads@{domain}"
+    # No address punctuation in the name: it must not be able to add a second sender.
+    from_name = " ".join(re.sub(r"[<>\",;:@()\r\n]", " ", body.get("from_name") or "").split())[:100]
+    reply_to = (body.get("reply_to") or "").strip().lower() or None
+    if not _DOMAIN.match(domain):
+        raise HTTPException(400, "Enter a domain such as youragency.com")
+    if not _ADDRESS.match(from_email) or from_email.rsplit("@", 1)[-1].lower() != domain:
+        raise HTTPException(400, "The From address must be an address on that domain")
+    # Reply copies are sent by us, so they may only go to the customer's own domain or to the person asking.
+    if reply_to and not (_ADDRESS.match(reply_to) and (reply_to.rsplit("@", 1)[-1] == domain or reply_to == (ctx.email or "").lower())):
+        raise HTTPException(400, "Reply copies can go to your sign-in email or an address on that domain")
     st = ses_status()
-    if not st.get("ready"):
-        raise HTTPException(503, st.get("message") or "SES not ready on server")
+    if setup_missing() or not st.get("ready"):
+        logger.warning("domain connect refused: missing=%s ses=%s", setup_missing(), st.get("reason"))
+        raise HTTPException(503, "Sending from your own domain is not switched on yet. Please contact support.")
     result = create_domain_identity(domain)
     if not result.get("ok"):
         raise HTTPException(400, result.get("error") or result.get("hint") or "ses_failed")
-    row = {
-        "tenant_id": tid,
-        "provider": "ses",
-        "domain": domain,
-        "from_email": from_email or f"leads@{domain}",
-        "from_name": from_name or domain,
-        "reply_to": reply_to,
-        "domain_verified": bool(result.get("verified")),
-        "dkim_status": result.get("dkim_status"),
-        "dns_records": result.get("dns_records") or [],
-        "status": "active",
-    }
+    old = _domain_row(tid)
+    state = _domain_state(tid, domain, result, bool(old.get("domain") == domain and old.get("domain_verified")))
+    row = {"tenant_id": tid, "provider": "ses", "domain": domain, "from_email": from_email, "from_name": from_name or domain,
+           "reply_to": reply_to, "status": "active", **state}
     try:
         _sb().table("tenant_email_settings").upsert(row, on_conflict="tenant_id").execute()
-    except Exception as e:
-        raise HTTPException(500, f"db: {e}")
-    return {"ok": True, **result, "from_email": row["from_email"], "from_name": row["from_name"]}
+    except Exception:
+        logger.exception("domain settings not saved")
+        raise HTTPException(500, "The settings could not be saved. Try again.")
+    return {"ok": True, "domain": domain, "verified": state["domain_verified"], "dns_records": state["dns_records"],
+            "dkim_status": state["dkim_status"], "from_email": from_email, "from_name": row["from_name"]}
 
 
 @router.post("/{tenant_id}/email-settings/check")
-def check_email_domain(tenant_id: str, ctx: TenantContext = Depends(require_tenant)):
-    from app.middleware.auth import assert_tenant_match
+def check_email_domain(tenant_id: str, ctx: TenantContext = Depends(require_admin)):
     from app.integrations.prod.ses_domain import get_domain_status
     assert_tenant_match(ctx, tenant_id)
     tid = str(ctx.tenant_id)
-    sb = _sb()
-    r = sb.table("tenant_email_settings").select("*").eq("tenant_id", tid).limit(1).execute()
-    row = (r.data or [None])[0]
-    if not row or not row.get("domain"):
+    row = _domain_row(tid)
+    if not row.get("domain"):
         raise HTTPException(400, "no domain connected")
     st = get_domain_status(row["domain"])
     if not st.get("ok"):
         raise HTTPException(400, st.get("error") or st.get("hint") or "check_failed")
-    try:
-        sb.table("tenant_email_settings").update({
-            "domain_verified": bool(st.get("verified")),
-            "dkim_status": st.get("dkim_status"),
-            "dns_records": st.get("dns_records") or row.get("dns_records"),
-        }).eq("tenant_id", tid).execute()
-    except Exception as exc: __import__("logging").getLogger(__name__).debug("suppressed optional failure: %s", exc)
-    return {"ok": True, **st}
+    state = _domain_state(tid, row["domain"], st, bool(row.get("domain_verified")))
+    _sb().table("tenant_email_settings").update(state).eq("tenant_id", tid).execute()
+    return {"ok": True, "domain": row["domain"], "verified": state["domain_verified"], "dns_records": state["dns_records"],
+            "dkim_status": state["dkim_status"]}
 
 
+@router.delete("/{tenant_id}/email-settings/domain")
+def remove_email_domain(tenant_id: str, ctx: TenantContext = Depends(require_admin)):
+    """Stop sending from the domain. Only its fields are cleared: the booking link lives in the same row."""
+    assert_tenant_match(ctx, tenant_id)
+    _sb().table("tenant_email_settings").update({
+        "domain": None, "from_email": None, "from_name": None, "reply_to": None, "domain_verified": False,
+        "dkim_status": None, "dns_records": [],
+    }).eq("tenant_id", str(ctx.tenant_id)).execute()
+    return {"ok": True}
+
+
+@router.post("/{tenant_id}/email-settings/test")
+async def send_domain_test(tenant_id: str, ctx: TenantContext = Depends(require_admin)):
+    """One mail from the verified domain, only ever to the person who is signed in."""
+    from app.integrations.prod import email_outreach
+    from app.middleware.rate_limit import check_rate_limit_async
+    assert_tenant_match(ctx, tenant_id)
+    tid = str(ctx.tenant_id)
+    row = await offload(_domain_row, tid)
+    if not row.get("domain_verified"):
+        raise HTTPException(400, "Verify your domain first")
+    if not ctx.email:
+        raise HTTPException(400, "Your sign-in has no email address")
+    await check_rate_limit_async(tid, "domain_test", 5, 3600)
+    result = await email_outreach.send_for_tenant(
+        tid, ctx.email, "Test from your own domain", f"<p>Your domain {row['domain']} is sending. Nothing else to do.</p>",
+        f"Your domain {row['domain']} is sending. Nothing else to do.")
+    if not result.get("ok"):
+        raise HTTPException(422, f"Not sent: {str(result.get('error') or 'the mail server refused it')[:200]}")
+    return {"ok": True, "to": ctx.email}

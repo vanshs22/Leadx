@@ -17,7 +17,7 @@ def _env(name: str) -> str:
     return (os.getenv(name) or "").strip().strip('"').strip("'")
 
 
-def _client():
+def _client(service: str = "sesv2"):
     try:
         import boto3
     except ImportError as e:
@@ -29,7 +29,61 @@ def _client():
     if key and secret:
         kwargs["aws_access_key_id"] = key
         kwargs["aws_secret_access_key"] = secret
-    return boto3.client("sesv2", **kwargs)
+    return boto3.client(service, **kwargs)
+
+
+def tenant_name(tenant_id: str) -> str:
+    return f"leadx-{tenant_id}"
+
+
+def setup_missing() -> list[str]:
+    """Settings a customer's domain cannot work without: bounces, complaints and replies would never come back."""
+    need = {"SES_CONFIGURATION_SET": _env("SES_CONFIGURATION_SET"), "REPLY_DOMAIN": _env("REPLY_DOMAIN"),
+            "SES_SNS_TOPIC_ARN": _env("SES_SNS_TOPIC_ARN") or _env("SNS_TOPIC_ARN")}
+    return [name for name, value in need.items() if not value]
+
+
+def ensure_tenant(tenant_id: str, domain: str) -> dict[str, Any]:
+    """One SES tenant per workspace, so AWS can pause one bad sender and leave the rest."""
+    try:
+        region = _env("AWS_REGION") or _env("AWS_DEFAULT_REGION") or "us-east-1"
+        account = _client("sts").get_caller_identity()["Account"]
+        c, name = _client(), tenant_name(tenant_id)
+        arn = f"arn:aws:ses:{region}:{account}:"
+        _once(c.create_tenant, TenantName=name)
+        for resource in (f"identity/{domain}", f"configuration-set/{_env('SES_CONFIGURATION_SET')}"):
+            _once(c.create_tenant_resource_association, TenantName=name, ResourceArn=arn + resource)
+        return {"ok": True}
+    except Exception as e:
+        logger.warning("SES tenant setup failed for %s: %s", tenant_id, e)
+        return {"ok": False, "error": str(e)[:400]}
+
+
+def _once(call, **kwargs) -> None:
+    try:
+        call(**kwargs)
+    except Exception as e:
+        if "AlreadyExists" not in f"{type(e).__name__} {e}":
+            raise
+
+
+def ownership_record(tenant_id: str, domain: str) -> dict[str, str]:
+    """The TXT record only someone who controls the domain can publish; the code differs for every workspace."""
+    from app.integrations.prod.unsubscribe import _sign
+    return {"type": "TXT", "name": f"_acelune.{domain}", "value": "acelune-verify=" + _sign(f"domain:{tenant_id}:{domain}")}
+
+
+def check_records(records: list[dict]) -> list[dict]:
+    """Each DNS record with whether it is published now."""
+    from app.integrations.prod import sender_auth
+    out = []
+    for r in records:
+        if r.get("type") == "TXT":
+            found = r["value"] in [v.strip() for v in sender_auth._txt(r["name"]) or []]
+        else:
+            found = str(r.get("value") or "").lower() in [v.rstrip(".").lower() for v in sender_auth._cname(r["name"]) or []]
+        out.append({**r, "found": found})
+    return out
 
 
 def ses_configured() -> bool:
@@ -163,10 +217,7 @@ def get_domain_status(domain: str) -> dict[str, Any]:
     domain = (domain or "").strip().lower()
     if not domain:
         return {"ok": False, "error": "invalid_domain"}
-    st = ses_status()
-    if not st.get("ready"):
-        return {"ok": False, "error": st.get("reason") or "ses_not_ready", "hint": st.get("message")}
-    try:
+    try:  # no ses_status() here: the page polls this, and GetAccount is rate limited
         c = _client()
         info = c.get_email_identity(EmailIdentity=domain)
         dkim = info.get("DkimAttributes") or {}
@@ -201,11 +252,9 @@ async def send_via_ses(
     reply_to: Optional[str] = None,
     unsubscribe_url_value: Optional[str] = None,
     extra_headers: Optional[dict] = None,
+    tenant_id: Optional[str] = None,
 ) -> dict:
-    """Send one email via OUR SES account (From must be on a verified identity)."""
-    st = ses_status()
-    if not st.get("ready"):
-        return {"ok": False, "error": st.get("reason") or "ses_not_ready", "provider": "ses", "hint": st.get("message")}
+    """Send one email via OUR SES account (From must be on a verified identity). tenant_id marks a customer's own send."""
     from_addr = (from_addr or _env("SES_FROM") or _env("EMAIL_FROM") or "").strip()
     if not from_addr or not to:
         return {"ok": False, "error": "missing_from_or_to", "provider": "ses"}
@@ -224,6 +273,9 @@ async def send_via_ses(
             "Destination": dest,
             "Content": {"Simple": msg},
         }
+        if tenant_id:  # bounces and complaints come back, and AWS counts them against this customer alone
+            kwargs["TenantName"] = tenant_name(tenant_id)
+            kwargs["ConfigurationSetName"] = _env("SES_CONFIGURATION_SET")
         if reply_to:
             kwargs["ReplyToAddresses"] = [reply_to]
         if unsubscribe_url_value:
